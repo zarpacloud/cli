@@ -355,46 +355,100 @@ fn mint_mock(server: &MockServer) -> httpmock::Mock<'_> {
 
 const DOCS: &str = "/v1/databases/main/collections/links/documents";
 
+const OLD_KEY: &str = "zk_old_session_key";
+const NEW_KEY: &str = "zk_new_session_key";
+
+/// First mint answers `OLD_KEY`, every later one `NEW_KEY`.
+fn rotating_mints(server: &MockServer) -> (httpmock::Mock<'_>, httpmock::Mock<'_>) {
+    const MINT: &str = "/v1/zarpa/console/projects/shop/session-key";
+    let first = server.mock(|when, then| {
+        when.method(POST).path(MINT).is_true(first_call_to(MINT));
+        then.status(201).json_body(json!({"keyId": "k1", "secret": OLD_KEY, "scopes": [], "expiresAt": null}));
+    });
+    let later = server.mock(|when, then| {
+        when.method(POST).path(MINT);
+        then.status(201).json_body(json!({"keyId": "k2", "secret": NEW_KEY, "scopes": [], "expiresAt": null}));
+    });
+    (first, later)
+}
+
 #[test]
 fn project_api_remints_session_key_once_on_401() {
     let server = MockServer::start();
-    let mint = mint_mock(&server);
+    let (first_mint, later_mint) = rotating_mints(&server);
+    // The engine's answer to an expired or revoked key (ctx.rs).
     let expired = server.mock(|when, then| {
-        when.method(POST).path(DOCS).is_true(first_call_to(DOCS));
-        then.status(401).json_body(json!({"message": "expired", "code": 401, "type": "general_unauthorized_scope"}));
+        when.method(POST).path(DOCS).header("x-appwrite-key", OLD_KEY);
+        then.status(401).json_body(json!({"message": "expired", "code": 401, "type": "user_unauthorized"}));
     });
     let created = server.mock(|when, then| {
         when.method(POST)
             .path(DOCS)
             .header("x-appwrite-project", "shop")
-            .header("x-appwrite-key", SESSION_KEY)
+            .header("x-appwrite-key", NEW_KEY)
             .json_body(json!({"documentId": "d1", "data": {"slug": "a"}, "permissions": ["read(\"any\")"]}));
         then.status(201).json_body(json!({"$id": "d1"}));
     });
     let p = session_project(&server);
     let doc = json!({"$id": "d1", "$permissions": ["read(\"any\")"], "$createdAt": "x", "slug": "a"});
     assert_eq!(p.create_document("main", "links", &doc).unwrap(), Created::New);
-    mint.assert_calls(2);
+    first_mint.assert_calls(1);
+    later_mint.assert_calls(1);
     expired.assert_calls(1);
     created.assert_calls(1);
 
-    // The fresh key is reused: no mint without a 401.
+    // The fresh key replaced the cached one: the next call sends NEW_KEY
+    // straight away, with no mint.
     p.create_document("main", "links", &doc).unwrap();
-    mint.assert_calls(2);
+    later_mint.assert_calls(1);
+    expired.assert_calls(1);
+    created.assert_calls(2);
 }
 
 #[test]
 fn project_api_gives_up_after_second_401() {
     let server = MockServer::start();
-    let mint = mint_mock(&server);
+    let (first_mint, later_mint) = rotating_mints(&server);
     let denied = server.mock(|when, then| {
         when.path(DOCS);
-        then.status(401).json_body(json!({"message": "no", "code": 401, "type": "general_unauthorized_scope"}));
+        then.status(401).json_body(json!({"message": "no", "code": 401, "type": "user_unauthorized"}));
     });
     let err = session_project(&server).create_document("main", "links", &json!({"slug": "a"})).unwrap_err();
-    assert_eq!(err.status, 401);
-    mint.assert_calls(2);
+    assert_eq!((err.status, err.kind.as_str()), (401, "user_unauthorized"));
+    first_mint.assert_calls(1);
+    later_mint.assert_calls(1);
     denied.assert_calls(2);
+}
+
+#[test]
+fn scope_denial_is_not_reminted() {
+    // A read-only session key refused a write: a new key would be refused too.
+    let server = MockServer::start();
+    let (first_mint, later_mint) = rotating_mints(&server);
+    let denied = server.mock(|when, then| {
+        when.path(DOCS);
+        then.status(401).json_body(json!({"message": "scope", "code": 401, "type": "general_unauthorized_scope"}));
+    });
+    let err = session_project(&server).create_document("main", "links", &json!({"slug": "a"})).unwrap_err();
+    assert_eq!(err.kind, "general_unauthorized_scope");
+    first_mint.assert_calls(1);
+    later_mint.assert_calls(0);
+    denied.assert_calls(1);
+}
+
+#[test]
+fn seed_document_ids_and_permissions_are_typed() {
+    let server = MockServer::start();
+    mint_mock(&server);
+    let docs = server.mock(|when, then| {
+        when.path(DOCS);
+        then.status(201).json_body(json!({"$id": "x"}));
+    });
+    let p = session_project(&server);
+    for bad in [json!({"$id": 7, "slug": "a"}), json!({"$id": "d1", "$permissions": "read(\"any\")"}), json!(["x"])] {
+        assert_eq!(p.create_document("main", "links", &bad).unwrap_err().kind, "argument_invalid", "{bad}");
+    }
+    docs.assert_calls(0);
 }
 
 #[test]
@@ -403,7 +457,7 @@ fn fixed_key_is_never_reminted() {
     let mint = mint_mock(&server);
     let denied = server.mock(|when, then| {
         when.path(DOCS).header("x-appwrite-key", "zk_fixed");
-        then.status(401).json_body(json!({"message": "no", "code": 401, "type": "general_unauthorized_scope"}));
+        then.status(401).json_body(json!({"message": "no", "code": 401, "type": "user_unauthorized"}));
     });
     let p = ProjectApi::new(endpoint(&server), "shop", KeySource::Fixed(Secret::new("zk_fixed")));
     assert_eq!(p.create_document("main", "links", &json!({"slug": "a"})).unwrap_err().status, 401);

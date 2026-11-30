@@ -187,6 +187,13 @@ impl Http {
     /// unless it is `agent_key_limit_exceeded`: that limit never clears by
     /// waiting, so it is returned at once. Every other non-2xx answer is
     /// returned as an [`ApiError`].
+    ///
+    /// A `429` is retried for any method, POST included, because the engine
+    /// only answers `429` before running the handler: the quota middleware
+    /// rejects before routing, and the runtime key limit is checked before
+    /// the insert (and never retried anyway). A retried create therefore never
+    /// ran the first time. Network errors and timeouts are not retried: the
+    /// request may have run.
     pub fn send(&self, rb: RequestBuilder) -> Result<Response, ApiError> {
         let mut next = rb;
         let mut attempt = 1;

@@ -2,9 +2,11 @@
 //! `/v1/users`) with a project key in `X-Appwrite-Key`.
 //!
 //! With [`KeySource::Session`] the key is a 15-minute session key minted
-//! through the console on first use. When the engine answers `401` (the key
-//! expired mid-apply, or was revoked), the client mints a fresh one and
-//! retries that request once; a second `401` is returned to the caller.
+//! through the console on first use. When the engine answers `401
+//! user_unauthorized` (the key expired mid-apply, or was revoked), the client
+//! mints a fresh one and retries that request once; a second `401` is
+//! returned to the caller. Other `401`s (a scope the key lacks) are returned
+//! at once: a new key of the same role would be refused the same way.
 use crate::console::{ConsoleApi, seg};
 use crate::endpoint::Endpoint;
 use crate::http::{self, ApiError, Http, Secret};
@@ -14,6 +16,9 @@ use reqwest::blocking::Response;
 use serde_json::{Map, Value, json};
 use std::sync::{Mutex, PoisonError};
 
+/// Engine error type for an unknown, expired or revoked project key; the
+/// only `401` worth a new session key.
+pub const KEY_REFUSED: &str = "user_unauthorized";
 /// Page size for list calls (the engine may clamp it lower).
 const PAGE: usize = 100;
 /// Upper bound on pages per list, so a misbehaving server cannot loop us.
@@ -105,7 +110,7 @@ impl ProjectApi {
     ) -> Result<Response, ApiError> {
         let key = self.key(false)?;
         match self.send_once(&key, &method, path, query, body) {
-            Err(e) if e.status == 401 && matches!(self.source, KeySource::Session(..)) => {
+            Err(e) if e.status == 401 && e.kind == KEY_REFUSED && matches!(self.source, KeySource::Session(..)) => {
                 let key = self.key(true)?;
                 self.send_once(&key, &method, path, query, body)
             }
@@ -238,19 +243,32 @@ impl ProjectApi {
 
     // ---------------------------------------------------------- users, data
 
-    /// A seed user with its generated password.
+    /// A seed user with its generated password. `Existed` (`409
+    /// user_already_exists` or `user_email_already_exists`) means the user was
+    /// there before and `password` was **not** applied: callers must never
+    /// show it as that user's credential.
     pub fn create_user(&self, u: &SeedUser, password: &Secret) -> Result<Created, ApiError> {
         let body = json!({"userId": u.id, "email": u.email, "password": password.expose(), "name": u.name});
         self.create("/users", &body)
     }
 
-    /// A seed document: `$id` (default `unique()`) and `$permissions` are
-    /// taken from the object; every other `$` key is dropped; the rest is data.
+    /// A seed document: `$id` (a string; default `unique()`) and
+    /// `$permissions` (an array) are taken from the object; every other `$`
+    /// key is dropped; the rest is data. A `$id` of another type is an error,
+    /// never `unique()`: re-running the seed would duplicate the document.
     pub fn create_document(&self, db: &str, coll: &str, doc: &Value) -> Result<Created, ApiError> {
         let obj = doc
             .as_object()
             .ok_or_else(|| ApiError::local("argument_invalid", "a seed document must be a JSON object"))?;
-        let id = obj.get("$id").and_then(Value::as_str).unwrap_or("unique()");
+        let invalid = |m: &str| ApiError::local("argument_invalid", m);
+        let id = match obj.get("$id") {
+            None => "unique()",
+            Some(Value::String(id)) => id.as_str(),
+            Some(_) => return Err(invalid("a seed document's \"$id\" must be a string")),
+        };
+        if obj.get("$permissions").is_some_and(|p| !p.is_array()) {
+            return Err(invalid("a seed document's \"$permissions\" must be an array of strings"));
+        }
         let data: Map<String, Value> =
             obj.iter().filter(|(k, _)| !k.starts_with('$')).map(|(k, v)| (k.clone(), v.clone())).collect();
         let mut body = json!({"documentId": id, "data": data});
