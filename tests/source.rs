@@ -7,7 +7,8 @@ use zarpa_cli::localscan::{LocalFinding, scan_for_keys};
 use zarpa_cli::source::{DEFAULT_SOURCE, Source, copy_template, extract_tar_gz, template_name_ok};
 
 fn key(prefix: &str) -> String {
-    format!("{prefix}_{}", "k3".repeat(24))
+    // 48 varied characters: a placeholder like zk_xxxx… is not a key.
+    format!("{prefix}_{}", "k3x9m2p7q4w8e1r5t6y0u3i8o2a7s4d9f1g6h0j5l8z2c7v4")
 }
 
 /// A `.tar.gz` with `entries` (path, body) written byte for byte: the
@@ -234,7 +235,7 @@ fn env_local_is_0600_and_gitignored() {
     assert!(back.contains(&("EMPTY".to_string(), String::new())));
 
     let ignore = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
-    assert_eq!(ignore, "node_modules\n.env*.local\n.zarpa/\n");
+    assert_eq!(ignore, "node_modules\n.env*.local\n.env.local.tmp\n.zarpa/\n");
 
     // A value .env cannot hold safely is refused, not written broken.
     assert!(write_env_local(dir.path(), &[entry("X", "a'b\nc", false)]).is_err());
@@ -254,16 +255,18 @@ fn scan_finds_key_in_bundle_but_not_env_local() {
     write(&dir.path().join(".env.production.local"), &format!("ZARPA_API_KEY={zk}\n"));
     write(&dir.path().join("node_modules/x/index.js"), &zk);
     write(&dir.path().join(".next/cache/x.js"), &zk);
-    write(&dir.path().join(".next/server/app.js"), &zk);
     write(&dir.path().join(".git/objects/x"), &zk);
     let findings = scan_for_keys(dir.path());
-    assert_eq!(findings, vec![LocalFinding { path: PathBuf::from(".next/static/chunks/app.js"), line: 3 }]);
+    assert_eq!(
+        findings,
+        vec![LocalFinding { path: PathBuf::from(".next/static/chunks/app.js"), line: 3, public_env: false }]
+    );
 
     // Committed source and agent tokens count too.
     write(&dir.path().join("src/lib/server.ts"), &format!("// {}\n", key("zat")));
     let findings = scan_for_keys(dir.path());
     assert_eq!(findings.len(), 2);
-    assert_eq!(findings[1], LocalFinding { path: PathBuf::from("src/lib/server.ts"), line: 1 });
+    assert_eq!(findings[1], LocalFinding { path: PathBuf::from("src/lib/server.ts"), line: 1, public_env: false });
 
     // Doctor turns them into critical key_in_repo findings without the key.
     let mut f = key_findings(&findings);
@@ -296,4 +299,65 @@ fn templates_lists_the_index_in_the_cli_language() {
     assert_eq!(list(Locale::from_lang(Some("C")), false), "acortador  Shortener  db, auth\n");
     let v: serde_json::Value = serde_json::from_str(&list(Locale::En, true)).unwrap();
     assert_eq!(v[0]["id"], "acortador");
+}
+
+#[test]
+fn scan_covers_prerendered_output_and_public_env_lines() {
+    // C21: prerendered pages under .next/server reach the browser; only the cache is skipped.
+    let dir = tempfile::tempdir().unwrap();
+    let zk = key("zk");
+    write(&dir.path().join(".next/server/app/index.html"), &format!("<script>self.k=\"{zk}\"</script>"));
+    write(&dir.path().join(".next/server/app/index.rsc"), &format!("1:{{\"k\":\"{zk}\"}}"));
+    write(&dir.path().join(".next/cache/fetch-cache/x"), &zk);
+    write(&dir.path().join(".env.local"), &format!("ZARPA_API_KEY={zk}\n  NEXT_PUBLIC_ZARPA_KEY={zk}\n"));
+    // A placeholder in docs is not a key.
+    write(&dir.path().join("README.md"), &format!("ZARPA_API_KEY=zk_{}\n", "x".repeat(48)));
+    let found = scan_for_keys(dir.path());
+    let got: Vec<(String, usize, bool)> =
+        found.iter().map(|f| (f.path.display().to_string(), f.line, f.public_env)).collect();
+    assert_eq!(
+        got,
+        [
+            (".env.local".to_string(), 2, true),
+            (".next/server/app/index.html".to_string(), 1, false),
+            (".next/server/app/index.rsc".to_string(), 1, false),
+        ]
+    );
+    let f = key_findings(&found);
+    assert_eq!(f[0].id, "key_in_public_env");
+    assert!(f[0].message.en.contains("NEXT_PUBLIC_"));
+    assert_eq!(f[1].id, "key_in_repo");
+}
+
+#[test]
+fn copy_skips_a_zarpa_file_too() {
+    let src = tempfile::tempdir().unwrap();
+    write(&src.path().join("zarpa.json"), "{}");
+    write(&src.path().join(".zarpa"), "not a folder");
+    let base = tempfile::tempdir().unwrap();
+    let dest = base.path().join("app");
+    copy_template(src.path(), &dest).unwrap();
+    assert_eq!(files(&dest), ["zarpa.json"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_errors_escape_template_file_names() {
+    let src = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("/etc/hostname", src.path().join("a\nProject x was created")).unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let err = copy_template(src.path(), &base.path().join("app")).unwrap_err().to_string();
+    assert!(!err.contains('\n') && err.contains("a\\u{a}Project"), "{err:?}");
+}
+
+#[test]
+fn shell_quote_makes_paste_safe_commands() {
+    use zarpa_cli::term::shell_quote;
+    assert_eq!(shell_quote("notas"), "notas");
+    assert_eq!(shell_quote("/home/me/apps/notas-1"), "/home/me/apps/notas-1");
+    assert_eq!(shell_quote("http://localhost:8790"), "http://localhost:8790");
+    assert_eq!(shell_quote("my apps/notas"), "'my apps/notas'");
+    assert_eq!(shell_quote("it's; rm -rf ~"), r"'it'\''s; rm -rf ~'");
+    assert_eq!(shell_quote("-rf"), "'-rf'");
+    assert_eq!(shell_quote("a\u{1b}b"), "'a\\u{1b}b'");
 }

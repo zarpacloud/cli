@@ -28,6 +28,10 @@ pub struct ProjectFile {
     pub endpoint: String,
     pub project_id: String,
     pub org_id: String,
+    /// The create answer was lost (timeout, 5xx) and the engine could not be
+    /// asked whether the project exists: `zarpa init --resume` checks first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
 }
 
 impl ProjectFile {
@@ -124,10 +128,34 @@ pub const CREDENTIALS_FILE: &str = "credentials.json";
 static PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9]{20}$").expect("password regex"));
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CredentialsDoc {
     users: Vec<StoredUser>,
+    /// The app's server key, recorded the moment it is minted so a failure
+    /// before `.env.local` is written never loses it (and `--resume` never
+    /// mints a second one against the token's 20-key cap).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "ser_opt_secret",
+        deserialize_with = "de_opt_secret"
+    )]
+    server_key: Option<Secret>,
 }
+
+fn ser_opt_secret<S: Serializer>(s: &Option<Secret>, ser: S) -> Result<S::Ok, S::Error> {
+    match s {
+        Some(k) => ser.serialize_some(k.expose()),
+        None => ser.serialize_none(),
+    }
+}
+
+fn de_opt_secret<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Secret>, D::Error> {
+    Option::<String>::deserialize(de).map(|o| o.map(Secret::new))
+}
+
+/// A project key as the engine mints it.
+static SERVER_KEY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^zk_[a-z0-9]{48}$").expect("key regex"));
 
 /// One stored login. The password is a [`Secret`], so `Debug` prints `****`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -226,6 +254,9 @@ impl Credentials {
         if doc.users.iter().any(|u| !PASSWORD_RE.is_match(u.password.expose())) {
             return Err(refuse("holds a password zarpa would not generate"));
         }
+        if doc.server_key.as_ref().is_some_and(|k| !SERVER_KEY_RE.is_match(k.expose())) {
+            return Err(refuse("holds a server key the engine would not mint"));
+        }
         Ok(Credentials { dir: dir.to_path_buf(), doc })
     }
 
@@ -235,6 +266,17 @@ impl Credentials {
             .iter()
             .find(|u| u.email == email)
             .map(|u| StoredLogin { password: u.password.clone(), confirmed: u.confirmed })
+    }
+
+    /// The server key an earlier run minted, if any.
+    pub fn server_key(&self) -> Option<Secret> {
+        self.doc.server_key.clone()
+    }
+
+    /// Records the server key and writes the file at once.
+    pub fn set_server_key(&mut self, key: &Secret) -> anyhow::Result<()> {
+        self.doc.server_key = Some(key.clone());
+        self.save()
     }
 
     /// Records a login and writes the file at once.
@@ -296,8 +338,9 @@ fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<
 
 /// File name of the app's local settings (Next.js reads it, git ignores it).
 pub const ENV_LOCAL: &str = ".env.local";
-/// Lines the project `.gitignore` must hold.
-pub const PROJECT_IGNORED: [&str; 2] = [".env*.local", ".zarpa/"];
+/// Lines the project `.gitignore` must hold (the temp file of an
+/// interrupted `.env.local` write included).
+pub const PROJECT_IGNORED: [&str; 3] = [".env*.local", ".env.local.tmp", ".zarpa/"];
 
 /// One `.env.local` line.
 #[derive(Clone, PartialEq, Eq)]

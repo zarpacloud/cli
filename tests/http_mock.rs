@@ -640,12 +640,13 @@ mod init_cmd {
 
     fn args(dir: &Path, source: &Path) -> InitArgs {
         InitArgs {
-            template: "notas".into(),
+            template: Some("notas".into()),
             endpoint: None,
             dir: Some(dir.to_path_buf()),
             source: Some(source.display().to_string()),
             project_id: None,
             no_install: true,
+            resume: false,
         }
     }
 
@@ -726,7 +727,7 @@ mod init_cmd {
         assert_eq!(file.endpoint, server.base_url());
         assert!(err.contains("disk full"), "{err}");
         assert!(err.contains("Project notas-abc123 was created. Fix the cause and run: cd "), "{err}");
-        assert!(err.contains("zarpa deploy --schema"), "{err}");
+        assert!(err.contains("&& zarpa init --resume"), "{err}");
         assert!(dir.join("zarpa.json").exists(), "the copied app stays for the resume");
     }
 
@@ -746,7 +747,7 @@ mod init_cmd {
         e.endpoint = None;
         let (code, _, err) = run_init(&a, e);
         assert_eq!(code, exit::RUNTIME);
-        assert!(err.contains(&format!("zarpa deploy --schema --endpoint {}", server.base_url())), "{err}");
+        assert!(err.contains(&format!("zarpa init --resume --endpoint {}", server.base_url())), "{err}");
     }
 
     #[test]
@@ -796,7 +797,7 @@ mod init_cmd {
         let (code, _, err) = run_init(&args(&dir, &fixtures()), env(&server));
         assert_eq!(code, exit::RUNTIME);
         assert!(err.contains("admins only") && err.contains("Nothing was created"), "{err}");
-        assert!(!err.contains("deploy --schema"), "{err}");
+        assert!(!err.contains("--resume"), "{err}");
         assert!(!dir.exists(), "the copy is removed when no project exists");
 
         // An empty folder the user made stays, empty.
@@ -817,7 +818,7 @@ mod init_cmd {
         let base = tempfile::tempdir().unwrap();
         let mut a = args(&base.path().join("x"), &fixtures());
         for bad in ["../notas", "Notas", "nope"] {
-            a.template = bad.into();
+            a.template = Some(bad.into());
             let (code, _, err) = run_init(&a, env(&server));
             assert_eq!(code, exit::USAGE, "{bad}: {err}");
         }
@@ -919,7 +920,7 @@ mod doctor_cmd {
 
     fn project_dir(server: &MockServer) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        ProjectFile { endpoint: server.base_url(), project_id: "shop".into(), org_id: "o".into() }
+        ProjectFile { endpoint: server.base_url(), project_id: "shop".into(), org_id: "o".into(), pending: false }
             .write(dir.path())
             .unwrap();
         dir
@@ -950,7 +951,7 @@ mod doctor_cmd {
         let server = MockServer::start();
         mock_findings(&server);
         let dir = project_dir(&server);
-        let leaked = format!("zk_{}", "q9".repeat(24));
+        let leaked = format!("zk_{}", "q9w8e7r6t5y4u3i2o1p0a9s8d7f6g5h4j3k2l1z0x9c8v7b6");
         std::fs::create_dir_all(dir.path().join(".next/static")).unwrap();
         std::fs::write(dir.path().join(".next/static/app.js"), format!("x=\"{leaked}\"")).unwrap();
         std::fs::write(dir.path().join(".env.local"), format!("ZARPA_API_KEY={leaked}\n")).unwrap();
@@ -998,5 +999,349 @@ mod doctor_cmd {
         let (code, _, err) = run_doctor(dir.path(), true, e);
         assert_eq!(code, exit::USAGE, "{err}");
         stolen.assert_calls(0);
+    }
+}
+
+// ---- zarpa init --resume (C18) and ambiguous creates (C19) ------------------
+
+mod resume_cmd {
+    use super::*;
+    use httpmock::Mock;
+    use std::path::{Path, PathBuf};
+    use zarpa_cli::commands::CliEnv;
+    use zarpa_cli::commands::init::{InitArgs, run};
+    use zarpa_cli::envfile::{ProjectFile, read_env_local};
+    use zarpa_cli::exit;
+    use zarpa_cli::locale::Locale;
+
+    const RUNTIME_KEY: &str = "zk_r7t6y5u4i3o2p1a0s9d8f7g6h5j4k3l2z1x0c9v8b7n6m5q4";
+
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+    }
+
+    fn env(server: &MockServer) -> CliEnv {
+        CliEnv { token: Ok(token()), endpoint: Some(server.base_url()), config_dir: None, locale: Locale::En }
+    }
+
+    fn init_args(dir: &Path, source: &Path) -> InitArgs {
+        InitArgs {
+            template: Some("notas".into()),
+            endpoint: None,
+            dir: Some(dir.to_path_buf()),
+            source: Some(source.display().to_string()),
+            project_id: Some("notas-abc123".into()),
+            no_install: true,
+            resume: false,
+        }
+    }
+
+    fn resume_args(dir: &Path) -> InitArgs {
+        InitArgs {
+            template: None,
+            endpoint: None,
+            dir: Some(dir.to_path_buf()),
+            source: None,
+            project_id: None,
+            no_install: true,
+            resume: true,
+        }
+    }
+
+    fn go(a: &InitArgs, env: CliEnv) -> (i32, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(a, env, &mut out, &mut err);
+        (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    }
+
+    struct Engine<'a> {
+        create: Mock<'a>,
+        keys: Mock<'a>,
+        users: Mock<'a>,
+    }
+
+    /// An engine where every step succeeds. Failing mocks made *before* this
+    /// call win (mocks are tried in creation order); deleting them lets the
+    /// next run succeed.
+    fn engine_ok(server: &MockServer) -> Engine<'_> {
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/capabilities");
+            then.status(200).json_body(json!({"version": "zarpa-0.1.0", "capabilities": ["db", "auth", "storage"]}));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/me");
+            then.status(200).json_body(json!({"agentToken": {"id": "t", "name": "ci", "orgId": "org-1"}}));
+        });
+        let create = server.mock(|when, then| {
+            when.method(POST).path("/v1/zarpa/console/orgs/org-1/projects");
+            then.status(201).json_body(json!({"id": "notas-abc123", "orgId": "org-1"}));
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/zarpa/console/projects/notas-abc123/platforms");
+            then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "platform_already_exists"}));
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/zarpa/console/projects/notas-abc123/session-key");
+            then.status(201).json_body(json!({"keyId": "k", "secret": SESSION_KEY, "scopes": [], "expiresAt": null}));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/databases/main");
+            then.status(404).json_body(json!({"message": "x", "code": 404, "type": "database_not_found"}));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/storage/buckets");
+            then.status(200).json_body(json!({"total": 0, "buckets": []}));
+        });
+        server.mock(|when, then| {
+            when.method(POST).is_true(|req| {
+                let p = req.uri().path().to_string();
+                p.starts_with("/v1/databases") || p.starts_with("/v1/storage/buckets")
+            });
+            then.status(201).json_body(json!({}));
+        });
+        let users = server.mock(|when, then| {
+            when.method(POST).path("/v1/users");
+            then.status(201).json_body(json!({}));
+        });
+        let keys = server.mock(|when, then| {
+            when.method(POST).path("/v1/zarpa/console/projects/notas-abc123/keys");
+            then.status(201).json_body(json!({"item": {}, "secret": RUNTIME_KEY}));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123/doctor");
+            then.status(200).json_body(json!({"findings": []}));
+        });
+        Engine { create, keys, users }
+    }
+
+    fn fail<'a>(server: &'a MockServer, method: httpmock::Method, path: &'static str) -> Mock<'a> {
+        server.mock(|when, then| {
+            when.method(method).path(path);
+            then.status(500).json_body(json!({"message": "boom", "code": 500, "type": "general_unknown"}));
+        })
+    }
+
+    /// Init stops with `failing` in place, then `--resume` (after the fix)
+    /// finishes every remaining step.
+    fn resume_after(failing: impl FnOnce(&MockServer) -> Mock<'_>, source: &Path, fix: impl FnOnce(&Path)) {
+        let server = MockServer::start();
+        let mut broken = failing(&server);
+        let engine = engine_ok(&server);
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, out, err) = go(&init_args(&dir, source), env(&server));
+        assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+        assert!(err.contains("Fix the cause and run: cd ") && err.contains("&& zarpa init --resume"), "{err}");
+        assert!(!dir.join(".env.local").exists() || read_env_local(&dir).is_ok());
+
+        broken.delete();
+        fix(&dir);
+        let (code, out, err) = go(&resume_args(&dir), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        assert!(out.contains("resuming project notas-abc123"), "{out}");
+        let vars = read_env_local(&dir).unwrap();
+        let get = |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+        assert_eq!(get("ZARPA_API_KEY"), RUNTIME_KEY);
+        assert_eq!(get("NEXT_PUBLIC_ZARPA_PROJECT"), "notas-abc123");
+        assert!(!get("ZARPA_DEMO_PASSWORD").is_empty(), "the seed login survives the failure");
+        engine.create.assert_calls(1);
+        engine.keys.assert_calls(1);
+        assert!(!ProjectFile::read(&dir).unwrap().unwrap().pending);
+    }
+
+    #[test]
+    fn resume_after_schema_failure() {
+        resume_after(|s| fail(s, POST, "/v1/databases"), &fixtures(), |_| {});
+    }
+
+    #[test]
+    fn resume_after_seed_failure() {
+        resume_after(|s| fail(s, POST, "/v1/users"), &fixtures(), |_| {});
+    }
+
+    #[test]
+    fn resume_after_server_key_failure() {
+        resume_after(|s| fail(s, POST, "/v1/zarpa/console/projects/notas-abc123/keys"), &fixtures(), |_| {});
+    }
+
+    #[test]
+    fn resume_after_env_local_failure() {
+        // A manifest default .env.local cannot hold makes step 9 fail; the
+        // user fixes zarpa.json in the project folder, then resumes.
+        let src = tempfile::tempdir().unwrap();
+        let tdir = src.path().join("templates/notas");
+        std::fs::create_dir_all(tdir.join("seed")).unwrap();
+        for f in ["seed/notes.json", "seed/tags.json"] {
+            std::fs::copy(fixtures().join("templates/notas").join(f), tdir.join(f)).unwrap();
+        }
+        let mut m: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(fixtures().join("templates/notas/zarpa.json")).unwrap())
+                .unwrap();
+        m["env"] = json!([{ "name": "GREETING", "secret": false, "required": false, "default": "it's on",
+                            "description": { "es": "x", "en": "x" } }]);
+        std::fs::write(tdir.join("zarpa.json"), m.to_string()).unwrap();
+        resume_after(
+            // Nothing on the engine fails: a no-op mock keeps the signature.
+            |s| fail(s, DELETE, "/never"),
+            src.path(),
+            |dir| {
+                let path = dir.join("zarpa.json");
+                let fixed = std::fs::read_to_string(&path).unwrap().replace("it's on", "on");
+                std::fs::write(path, fixed).unwrap();
+            },
+        );
+    }
+
+    #[test]
+    fn resume_twice_keeps_the_key_and_the_users_values() {
+        let server = MockServer::start();
+        let engine = engine_ok(&server);
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        assert_eq!(go(&init_args(&dir, &fixtures()), env(&server)).0, exit::OK);
+        // The user adds a value of their own.
+        let path = dir.join(".env.local");
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("MY_OWN=kept\n");
+        std::fs::write(&path, text).unwrap();
+        let (code, out, err) = go(&resume_args(&dir), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        engine.keys.assert_calls(1);
+        // The mock answers 201 again where a real engine says 409: the recorded password is reused.
+        engine.users.assert_calls(2);
+        let vars = read_env_local(&dir).unwrap();
+        assert!(vars.iter().any(|(k, v)| k == "ZARPA_API_KEY" && v == RUNTIME_KEY));
+        assert!(vars.iter().any(|(k, v)| k == "MY_OWN" && v == "kept"), "{vars:?}");
+        assert!(
+            !vars.iter().any(|(k, _)| k == "ZARPA_DEMO_PASSWORD") || {
+                let p = vars.iter().find(|(k, _)| k == "ZARPA_DEMO_PASSWORD").unwrap();
+                !p.1.is_empty()
+            }
+        );
+    }
+
+    #[test]
+    fn resume_refuses_folders_without_a_project_or_an_untrusted_one() {
+        let server = MockServer::start();
+        let any = server.mock(|when, then| {
+            when.any_request();
+            then.status(500);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(fixtures().join("templates/notas/zarpa.json"), dir.path().join("zarpa.json")).unwrap();
+        let (code, _, err) = go(&resume_args(dir.path()), env(&server));
+        assert_eq!(code, exit::USAGE);
+        assert!(err.contains("no .zarpa/project.json"), "{err}");
+        // A project file naming another engine: C16 applies to resume too.
+        ProjectFile {
+            endpoint: "https://elsewhere.example".into(),
+            project_id: "p".into(),
+            org_id: "o".into(),
+            pending: false,
+        }
+        .write(dir.path())
+        .unwrap();
+        let (code, _, err) = go(&resume_args(dir.path()), env(&server));
+        assert_eq!(code, exit::USAGE, "{err}");
+        any.assert_calls(0);
+    }
+
+    // C19: the project id is ours, so an ambiguous create is checked by id.
+
+    #[test]
+    fn ambiguous_create_that_succeeded_continues() {
+        let server = MockServer::start();
+        let failed = fail(&server, POST, "/v1/zarpa/console/orgs/org-1/projects");
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123");
+            then.status(200).json_body(json!({"id": "notas-abc123", "orgId": "org-1"}));
+        });
+        engine_ok(&server);
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, out, err) = go(&init_args(&dir, &fixtures()), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        failed.assert_calls(1);
+        assert_eq!(ProjectFile::read(&dir).unwrap().unwrap().project_id, "notas-abc123");
+    }
+
+    #[test]
+    fn ambiguous_create_that_did_not_happen_cleans_up() {
+        let server = MockServer::start();
+        fail(&server, POST, "/v1/zarpa/console/orgs/org-1/projects");
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123");
+            then.status(404).json_body(json!({"message": "x", "code": 404, "type": "project_not_found"}));
+        });
+        engine_ok(&server);
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, _, err) = go(&init_args(&dir, &fixtures()), env(&server));
+        assert_eq!(code, exit::RUNTIME);
+        assert!(err.contains("nothing was created") && !err.contains("--resume"), "{err}");
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn unknown_create_outcome_is_recorded_pending_and_resumable() {
+        let server = MockServer::start();
+        let mut create_fails = fail(&server, POST, "/v1/zarpa/console/orgs/org-1/projects");
+        let mut check_fails = fail(&server, GET, "/v1/zarpa/console/projects/notas-abc123");
+        let engine = engine_ok(&server);
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, _, err) = go(&init_args(&dir, &fixtures()), env(&server));
+        assert_eq!(code, exit::RUNTIME);
+        assert!(err.contains("Project notas-abc123 may have been created"), "{err}");
+        assert!(err.contains("&& zarpa init --resume"), "{err}");
+        assert!(!err.contains("Nothing was created"), "{err}");
+        let file = ProjectFile::read(&dir).unwrap().expect("recorded");
+        assert!(file.pending);
+        engine.create.assert_calls(0);
+
+        // The engine is back and the project was never made: resume makes it.
+        create_fails.delete();
+        check_fails.delete();
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123");
+            then.status(404).json_body(json!({"message": "x", "code": 404, "type": "project_not_found"}));
+        });
+        let (code, out, err) = go(&resume_args(&dir), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        engine.create.assert_calls(1);
+        assert!(!ProjectFile::read(&dir).unwrap().unwrap().pending);
+    }
+
+    // C20: npm never sees ZARPA_* variables.
+
+    #[cfg(unix)]
+    #[test]
+    fn npm_install_runs_without_zarpa_variables() {
+        use std::os::unix::fs::PermissionsExt;
+        let server = MockServer::start();
+        engine_ok(&server);
+        let bin = tempfile::tempdir().unwrap();
+        let npm = bin.path().join("npm");
+        std::fs::write(&npm, "#!/bin/sh\nenv > \"$PWD/npm-env.txt\"\n").unwrap();
+        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default());
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_zarpa"))
+            .args(["init", "--template", "notas", "--project-id", "notas-abc123", "--dir"])
+            .arg(&dir)
+            .env("PATH", path)
+            .env("ZARPA_TOKEN", token().expose())
+            .env("ZARPA_ENDPOINT", server.base_url())
+            .env("ZARPA_TEMPLATES_SOURCE", fixtures())
+            .env("ZARPA_ANYTHING_ELSE", "x")
+            .env("XDG_CONFIG_HOME", base.path().join("cfg"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        let seen = std::fs::read_to_string(dir.join("npm-env.txt")).expect("the fake npm ran");
+        assert!(seen.lines().any(|l| l.starts_with("PATH=")), "npm got an environment");
+        assert!(!seen.lines().any(|l| l.starts_with("ZARPA_")), "{seen}");
+        assert!(!seen.contains(token().expose()));
     }
 }

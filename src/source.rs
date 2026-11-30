@@ -219,17 +219,20 @@ pub fn extract_tar_gz(reader: impl Read, dest: &Path) -> anyhow::Result<()> {
         if !kind.is_file() {
             continue;
         }
-        total = total.saturating_add(entry.header().size().unwrap_or(0));
-        if total > MAX_EXTRACTED_BYTES {
-            bail!("the template archive expands to more than {MAX_EXTRACTED_BYTES} bytes");
-        }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
         }
         let executable = entry.header().mode().is_ok_and(|m| m & 0o111 != 0);
         let mut file = new_file(&target, executable).with_context(|| format!("cannot write {}", target.display()))?;
-        std::io::copy(&mut (&mut entry).take(MAX_EXTRACTED_BYTES), &mut file)
+        // Count the bytes actually written, not a header field: a PAX `size`
+        // can differ from the ustar one, so only real bytes are trusted.
+        let left = MAX_EXTRACTED_BYTES - total;
+        let written = std::io::copy(&mut (&mut entry).take(left + 1), &mut file)
             .with_context(|| format!("cannot write {}", target.display()))?;
+        total += written;
+        if total > MAX_EXTRACTED_BYTES {
+            bail!("the template archive expands to more than {MAX_EXTRACTED_BYTES} bytes");
+        }
     }
     Ok(())
 }
@@ -245,6 +248,18 @@ fn new_file(path: &Path, executable: bool) -> std::io::Result<std::fs::File> {
     }
     #[cfg(not(unix))]
     let _ = executable;
+    opts.open(path)
+}
+
+/// Opens a file for reading without following a link swapped in after the check.
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
     opts.open(path)
 }
 
@@ -280,10 +295,17 @@ fn copy_dir(src: &Path, dest: &Path, root: &Path) -> anyhow::Result<()> {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
         let path = entry.path();
+        // `.zarpa` is zarpa's own state, whatever its type: never taken along.
+        if name_str == ".zarpa" {
+            continue;
+        }
         let meta = std::fs::symlink_metadata(&path)?;
         if meta.file_type().is_symlink() {
             let rel = path.strip_prefix(root).unwrap_or(&path);
-            bail!("the template has a symbolic link ({}); templates cannot contain links", rel.display());
+            bail!(
+                "the template has a symbolic link ({}); templates cannot contain links",
+                crate::term::line(&rel.display().to_string())
+            );
         }
         if meta.is_dir() {
             if SKIPPED_DIRS.contains(&name_str.as_ref()) {
@@ -305,7 +327,7 @@ fn copy_dir(src: &Path, dest: &Path, root: &Path) -> anyhow::Result<()> {
             #[cfg(not(unix))]
             let executable = false;
             let mut out = new_file(&to, executable).with_context(|| format!("cannot write {}", to.display()))?;
-            let mut input = std::fs::File::open(&path).with_context(|| format!("cannot read {}", path.display()))?;
+            let mut input = open_no_follow(&path).with_context(|| format!("cannot read {}", path.display()))?;
             std::io::copy(&mut input, &mut out).with_context(|| format!("cannot write {}", to.display()))?;
         }
     }

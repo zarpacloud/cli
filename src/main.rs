@@ -37,13 +37,19 @@ enum Command {
         json: bool,
     },
     /// Create a project from a template: files, project, schema, demo data and .env.local.
+    ///
+    /// With --resume, run inside the folder an interrupted init left: it finishes every step
+    /// after the project's creation (schema, seed, server key, .env.local, npm, doctor).
     Init {
         /// Template id (see zarpa templates).
+        #[arg(long, required_unless_present = "resume")]
+        template: Option<String>,
+        /// Finish an init that stopped after creating the project (default --dir .).
         #[arg(long)]
-        template: String,
+        resume: bool,
         #[arg(long, help = ENDPOINT_HELP)]
         endpoint: Option<String>,
-        /// Folder for the new app (default ./<template>); must be absent or empty.
+        /// Folder for the new app (default ./<template>; . with --resume); must be absent or empty.
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Template folder or .tar.gz URL (else ZARPA_TEMPLATES_SOURCE, else the public repository).
@@ -95,8 +101,8 @@ fn main() -> ExitCode {
         Command::Templates { source, json } => {
             templates::run(&templates::TemplatesArgs { source, json }, Locale::from_env(), &mut out, &mut err)
         }
-        Command::Init { template, endpoint, dir, source, project_id, no_install } => init::run(
-            &init::InitArgs { template, endpoint, dir, source, project_id, no_install },
+        Command::Init { template, resume, endpoint, dir, source, project_id, no_install } => init::run(
+            &init::InitArgs { template, endpoint, dir, source, project_id, no_install, resume },
             CliEnv::from_process(),
             &mut out,
             &mut err,

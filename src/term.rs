@@ -32,3 +32,16 @@ pub fn line(s: &str) -> String {
 pub fn text(s: &str) -> String {
     escape(s, true)
 }
+
+/// A path or word as a POSIX shell reads it back: bare when it only holds
+/// `[A-Za-z0-9._/:@+,=-]` (and does not start with `-`), else single-quoted
+/// with `'` written as `'\''`. Control characters are then escaped, so a
+/// pasted command never runs something else.
+pub fn shell_quote(s: &str) -> String {
+    let bare = !s.is_empty()
+        && !s.starts_with('-')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-' | ':' | '@' | '+' | ',' | '='));
+    let quoted = if bare { s.to_string() } else { format!("'{}'", s.replace('\'', r"'\''")) };
+    line(&quoted)
+}

@@ -643,8 +643,7 @@ pub fn execute(plan: &Plan, m: &Manifest, remote: &RemoteSchema, api: &ProjectAp
         };
         result.with_context(|| {
             format!(
-                "{op} failed after {done} of {} change(s) were applied; run `zarpa deploy --schema` again to resume \
-                 (applied changes are kept)",
+                "{op} failed after {done} of {} change(s) were applied (they are kept; run the command again to resume)",
                 plan.ops.len()
             )
         })?;

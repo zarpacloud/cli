@@ -4,26 +4,29 @@
 //! `npm install`, doctor, next steps.
 //!
 //! Nothing is created on the engine before the template is validated and
-//! the engine offers everything it needs. Once the project exists, any
-//! failure leaves `.zarpa/project.json` behind and says how to resume with
-//! `zarpa deploy --schema`; there is never an orphan project with no trace.
+//! the engine offers everything it needs. Once the project exists (or may
+//! exist), any failure leaves `.zarpa/project.json` behind and prints
+//! `zarpa init --resume` (ruling C18), which finishes every later step
+//! idempotently; there is never an orphan project with no trace (C19).
 use super::{CliEnv, Failure, finish, read_manifest, runtime, runtime_chain, trusted_endpoint, usage};
 use crate::apply;
 use crate::capabilities;
 use crate::commands::doctor;
-use crate::console::ConsoleApi;
-use crate::endpoint::{Endpoint, TrustSource};
-use crate::envfile::{Credentials, EnvEntry, ProjectFile, write_env_local};
+use crate::console::{ConsoleApi, ProjectInfo};
+use crate::endpoint::{Endpoint, TrustSource, TrustedEndpoint};
+use crate::envfile::{Credentials, EnvEntry, ProjectFile, read_env_local, write_env_local};
 use crate::exit;
-use crate::http::Secret;
+use crate::http::{ApiError, Secret};
 use crate::manifest::Manifest;
 use crate::project::{KeySource, ProjectApi};
 use crate::seed::{self, SeedReport};
 use crate::source::{Source, copy_template, template_name_ok};
 use crate::term;
 use rand::Rng;
+use regex::Regex;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use time::OffsetDateTime;
 
 /// Lifetime of the app's server key (the engine's maximum for agent keys).
@@ -32,17 +35,22 @@ pub const SERVER_KEY_DAYS: u32 = 365;
 const PROJECT_ID_MAX: usize = 36;
 /// Random suffix length of a generated project id.
 const SUFFIX_LEN: usize = 6;
+/// A project key as the engine mints it.
+static PROJECT_KEY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^zk_[a-z0-9]{48}$").expect("key regex"));
 
 /// Parsed `zarpa init` flags.
 #[derive(Debug, Clone)]
 pub struct InitArgs {
-    pub template: String,
+    /// Required unless `resume`; with `resume`, checked against `zarpa.json`.
+    pub template: Option<String>,
     pub endpoint: Option<String>,
-    /// Default `./<template>`.
+    /// Default `./<template>` (`.` with `resume`).
     pub dir: Option<PathBuf>,
     pub source: Option<String>,
     pub project_id: Option<String>,
     pub no_install: bool,
+    /// Finish an init that stopped after the project was created.
+    pub resume: bool,
 }
 
 /// `<template>-<6 lowercase alnum>`, the template part shortened so the id
@@ -59,12 +67,47 @@ pub fn project_id_for(template: &str) -> String {
 /// Runs the command. Exit codes: 0 ok, 1 runtime error (or blocking doctor
 /// findings), 2 usage or invalid template, 3 missing capabilities.
 pub fn run(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let result = init(args, env, out, err);
+    let result = if args.resume { resume(args, env, out, err) } else { init(args, env, out, err) };
     finish("init", result, err)
 }
 
+/// The command that finishes an interrupted init (ruling C18).
+fn resume_command(dest: &Path, trusted: &TrustedEndpoint, project_without_file: Option<&str>) -> String {
+    let mut cmd = format!("cd {} && zarpa init --resume", term::shell_quote(&dest.display().to_string()));
+    if trusted.source == TrustSource::Flag {
+        cmd.push_str(&format!(" --endpoint {}", term::shell_quote(trusted.endpoint.base())));
+    }
+    if let Some(id) = project_without_file {
+        cmd.push_str(&format!(" --project-id {}", term::shell_quote(id)));
+    }
+    cmd
+}
+
+/// A create that failed with a 4xx was refused before anything was stored;
+/// a network error, timeout or 5xx may have created the project.
+fn definitely_not_created(e: &ApiError) -> bool {
+    (400..500).contains(&e.status)
+}
+
+/// Capabilities the engine lacks, as the exit-3 failure.
+fn check_capabilities(m: &Manifest, endpoint: &Endpoint, tail: &str, err: &mut dyn Write) -> Result<(), Failure> {
+    let caps = capabilities::fetch_with_warnings(endpoint, err).map_err(runtime)?;
+    let requires: Vec<String> = m.requires.iter().map(|c| c.as_str().to_string()).collect();
+    let missing = caps.missing(&requires);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(Failure(
+        exit::MISSING_CAPABILITIES,
+        format!(
+            "This template needs features this Zarpa server does not offer yet: {} (coming). {tail}",
+            missing.join(", ")
+        ),
+    ))
+}
+
 fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Failure> {
-    let id = args.template.as_str();
+    let id = args.template.as_deref().ok_or_else(|| usage("pass --template <id>, or --resume inside a project"))?;
     // 1. The template: a safe name, a valid manifest whose id is the name.
     if !template_name_ok(id) {
         return Err(usage(format!("\"{id}\" is not a template name (a-z, 0-9 and -, 3-40 characters)")));
@@ -85,18 +128,7 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
     }
 
     // 2. Every feature the template needs, before anything is created.
-    let caps = capabilities::fetch_with_warnings(&trusted.endpoint, err).map_err(runtime)?;
-    let requires: Vec<String> = m.requires.iter().map(|c| c.as_str().to_string()).collect();
-    let missing = caps.missing(&requires);
-    if !missing.is_empty() {
-        return Err(Failure(
-            exit::MISSING_CAPABILITIES,
-            format!(
-                "This template needs features this Zarpa server does not offer yet: {} (coming). Nothing was created.",
-                missing.join(", ")
-            ),
-        ));
-    }
+    check_capabilities(&m, &trusted.endpoint, "Nothing was created.", err)?;
 
     // 3. The files.
     let dest_existed = dest.exists();
@@ -112,34 +144,119 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
     // 4. The project, recorded at once.
     let console = ConsoleApi::new(trusted.endpoint.clone(), token);
     let project_id = args.project_id.clone().unwrap_or_else(|| project_id_for(id));
-    let created = console.me().and_then(|me| console.create_project(&me.org_id, &project_id, &m.name.en));
-    let info = match created {
-        Ok(info) => info,
+    let me = match console.me() {
+        Ok(me) => me,
         Err(e) => {
-            // Nothing exists on the engine: leave no half-made folder either.
             remove_copy(&dest, dest_existed);
             return Err(runtime(format!("{e}. Nothing was created.")));
         }
     };
-    let file =
-        ProjectFile { endpoint: trusted.endpoint.base().to_string(), project_id: info.id.clone(), org_id: info.org_id };
-    let recorded = file.write(&dest);
-
+    let record = |id: &str, org: &str, pending: bool| {
+        ProjectFile {
+            endpoint: trusted.endpoint.base().to_string(),
+            project_id: id.into(),
+            org_id: org.into(),
+            pending,
+        }
+        .write(&dest)
+    };
+    let info = match console.create_project(&me.org_id, &project_id, &m.name.en) {
+        Ok(info) => info,
+        Err(e) if definitely_not_created(&e) => {
+            // Refused before anything was stored: leave no half-made folder either.
+            remove_copy(&dest, dest_existed);
+            return Err(runtime(format!("{e}. Nothing was created.")));
+        }
+        // Ambiguous (timeout, dropped connection, 5xx): the id is ours, so ask (C19).
+        Err(e) => match console.get_project(&project_id) {
+            Ok(Some(info)) => info,
+            Ok(None) => {
+                remove_copy(&dest, dest_existed);
+                return Err(runtime(format!("{e}. The engine has no project {project_id}: nothing was created.")));
+            }
+            Err(check) => {
+                let recorded = record(&project_id, &me.org_id, true);
+                let cmd = resume_command(&dest, &trusted, recorded.is_err().then_some(project_id.as_str()));
+                return Err(runtime(format!(
+                    "{e}\nProject {project_id} may have been created (checking failed: {check}). \
+                     Check the console, or fix the cause and run: {cmd}"
+                )));
+            }
+        },
+    };
+    let recorded = record(&info.id, &info.org_id, false);
+    let cmd = resume_command(&dest, &trusted, recorded.is_err().then_some(info.id.as_str()));
     let ctx = Ctx { m: &m, endpoint: &trusted.endpoint, console: &console, project: &info.id, dest: &dest, locale };
     let steps = match &recorded {
-        Ok(()) => after_project(&ctx, args.no_install, out, err),
+        Ok(()) => {
+            writeln!(out, "created project {} in {}", term::line(&info.id), term::line(&dest.display().to_string()))
+                .map_err(runtime)?;
+            after_project(&ctx, args.no_install, out, err)
+        }
         Err(e) => Err(runtime_chain(e)),
     };
     steps.map_err(|Failure(_, cause)| {
-        let mut resume = format!("cd {} && zarpa deploy --schema", dest.display());
-        if trusted.source == TrustSource::Flag {
-            resume.push_str(&format!(" --endpoint {}", trusted.endpoint));
-        }
-        if recorded.is_err() {
-            resume.push_str(&format!(" --project {}", info.id));
-        }
-        Failure(exit::RUNTIME, format!("{cause}\nProject {} was created. Fix the cause and run: {resume}", info.id))
+        Failure(exit::RUNTIME, format!("{cause}\nProject {} was created. Fix the cause and run: {cmd}", info.id))
     })
+}
+
+/// `zarpa init --resume`: inside a folder `init` left behind, finishes every
+/// step after the project's creation. Each step is idempotent: a platform
+/// that exists counts as done, the schema plan is additive, seed users reuse
+/// `.zarpa/credentials.json`, a server key already in `.env.local` is kept,
+/// and values the user put in `.env.local` stay.
+fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Failure> {
+    let dest = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
+    let m = read_manifest(&dest.join("zarpa.json"))?;
+    if let Some(t) = args.template.as_deref().filter(|t| *t != m.id) {
+        return Err(usage(format!("this folder holds template {}, not {}", m.id, term::line(t))));
+    }
+    let trusted = trusted_endpoint(args.endpoint.as_deref(), &env)?;
+    let file = ProjectFile::read(&dest).map_err(|e| usage(format!("{e:#}")))?;
+    if let Some(f) = &file {
+        trusted.confirm_project_file(&f.endpoint).map_err(usage)?;
+    } else if args.project_id.is_none() {
+        return Err(usage(format!(
+            "{} has no .zarpa/project.json; run zarpa init --resume inside the project folder, \
+             or pass --project-id <id>",
+            dest.display()
+        )));
+    }
+    let locale = env.locale;
+    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    check_capabilities(&m, &trusted.endpoint, "Nothing was changed.", err)?;
+    let console = ConsoleApi::new(trusted.endpoint.clone(), token);
+
+    let wanted = args.project_id.clone().or_else(|| file.as_ref().map(|f| f.project_id.clone())).unwrap_or_default();
+    let cmd = resume_command(&dest, &trusted, None);
+    let again =
+        |cause: String| Failure(exit::RUNTIME, format!("{cause}\nProject {wanted}: fix the cause and run: {cmd}"));
+    let info: ProjectInfo = match &file {
+        Some(f) if !f.pending && args.project_id.as_deref().is_none_or(|p| p == f.project_id) => {
+            ProjectInfo { id: f.project_id.clone(), org_id: f.org_id.clone() }
+        }
+        Some(f) if f.pending => match console.get_project(&f.project_id).map_err(|e| again(e.to_string()))? {
+            Some(info) => info,
+            // The lost create never happened: make it now, with the same id.
+            None => console.create_project(&f.org_id, &f.project_id, &m.name.en).map_err(|e| again(e.to_string()))?,
+        },
+        _ => console
+            .get_project(&wanted)
+            .map_err(|e| again(e.to_string()))?
+            .ok_or_else(|| usage(format!("there is no project {wanted} that this token can reach")))?,
+    };
+    ProjectFile {
+        endpoint: trusted.endpoint.base().to_string(),
+        project_id: info.id.clone(),
+        org_id: info.org_id,
+        pending: false,
+    }
+    .write(&dest)
+    .map_err(|e| again(format!("{e:#}")))?;
+    writeln!(out, "resuming project {} in {}", term::line(&info.id), term::line(&dest.display().to_string()))
+        .map_err(runtime)?;
+    let ctx = Ctx { m: &m, endpoint: &trusted.endpoint, console: &console, project: &info.id, dest: &dest, locale };
+    after_project(&ctx, args.no_install, out, err).map_err(|Failure(_, cause)| again(cause))
 }
 
 /// Removes the files step 3 copied (the folder was absent or empty).
@@ -163,8 +280,6 @@ struct Ctx<'a> {
 fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Failure> {
     let io = |e: std::io::Error| runtime(e);
     let m = c.m;
-    writeln!(out, "created project {} in {}", term::line(c.project), term::line(&c.dest.display().to_string()))
-        .map_err(io)?;
 
     // 5. The local dev server may call the project from the browser.
     c.console.add_web_platform(c.project, "localhost", "localhost").map_err(runtime)?;
@@ -198,17 +313,30 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     .map_err(io)?;
 
     // 8. The app's server key (data scopes only, bound to this agent token).
-    let server_key = match &m.server_key {
-        Some(k) => Some(
-            c.console
+    // A key an earlier run already wrote to .env.local is kept, not minted
+    // again: each mint counts toward the token's 20 live keys.
+    // The key is recorded in .zarpa/credentials.json the moment it exists.
+    let existing = read_env_local(c.dest).unwrap_or_default();
+    let kept_key = existing
+        .iter()
+        .find(|(k, v)| k == "ZARPA_API_KEY" && PROJECT_KEY_RE.is_match(v))
+        .map(|(_, v)| Secret::new(v.clone()))
+        .or_else(|| creds.server_key());
+    let server_key = match (&m.server_key, kept_key) {
+        (Some(_), Some(k)) => Some(k),
+        (Some(k), None) => {
+            let key = c
+                .console
                 .create_runtime_key(c.project, &format!("{}-server", m.id), &k.scopes, SERVER_KEY_DAYS)
-                .map_err(runtime)?,
-        ),
-        None => None,
+                .map_err(runtime)?;
+            creds.set_server_key(&key).map_err(|e| runtime_chain(&e))?;
+            Some(key)
+        }
+        (None, _) => None,
     };
 
     // 9. .env.local (0600, git-ignored).
-    let vars = env_entries(c, server_key.as_ref(), &report, err).map_err(io)?;
+    let vars = env_entries(c, server_key.as_ref(), &report, &existing, err).map_err(io)?;
     write_env_local(c.dest, &vars).map_err(|e| runtime_chain(&e))?;
     writeln!(out, "wrote .env.local (keys and the demo login stay there; never commit it)").map_err(io)?;
 
@@ -222,7 +350,7 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     let blocking = doctor::render(&doctor_report, c.locale, out).map_err(io)?;
 
     // 12. Next steps.
-    let dir = term::line(&c.dest.display().to_string());
+    let dir = term::shell_quote(&c.dest.display().to_string());
     writeln!(out, "\nnext: cd {dir} && npm run dev").map_err(io)?;
     if blocking > 0 {
         writeln!(err, "zarpa init: fix the doctor findings above, then run: cd {dir} && zarpa doctor").map_err(io)?;
@@ -236,6 +364,7 @@ fn env_entries(
     c: &Ctx<'_>,
     server_key: Option<&Secret>,
     report: &SeedReport,
+    existing: &[(String, String)],
     err: &mut dyn Write,
 ) -> std::io::Result<Vec<EnvEntry>> {
     let m = c.m;
@@ -267,15 +396,41 @@ fn env_entries(
         vars.push(plain("ZARPA_DEMO_EMAIL", user.email.clone()));
         vars.push(secret("ZARPA_DEMO_PASSWORD", known.unwrap_or_default()));
     }
+    // A value the user already set (an earlier run, then their edit) wins over the default.
     for e in &m.env {
-        vars.push(EnvEntry { name: e.name.clone(), value: e.default.clone().unwrap_or_default(), secret: e.secret });
+        let value = existing
+            .iter()
+            .find(|(k, v)| *k == e.name && !v.is_empty())
+            .map(|(_, v)| v.clone())
+            .or_else(|| e.default.clone())
+            .unwrap_or_default();
+        vars.push(EnvEntry { name: e.name.clone(), value, secret: e.secret });
+    }
+    // Lines the user added stay, after zarpa's own.
+    for (k, v) in existing {
+        if !vars.iter().any(|x| &x.name == k) {
+            vars.push(EnvEntry { name: k.clone(), value: v.clone(), secret: false });
+        }
     }
     Ok(vars)
 }
 
+/// A child process without any `ZARPA_*` variable (ruling C20): `npm
+/// install` runs every dependency's lifecycle scripts, and none of them may
+/// read the agent token.
+pub fn child_command(program: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().starts_with("ZARPA_") {
+            cmd.env_remove(&k);
+        }
+    }
+    cmd
+}
+
 /// `npm install` in the project; a missing or failing npm is a warning.
 fn npm_install(dir: &Path, err: &mut dyn Write) -> std::io::Result<()> {
-    match std::process::Command::new("npm").arg("install").current_dir(dir).status() {
+    match child_command("npm").arg("install").current_dir(dir).status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => writeln!(err, "warning: npm install failed ({s}); run it yourself in the project folder"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

@@ -35,29 +35,53 @@ pub fn sort(findings: &mut [Finding]) {
     findings.sort_by(|a, b| (rank(&a.severity), &a.key).cmp(&(rank(&b.severity), &b.key)));
 }
 
-/// One `key_in_repo` finding (critical) per key the local scan found. The
-/// key itself is never repeated.
+/// One critical finding per key the local scan found: `key_in_repo` for a
+/// key in a file git or the browser can see, `key_in_public_env` for a key
+/// in a `NEXT_PUBLIC_*` line of `.env*.local`. The key itself is never repeated.
 pub fn key_findings(scan: &[LocalFinding]) -> Vec<Finding> {
     scan.iter()
         .map(|f| {
             let target = format!("{}:{}", f.path.display(), f.line);
+            let (id, message, fix) = if f.public_env {
+                (
+                    "key_in_public_env",
+                    Text {
+                        es: format!(
+                            "Una variable NEXT_PUBLIC_ en {target} guarda una llave de Zarpa: Next.js la envía a todos los navegadores."
+                        ),
+                        en: format!(
+                            "A NEXT_PUBLIC_ variable in {target} holds a Zarpa key: Next.js sends it to every browser."
+                        ),
+                    },
+                    Text {
+                        es: "Quita el prefijo NEXT_PUBLIC_ (usa la llave solo en el servidor), revócala en la consola y crea otra.".into(),
+                        en: "Drop the NEXT_PUBLIC_ prefix (use the key on the server only), revoke it in the console and create a new one.".into(),
+                    },
+                )
+            } else {
+                (
+                    "key_in_repo",
+                    Text {
+                        es: format!(
+                            "Hay una llave o token de Zarpa en {target}: cualquiera que lea el repositorio o el sitio puede usarlo."
+                        ),
+                        en: format!(
+                            "A Zarpa key or token is in {target}: anyone who reads the repository or the site can use it."
+                        ),
+                    },
+                    Text {
+                        es: "Bórrala de ese archivo, revócala en la consola y crea otra; guarda las llaves solo en .env.local y úsalas solo en el servidor.".into(),
+                        en: "Remove it from that file, revoke it in the console and create a new one; keep keys only in .env.local and use them on the server only.".into(),
+                    },
+                )
+            };
             Finding {
-                id: "key_in_repo".into(),
-                key: format!("key_in_repo:{target}"),
+                id: id.into(),
+                key: format!("{id}:{target}"),
                 severity: "critical".into(),
-                target: target.clone(),
-                message: Text {
-                    es: format!(
-                        "Hay una llave o token de Zarpa en {target}: cualquiera que lea el repositorio o el sitio puede usarlo."
-                    ),
-                    en: format!(
-                        "A Zarpa key or token is in {target}: anyone who reads the repository or the site can use it."
-                    ),
-                },
-                fix: Text {
-                    es: "Bórrala de ese archivo, revócala en la consola y crea otra; guarda las llaves solo en .env.local y úsalas solo en el servidor.".into(),
-                    en: "Remove it from that file, revoke it in the console and create a new one; keep keys only in .env.local and use them on the server only.".into(),
-                },
+                target,
+                message,
+                fix,
             }
         })
         .collect()

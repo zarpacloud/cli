@@ -102,6 +102,16 @@ impl ConsoleApi {
         Ok(ProjectInfo { id: http::str_field(&v, "/id")?, org_id: http::str_field(&v, "/orgId")? })
     }
 
+    /// `GET /projects/{id}`: the project, or `None` when the engine answers
+    /// `404` (it does not exist, or the token cannot reach it).
+    pub fn get_project(&self, id: &str) -> Result<Option<ProjectInfo>, ApiError> {
+        match self.call(Method::GET, &format!("/projects/{}", seg(id)?), None) {
+            Ok(v) => Ok(Some(ProjectInfo { id: http::str_field(&v, "/id")?, org_id: http::str_field(&v, "/orgId")? })),
+            Err(e) if e.status == 404 => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// `POST /projects/{id}/platforms {kind: "web", name, hostname}`. A
     /// platform that already exists (`409`) counts as done.
     pub fn add_web_platform(&self, project: &str, name: &str, hostname: &str) -> Result<(), ApiError> {

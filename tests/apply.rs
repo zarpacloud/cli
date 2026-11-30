@@ -426,7 +426,10 @@ fn execute_stops_at_the_first_failure_and_names_it() {
     let text = format!("{err:#}");
     assert!(text.contains("create collection notes failed") && text.contains("bad name"), "{text}");
     // m3: the error says how far it got and how to resume.
-    assert!(text.contains("after 1 of 10 change(s)") && text.contains("again to resume"), "{text}");
+    assert!(
+        text.contains("after 1 of 10 change(s)") && text.contains("again to resume") && text.contains("they are kept"),
+        "{text}"
+    );
     colls.assert_calls(1);
 }
 
@@ -572,7 +575,12 @@ fn passwords_differ_between_users() {
 fn project_file_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(ProjectFile::read(dir.path()).unwrap(), None);
-    let f = ProjectFile { endpoint: "http://localhost:8790".into(), project_id: "shop".into(), org_id: "org-1".into() };
+    let f = ProjectFile {
+        endpoint: "http://localhost:8790".into(),
+        project_id: "shop".into(),
+        org_id: "org-1".into(),
+        pending: false,
+    };
     f.write(dir.path()).unwrap();
     let text = std::fs::read_to_string(dir.path().join(".zarpa/project.json")).unwrap();
     assert!(text.contains("\"projectId\": \"shop\"") && text.contains("\"orgId\""), "{text}");
@@ -587,7 +595,7 @@ fn project_file_round_trips() {
 fn project_dir(server: &MockServer) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(notas_dir().join("zarpa.json"), dir.path().join("zarpa.json")).unwrap();
-    ProjectFile { endpoint: server.base_url(), project_id: "shop".into(), org_id: "org-1".into() }
+    ProjectFile { endpoint: server.base_url(), project_id: "shop".into(), org_id: "org-1".into(), pending: false }
         .write(dir.path())
         .unwrap();
     dir
@@ -1269,7 +1277,12 @@ fn writes_never_follow_planted_symlinks() {
     let mut creds = Credentials::open(dir.path()).unwrap();
     let err = creds.set("demo@example.com", &zarpa_cli::seed::generate_password(), false).unwrap_err();
     assert!(err.to_string().contains("symbolic link"), "{err}");
-    let pf = ProjectFile { endpoint: "https://api.zarpa.run".into(), project_id: "p".into(), org_id: "o".into() };
+    let pf = ProjectFile {
+        endpoint: "https://api.zarpa.run".into(),
+        project_id: "p".into(),
+        org_id: "o".into(),
+        pending: false,
+    };
     assert!(pf.write(dir.path()).unwrap_err().to_string().contains("symbolic link"));
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
 
@@ -1331,6 +1344,7 @@ fn untrusted_strings_are_escaped_on_the_terminal() {
         endpoint: "https://x.example\u{1b}]0;owned\u{7}".into(),
         project_id: "p".into(),
         org_id: "o".into(),
+        pending: false,
     };
     pf.write(dir.path()).unwrap();
     let (code, out, err) = run_deploy_with(dir.path(), None, None, env_with(None));
@@ -1359,7 +1373,11 @@ fn deploy_doctor_includes_the_local_key_scan() {
     mock_schema(&server, true, engine_collections(|_| {}), engine_buckets());
     mock_doctor(&server, json!([]));
     let dir = project_dir(&server);
-    std::fs::write(dir.path().join("leak.ts"), format!("const k = \"zk_{}\";\n", "z1".repeat(24))).unwrap();
+    std::fs::write(
+        dir.path().join("leak.ts"),
+        format!("const k = \"zk_{}\";\n", "z1x2c3v4b5n6m7a8s9d0f1g2h3j4k5l6q7w8e9r0t1y2u3i4"),
+    )
+    .unwrap();
     let (code, out, _) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::RUNTIME, "{out}");
     assert!(out.contains("[critical] leak.ts:1"), "{out}");
