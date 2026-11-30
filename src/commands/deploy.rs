@@ -3,7 +3,7 @@
 //!
 //! Seed data is never loaded here: deploy may run against a project with
 //! real data, and seeding is `zarpa init`'s job.
-use super::{Failure, finish, project_target, read_manifest, runtime, runtime_chain, usage};
+use super::{Failure, finish, project_target, read_manifest, runtime, runtime_chain, usage, vouch_explicit};
 use crate::apply;
 use crate::capabilities;
 use crate::commands::doctor;
@@ -19,9 +19,10 @@ pub struct DeployArgs {
     pub schema: bool,
     /// Project folder holding `zarpa.json` and `.zarpa/project.json`.
     pub dir: PathBuf,
-    /// The engine to use; trusted with the token (ruling C16).
+    /// The engine to use, trusted with the token.
     pub endpoint: Option<String>,
-    /// Overrides the project id in `.zarpa/project.json`.
+    /// Overrides the project id in `.zarpa/project.json`; also how the user
+    /// chooses a project zarpa init did not create in this folder.
     pub project: Option<String>,
 }
 
@@ -29,7 +30,8 @@ pub struct DeployArgs {
 pub use super::CliEnv as DeployEnv;
 
 /// Runs the command. Exit codes: 0 ok, 1 runtime error or blocking doctor
-/// findings, 2 usage or invalid manifest (or an untrusted endpoint), 3
+/// findings, 2 usage or invalid manifest (or an untrusted endpoint or
+/// project file), 3
 /// missing capabilities, 4 schema conflicts.
 pub fn run(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let result = deploy(args, env, out, err);
@@ -42,9 +44,12 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     }
     let m = read_manifest(&args.dir.join("zarpa.json"))?;
     // The token's destination comes only from the user (flag, environment,
-    // user config) or the default, never from a file inside the project:
-    // a cloned repo must not redirect it (ruling C16).
-    let (endpoint, project) = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
+    // user config) or the default, never from a file inside the project, and
+    // the project from --project or from a project file the user's own proof
+    // vouches for: a cloned repo can neither redirect the token nor aim it
+    // at someone else's project.
+    let target = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
+    let (endpoint, project) = (target.endpoint.clone(), target.project.clone());
     let env_locale = env.locale;
     let token = env.token.map_err(|e| usage(e.to_string()))?;
 
@@ -59,6 +64,7 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     }
 
     let console = ConsoleApi::new(endpoint.clone(), token);
+    vouch_explicit(&console, &target, &args.dir, env.config_dir.as_deref(), err)?;
     let api = ProjectApi::new(endpoint, project.clone(), KeySource::Session(console.clone(), project.clone()));
     let remote = apply::snapshot(&api, &m).map_err(|e| runtime_chain(&e))?;
     let plan = apply::plan(&m, &remote);

@@ -11,6 +11,7 @@ pub mod locale;
 pub mod localscan;
 pub mod manifest;
 pub mod project;
+pub mod proof;
 pub mod seed;
 pub mod source;
 pub mod term;

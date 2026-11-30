@@ -14,6 +14,7 @@ use zarpa_cli::http::Secret;
 use zarpa_cli::locale::Locale;
 use zarpa_cli::manifest::{AttrType, Manifest, validate};
 use zarpa_cli::project::{KeySource, ProjectApi};
+use zarpa_cli::proof::Proofs;
 use zarpa_cli::seed::{PASSWORD_LEN, SeedSet, apply_seed, load_seed, resolve_now};
 
 fn notas_dir() -> PathBuf {
@@ -425,7 +426,7 @@ fn execute_stops_at_the_first_failure_and_names_it() {
     let err = execute(&plan(&m, &RemoteSchema::default()), &m, &RemoteSchema::default(), &api(&server)).unwrap_err();
     let text = format!("{err:#}");
     assert!(text.contains("create collection notes failed") && text.contains("bad name"), "{text}");
-    // m3: the error says how far it got and how to resume.
+    // The error says how far it got and how to resume.
     assert!(
         text.contains("after 1 of 10 change(s)") && text.contains("again to resume") && text.contains("they are kept"),
         "{text}"
@@ -546,7 +547,7 @@ fn apply_seed_creates_and_counts() {
 
 #[test]
 fn existing_seed_user_has_no_password_to_show() {
-    // M3: the engine kept the old password, so the generated one is useless.
+    // The engine kept the old password, so the generated one is useless.
     for kind in ["user_already_exists", "user_email_already_exists"] {
         let server = MockServer::start();
         mock_mint(&server);
@@ -591,13 +592,33 @@ fn project_file_round_trips() {
 
 // ---- zarpa deploy --schema -------------------------------------------------
 
-/// A project folder with the notas manifest and a project file for `server`.
-fn project_dir(server: &MockServer) -> tempfile::TempDir {
+thread_local! {
+    /// This test's user config folder (each test runs on its own thread;
+    /// the folder goes when the thread ends). Tests never read ~/.config.
+    static CONFIG: tempfile::TempDir = tempfile::tempdir().unwrap();
+}
+
+fn config_dir() -> PathBuf {
+    CONFIG.with(|c| c.path().to_path_buf())
+}
+
+/// A folder as a repo ships it: the notas manifest and a project file
+/// naming project `shop` on `server`, with no proof that the user chose it.
+fn shipped_dir(server: &MockServer) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(notas_dir().join("zarpa.json"), dir.path().join("zarpa.json")).unwrap();
     ProjectFile { endpoint: server.base_url(), project_id: "shop".into(), org_id: "org-1".into(), pending: false }
         .write(dir.path())
         .unwrap();
+    dir
+}
+
+/// A folder `zarpa init` made: [`shipped_dir`] plus the user's proof (in
+/// this test's config folder) that project `shop` belongs to it.
+fn project_dir(server: &MockServer) -> tempfile::TempDir {
+    let dir = shipped_dir(server);
+    let endpoint = Endpoint::parse(&server.base_url()).unwrap();
+    Proofs::new(&config_dir()).record("shop", "org-1", &endpoint, dir.path()).unwrap();
     dir
 }
 
@@ -616,9 +637,9 @@ fn mock_doctor(server: &MockServer, findings: Value) -> Mock<'_> {
     })
 }
 
-/// No user config: tests never read the real `~/.config/zarpa`.
+/// The test's own user config folder: never the real `~/.config/zarpa`.
 fn env_with(trusted: Option<String>) -> DeployEnv {
-    DeployEnv { token: Ok(token()), endpoint: trusted, config_dir: None, locale: Locale::En }
+    DeployEnv { token: Ok(token()), endpoint: trusted, config_dir: Some(config_dir()), locale: Locale::En }
 }
 
 /// Runs deploy with `--endpoint` = `flag` and `ZARPA_ENDPOINT` = `trusted`.
@@ -759,6 +780,11 @@ fn deploy_missing_capability_exits_3() {
 fn deploy_flags_override_the_project_file() {
     let server = MockServer::start();
     mock_capabilities(&server, &["db", "auth", "storage"]);
+    // A project named with --project is looked up first.
+    let lookup = server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/console/projects/other");
+        then.status(200).json_body(json!({"id": "other", "orgId": "org-1"}));
+    });
     let other = server.mock(|when, then| {
         when.method(POST).path("/v1/zarpa/console/projects/other/session-key");
         then.status(403).json_body(json!({"message": "no access", "code": 403, "type": "general_access_forbidden"}));
@@ -767,6 +793,7 @@ fn deploy_flags_override_the_project_file() {
     let (code, _, err) = run_deploy(dir.path(), &server, Some("other"));
     assert_eq!(code, exit::RUNTIME);
     assert!(err.contains("no access"), "{err}");
+    lookup.assert_calls(1);
     other.assert_calls(1);
 
     // A plain-http remote endpoint is refused before any request.
@@ -825,9 +852,9 @@ fn deploy_binary_reads_the_token_from_the_environment_only() {
     assert_eq!(out.status.code(), Some(exit::USAGE));
 }
 
-// ---- fix round 1 -----------------------------------------------------------
+// ---- settings, drift, trust ---------------------------------------------------
 
-// I1 / C14: settings deploy does not manage are read and sent back.
+// Settings deploy does not manage are read and sent back.
 
 #[test]
 fn snapshot_reads_unmanaged_settings() {
@@ -886,7 +913,7 @@ fn updates_send_unmanaged_settings_back_unchanged() {
     bucket.assert_calls(1);
 }
 
-// I2 / C15: default/min/max drift is a warning, never applied.
+// Default/min/max drift is a warning, never applied.
 
 #[test]
 fn engine_reported_bounds_and_defaults_do_not_drift() {
@@ -956,7 +983,7 @@ fn changed_default_is_one_warning_and_deploy_still_exits_0() {
     assert!(out.contains("nothing to apply"), "{out}");
 }
 
-// I3: generated passwords are on disk before the user exists.
+// Generated passwords are on disk before the user exists.
 
 #[test]
 fn seed_passwords_survive_a_later_failure_and_are_reused() {
@@ -1037,7 +1064,7 @@ fn a_failed_user_create_retries_with_the_same_password() {
     assert!(Credentials::open(dir.path()).unwrap().get("demo@example.com").unwrap().confirmed);
 }
 
-// I4 / C16: the token goes only to an endpoint the user trusts.
+// The token goes only to an endpoint the user trusts.
 
 #[test]
 fn cloned_repo_cannot_redirect_the_token() {
@@ -1065,6 +1092,141 @@ fn cloned_repo_cannot_redirect_the_token() {
     stolen.assert_calls(0);
 }
 
+/// A shipped project file names a project on the trusted engine (ids
+/// are public). Without the user's proof for this folder, deploy refuses
+/// before any request; `--project` is how the user chooses it on purpose.
+#[test]
+fn deploy_refuses_a_shipped_project_file_without_proof() {
+    let server = MockServer::start();
+    let any = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
+    });
+    let dir = shipped_dir(&server);
+    let (code, out, err) = run_deploy(dir.path(), &server, None);
+    assert_eq!(code, exit::USAGE, "{out}\n{err}");
+    assert!(err.contains("zarpa will not touch it") && err.contains("--project shop"), "{err}");
+    any.assert_calls(0);
+
+    // A proof for the same project in another folder (the user's real
+    // checkout) does not vouch for this one.
+    let mine = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::parse(&server.base_url()).unwrap();
+    Proofs::new(&config_dir()).record("shop", "org-1", &endpoint, mine.path()).unwrap();
+    assert_eq!(run_deploy(dir.path(), &server, None).0, exit::USAGE);
+    // Nor one for another organization or engine.
+    let other_org = shipped_dir(&server);
+    Proofs::new(&config_dir()).record("shop", "org-2", &endpoint, other_org.path()).unwrap();
+    assert_eq!(run_deploy(other_org.path(), &server, None).0, exit::USAGE);
+    // A proof file a repo or another user could have written is refused.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let proof = Proofs::new(&config_dir()).path("shop").unwrap();
+        Proofs::new(&config_dir()).record("shop", "org-1", &endpoint, dir.path()).unwrap();
+        std::fs::set_permissions(&proof, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let (code, _, err) = run_deploy(dir.path(), &server, None);
+        assert_eq!(code, exit::USAGE, "{err}");
+        assert!(err.contains("readable by others"), "{err}");
+        std::fs::remove_file(&proof).unwrap();
+    }
+    // Doctor applies the same rule.
+    let args = zarpa_cli::commands::doctor::DoctorArgs {
+        dir: dir.path().to_path_buf(),
+        project: None,
+        endpoint: None,
+        json: true,
+    };
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    assert_eq!(zarpa_cli::commands::doctor::run(&args, env_with(Some(server.base_url())), &mut o, &mut e), exit::USAGE);
+    any.assert_calls(0);
+}
+
+/// A project id from a shipped file never becomes a path outside the
+/// proofs folder.
+#[test]
+fn proof_paths_never_leave_their_folder() {
+    let proofs = Proofs::new(&config_dir());
+    for bad in ["../config", "a/b", ".hidden", "", "x\0y"] {
+        assert!(proofs.path(bad).is_none(), "{bad:?}");
+        assert!(proofs.read(bad).unwrap().is_none());
+    }
+    let endpoint = Endpoint::parse("http://localhost:9").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    assert!(proofs.record("../config", "o", &endpoint, dir.path()).is_err());
+    assert!(!proofs.vouches("../config", "o", &endpoint, dir.path()).unwrap());
+    // Forgetting the last folder removes the file.
+    proofs.record("p1", "o", &endpoint, dir.path()).unwrap();
+    proofs.forget("p1", dir.path()).unwrap();
+    assert!(!proofs.path("p1").unwrap().exists());
+}
+
+/// `--project` acts after a lookup and records the choice, so the next
+/// run in this folder needs no flag.
+#[test]
+fn explicit_project_is_looked_up_and_remembered() {
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "auth", "storage"]);
+    let lookup = server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/console/projects/shop");
+        then.status(200).json_body(json!({"id": "shop", "orgId": "org-1"}));
+    });
+    mock_mint(&server);
+    mock_schema(&server, true, engine_collections(|_| {}), engine_buckets());
+    mock_doctor(&server, json!([]));
+    let dir = shipped_dir(&server);
+    let (code, out, err) = run_deploy(dir.path(), &server, Some("shop"));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    lookup.assert_calls(1);
+    let (code, out, err) = run_deploy(dir.path(), &server, None);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    lookup.assert_calls(1);
+    let proof = std::fs::metadata(Proofs::new(&config_dir()).path("shop").unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(proof.permissions().mode() & 0o777, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = proof;
+
+    // A project the token cannot see is an error, and nothing is recorded.
+    let missing = tempfile::tempdir().unwrap();
+    std::fs::copy(notas_dir().join("zarpa.json"), missing.path().join("zarpa.json")).unwrap();
+    let (code, _, err) = run_deploy(missing.path(), &server, Some("ghost"));
+    assert_eq!(code, exit::RUNTIME);
+    assert!(err.contains("project ghost does not exist"), "{err}");
+    assert!(!Proofs::new(&config_dir()).path("ghost").unwrap().exists());
+}
+
+/// A pending project file (its create never confirmed) sends the user
+/// to `zarpa init --resume` instead of failing with raw 404s.
+#[test]
+fn deploy_and_doctor_refuse_a_pending_project() {
+    let server = MockServer::start();
+    let any = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
+    });
+    let dir = project_dir(&server);
+    ProjectFile { endpoint: server.base_url(), project_id: "shop".into(), org_id: "org-1".into(), pending: true }
+        .write(dir.path())
+        .unwrap();
+    let (code, _, err) = run_deploy(dir.path(), &server, None);
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("may not exist yet") && err.contains("zarpa init --resume"), "{err}");
+    let args = zarpa_cli::commands::doctor::DoctorArgs {
+        dir: dir.path().to_path_buf(),
+        project: None,
+        endpoint: None,
+        json: false,
+    };
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    assert_eq!(zarpa_cli::commands::doctor::run(&args, env_with(Some(server.base_url())), &mut o, &mut e), exit::USAGE);
+    assert!(String::from_utf8(e).unwrap().contains("zarpa init --resume"));
+    any.assert_calls(0);
+}
+
 #[test]
 fn user_config_outside_the_project_is_trusted() {
     let server = MockServer::start();
@@ -1072,9 +1234,11 @@ fn user_config_outside_the_project_is_trusted() {
     mock_mint(&server);
     mock_schema(&server, true, engine_collections(|_| {}), engine_buckets());
     mock_doctor(&server, json!([]));
-    let dir = project_dir(&server);
+    let dir = shipped_dir(&server);
     let config = tempfile::tempdir().unwrap();
     std::fs::write(config.path().join("config.json"), json!({"endpoint": server.base_url()}).to_string()).unwrap();
+    let endpoint = Endpoint::parse(&server.base_url()).unwrap();
+    Proofs::new(config.path()).record("shop", "org-1", &endpoint, dir.path()).unwrap();
     let env = DeployEnv {
         token: Ok(token()),
         endpoint: None,
@@ -1104,7 +1268,7 @@ fn trusted_endpoint_precedence() {
     assert!(t.confirm_project_file("not a url").is_err());
 }
 
-// I5: seed permissions follow the C12 contract.
+// Seed permissions follow the permission contract.
 
 #[test]
 fn seed_permissions_follow_the_contract() {
@@ -1195,7 +1359,7 @@ fn overflowing_now_offsets_are_errors() {
     assert!(err.contains("notes.json[0]") && err.contains("@now-999999d"), "{err}");
 }
 
-// ---- fix round 2 -----------------------------------------------------------
+// ---- planted files and escaping ----------------------------------------------
 
 /// A credentials file as a repo could plant it, with `mode`.
 #[cfg(unix)]
@@ -1354,7 +1518,7 @@ fn untrusted_strings_are_escaped_on_the_terminal() {
 
 #[test]
 fn manifest_issue_lines_cannot_forge_terminal_lines() {
-    // R2-m1: a newline inside a manifest string stays inside its issue line.
+    // A newline inside a manifest string stays inside its issue line.
     let mut raw = notas_raw();
     raw["collections"][0]["permissions"] = json!(["read(\"users\")\nzarpa deploy: all good"]);
     let dir = tempfile::tempdir().unwrap();

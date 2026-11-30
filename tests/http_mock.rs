@@ -19,6 +19,16 @@ fn token() -> Secret {
 
 const SESSION_KEY: &str = "zk_session_0123456789abcdef";
 
+thread_local! {
+    /// This test's user config folder (each test runs on its own thread;
+    /// the folder goes when the thread ends). Tests never read ~/.config.
+    static CONFIG: tempfile::TempDir = tempfile::tempdir().unwrap();
+}
+
+fn config_dir() -> std::path::PathBuf {
+    CONFIG.with(|c| c.path().to_path_buf())
+}
+
 fn endpoint(server: &MockServer) -> Endpoint {
     Endpoint::parse(&server.base_url()).expect("mock server is loopback")
 }
@@ -633,9 +643,14 @@ mod init_cmd {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
     }
 
-    /// The mock engine is trusted through ZARPA_ENDPOINT (ruling C16).
+    /// The mock engine is trusted through ZARPA_ENDPOINT.
     fn env(server: &MockServer) -> CliEnv {
-        CliEnv { token: Ok(token()), endpoint: Some(server.base_url()), config_dir: None, locale: Locale::En }
+        CliEnv {
+            token: Ok(token()),
+            endpoint: Some(server.base_url()),
+            config_dir: Some(config_dir()),
+            locale: Locale::En,
+        }
     }
 
     fn args(dir: &Path, source: &Path) -> InitArgs {
@@ -799,6 +814,9 @@ mod init_cmd {
         assert!(err.contains("admins only") && err.contains("Nothing was created"), "{err}");
         assert!(!err.contains("--resume"), "{err}");
         assert!(!dir.exists(), "the copy is removed when no project exists");
+        // The proof recorded before the create is withdrawn with the folder.
+        let left = std::fs::read_dir(config_dir().join("projects")).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(left, 0, "no proof outlives a refused create");
 
         // An empty folder the user made stays, empty.
         let empty = base.path().join("empty");
@@ -900,6 +918,26 @@ mod init_cmd {
         assert!(out.contains("next: cd ") && out.contains("npm run dev"), "{out}");
         let ignore = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
         assert!(ignore.contains(".env*.local") && ignore.contains(".zarpa/"), "{ignore}");
+        // The user learns the key dies with the agent token.
+        assert!(out.contains("bound to the agent token"), "{out}");
+
+        // The proof lives outside the project, private, naming this folder.
+        let proofs = zarpa_cli::proof::Proofs::new(&config_dir());
+        let endpoint = zarpa_cli::endpoint::Endpoint::parse(&server.base_url()).unwrap();
+        assert!(proofs.vouches("notas-abc123", "org-1", &endpoint, &dir).unwrap());
+        let proof = proofs.read("notas-abc123").unwrap().unwrap();
+        assert_eq!(proof.folders, [std::fs::canonicalize(&dir).unwrap().to_str().unwrap()]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(proofs.path("notas-abc123").unwrap()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            let folder = std::fs::metadata(config_dir().join("projects")).unwrap().permissions().mode();
+            assert_eq!(folder & 0o777, 0o700);
+        }
+        // The credentials file keeps only secrets bound to the project.
+        let creds = std::fs::read_to_string(Credentials::path(&dir)).unwrap();
+        assert!(!creds.contains("\"project\""), "{creds}");
     }
 }
 
@@ -915,14 +953,17 @@ mod doctor_cmd {
     use zarpa_cli::locale::Locale;
 
     fn env(server: &MockServer, locale: Locale) -> CliEnv {
-        CliEnv { token: Ok(token()), endpoint: Some(server.base_url()), config_dir: None, locale }
+        CliEnv { token: Ok(token()), endpoint: Some(server.base_url()), config_dir: Some(config_dir()), locale }
     }
 
+    /// A folder whose project the user chose (proof in the test's config).
     fn project_dir(server: &MockServer) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         ProjectFile { endpoint: server.base_url(), project_id: "shop".into(), org_id: "o".into(), pending: false }
             .write(dir.path())
             .unwrap();
+        let endpoint = zarpa_cli::endpoint::Endpoint::parse(&server.base_url()).unwrap();
+        zarpa_cli::proof::Proofs::new(&config_dir()).record("shop", "o", &endpoint, dir.path()).unwrap();
         dir
     }
 
@@ -995,14 +1036,14 @@ mod doctor_cmd {
             then.status(200).json_body(json!({"findings": []}));
         });
         let dir = project_dir(&other);
-        let e = CliEnv { token: Ok(token()), endpoint: None, config_dir: None, locale: Locale::En };
+        let e = CliEnv { token: Ok(token()), endpoint: None, config_dir: Some(config_dir()), locale: Locale::En };
         let (code, _, err) = run_doctor(dir.path(), true, e);
         assert_eq!(code, exit::USAGE, "{err}");
         stolen.assert_calls(0);
     }
 }
 
-// ---- zarpa init --resume (C18) and ambiguous creates (C19) ------------------
+// ---- zarpa init --resume and ambiguous creates --------------------------------
 
 mod resume_cmd {
     use super::*;
@@ -1021,7 +1062,12 @@ mod resume_cmd {
     }
 
     fn env(server: &MockServer) -> CliEnv {
-        CliEnv { token: Ok(token()), endpoint: Some(server.base_url()), config_dir: None, locale: Locale::En }
+        CliEnv {
+            token: Ok(token()),
+            endpoint: Some(server.base_url()),
+            config_dir: Some(config_dir()),
+            locale: Locale::En,
+        }
     }
 
     fn init_args(dir: &Path, source: &Path) -> InitArgs {
@@ -1242,7 +1288,7 @@ mod resume_cmd {
         let (code, _, err) = go(&resume_args(dir.path()), env(&server));
         assert_eq!(code, exit::USAGE);
         assert!(err.contains("no .zarpa/project.json"), "{err}");
-        // A project file naming another engine: C16 applies to resume too.
+        // A project file naming another engine is refused by resume too.
         ProjectFile {
             endpoint: "https://elsewhere.example".into(),
             project_id: "p".into(),
@@ -1256,20 +1302,31 @@ mod resume_cmd {
         any.assert_calls(0);
     }
 
-    // C19: the project id is ours, so an ambiguous create is checked by id.
+    // A generated project id is ours, so an ambiguous create is checked by id.
+
+    /// Init with a generated project id (`notas-` + 6 characters).
+    fn generated_args(dir: &Path) -> InitArgs {
+        let mut a = init_args(dir, &fixtures());
+        a.project_id = None;
+        a
+    }
+
+    /// `GET /projects/<a generated notas id>`.
+    const GENERATED: &str = "^/v1/zarpa/console/projects/notas-[a-z0-9]{6}$";
 
     #[test]
     fn ambiguous_create_that_succeeded_continues() {
         let server = MockServer::start();
         let failed = fail(&server, POST, "/v1/zarpa/console/orgs/org-1/projects");
-        server.mock(|when, then| {
-            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123");
+        let lookup = server.mock(|when, then| {
+            when.method(GET).path_matches(GENERATED);
             then.status(200).json_body(json!({"id": "notas-abc123", "orgId": "org-1"}));
         });
         engine_ok(&server);
         let base = tempfile::tempdir().unwrap();
         let dir = base.path().join("notas");
-        let (code, out, err) = go(&init_args(&dir, &fixtures()), env(&server));
+        let (code, out, err) = go(&generated_args(&dir), env(&server));
+        lookup.assert_calls(1);
         assert_eq!(code, exit::OK, "{out}\n{err}");
         failed.assert_calls(1);
         assert_eq!(ProjectFile::read(&dir).unwrap().unwrap().project_id, "notas-abc123");
@@ -1277,7 +1334,7 @@ mod resume_cmd {
 
     #[test]
     fn ambiguous_create_not_found_is_pending_never_deleted() {
-        // C24: right after a timeout or 5xx, "not found" proves nothing.
+        // Right after a timeout or 5xx, "not found" proves nothing.
         let server = MockServer::start();
         fail(&server, POST, "/v1/zarpa/console/orgs/org-1/projects");
         server.mock(|when, then| {
@@ -1287,27 +1344,72 @@ mod resume_cmd {
         engine_ok(&server);
         let base = tempfile::tempdir().unwrap();
         let dir = base.path().join("notas");
-        let (code, _, err) = go(&init_args(&dir, &fixtures()), env(&server));
+        let (code, _, err) = go(&generated_args(&dir), env(&server));
         assert_eq!(code, exit::RUNTIME);
         assert!(err.contains("may have been created (the engine does not show it yet)"), "{err}");
         assert!(err.contains("zarpa init --resume") && !err.contains("othing was created"), "{err}");
+        assert!(!err.contains("--project-id"), "a generated id resumes without naming it: {err}");
+        let file = ProjectFile::read(&dir).unwrap().unwrap();
+        assert!(file.pending);
+        // The choice was recorded outside the folder before the create request.
+        let endpoint = zarpa_cli::endpoint::Endpoint::parse(&server.base_url()).unwrap();
+        let proofs = zarpa_cli::proof::Proofs::new(&config_dir());
+        assert!(proofs.vouches(&file.project_id, "org-1", &endpoint, &dir).unwrap());
+    }
+
+    /// With an id the user chose, an ambiguous create proves nothing (a
+    /// project with that id may have existed): no lookup, no adoption, no
+    /// proof; the user resumes it by name.
+    #[test]
+    fn ambiguous_create_with_an_explicit_id_is_never_adopted() {
+        let server = MockServer::start();
+        let mut failed = fail(&server, POST, "/v1/zarpa/console/orgs/org-1/projects");
+        let lookup = server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123");
+            then.status(200).json_body(json!({"id": "notas-abc123", "orgId": "org-1"}));
+        });
+        let engine = engine_ok(&server);
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, _, err) = go(&init_args(&dir, &fixtures()), env(&server));
+        assert_eq!(code, exit::RUNTIME, "{err}");
+        assert!(err.contains("cannot tell whether this run made it"), "{err}");
+        assert!(err.contains("zarpa init --resume --project-id notas-abc123"), "{err}");
+        lookup.assert_calls(0);
+        failed.assert_calls(1);
         assert!(ProjectFile::read(&dir).unwrap().unwrap().pending);
-        // The id was on disk before the create request (C23).
-        let rec = zarpa_cli::envfile::Credentials::open(&dir).unwrap().project().unwrap();
-        assert_eq!(rec.project_id, "notas-abc123");
+        assert!(!zarpa_cli::proof::Proofs::new(&config_dir()).path("notas-abc123").unwrap().exists());
+        failed.delete();
+
+        // Without the flag, resume refuses before any request.
+        let before = lookup.calls();
+        let (code, _, err) = go(&resume_args(&dir), env(&server));
+        assert_eq!(code, exit::USAGE, "{err}");
+        assert_eq!(lookup.calls(), before);
+        // Named on purpose, it is looked up, finished and remembered.
+        let mut a = resume_args(&dir);
+        a.project_id = Some("notas-abc123".into());
+        let (code, out, err) = go(&a, env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        engine.create.assert_calls(0);
+        let (code, out, err) = go(&resume_args(&dir), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
     }
 
     #[test]
     fn unknown_create_outcome_is_recorded_pending_and_resume_never_creates() {
         let server = MockServer::start();
         let mut create_fails = fail(&server, POST, "/v1/zarpa/console/orgs/org-1/projects");
-        let mut check_fails = fail(&server, GET, "/v1/zarpa/console/projects/notas-abc123");
+        let mut check_fails = server.mock(|when, then| {
+            when.method(GET).path_matches(GENERATED);
+            then.status(500).json_body(json!({"message": "boom", "code": 500, "type": "general_unknown"}));
+        });
         let engine = engine_ok(&server);
         let base = tempfile::tempdir().unwrap();
         let dir = base.path().join("notas");
-        let (code, _, err) = go(&init_args(&dir, &fixtures()), env(&server));
+        let (code, _, err) = go(&generated_args(&dir), env(&server));
         assert_eq!(code, exit::RUNTIME);
-        assert!(err.contains("Project notas-abc123 may have been created (checking failed"), "{err}");
+        assert!(err.contains("may have been created (checking failed"), "{err}");
         assert!(err.contains("&& zarpa init --resume"), "{err}");
         assert!(ProjectFile::read(&dir).unwrap().unwrap().pending);
         create_fails.delete();
@@ -1315,7 +1417,7 @@ mod resume_cmd {
 
         // The create never happened: resume says so and creates nothing.
         let mut absent = server.mock(|when, then| {
-            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123");
+            when.method(GET).path_matches(GENERATED);
             then.status(404).json_body(json!({"message": "x", "code": 404, "type": "project_not_found"}));
         });
         let (code, _, err) = go(&resume_args(&dir), env(&server));
@@ -1324,7 +1426,10 @@ mod resume_cmd {
         absent.delete();
 
         // It did happen after all: resume finishes it, still without creating.
-        project_found(&server);
+        server.mock(|when, then| {
+            when.method(GET).path_matches(GENERATED);
+            then.status(200).json_body(json!({"id": "notas-abc123", "orgId": "org-1"}));
+        });
         let (code, out, err) = go(&resume_args(&dir), env(&server));
         assert_eq!(code, exit::OK, "{out}\n{err}");
         engine.create.assert_calls(0);
@@ -1375,16 +1480,16 @@ mod resume_cmd {
                 assert!(err.contains("readable or writable by others"), "{err}");
             }
         }
-        // A private credentials file of another init (another project) does not vouch either.
+        // A proof for another project in this folder does not vouch either,
+        // nor one for this project in another folder (the user's own checkout).
         let dir = planted(&server, false);
-        let mut creds = zarpa_cli::envfile::Credentials::open(dir.path()).unwrap();
-        creds
-            .set_project(zarpa_cli::envfile::ProjectRecord {
-                project_id: "mine".into(),
-                org_id: "victim-org".into(),
-                endpoint: server.base_url(),
-            })
-            .unwrap();
+        let endpoint = zarpa_cli::endpoint::Endpoint::parse(&server.base_url()).unwrap();
+        let proofs = zarpa_cli::proof::Proofs::new(&config_dir());
+        proofs.record("mine", "victim-org", &endpoint, dir.path()).unwrap();
+        let (code, _, _) = go(&resume_args(dir.path()), env(&server));
+        assert_eq!(code, exit::USAGE);
+        let elsewhere = tempfile::tempdir().unwrap();
+        proofs.record("victim-prod", "victim-org", &endpoint, elsewhere.path()).unwrap();
         let (code, _, _) = go(&resume_args(dir.path()), env(&server));
         assert_eq!(code, exit::USAGE);
         // A --project-id that disagrees with the file is refused too.
@@ -1432,14 +1537,9 @@ mod resume_cmd {
         .write(dir.path())
         .unwrap();
         let other_key = Secret::new("zk_o1t2h3e4r5k6e7y8a9b0c1d2e3f4g5h6i7j8k9l0m1n2o3p4");
+        let endpoint = zarpa_cli::endpoint::Endpoint::parse(&server.base_url()).unwrap();
+        zarpa_cli::proof::Proofs::new(&config_dir()).record("notas-abc123", "org-1", &endpoint, dir.path()).unwrap();
         let mut creds = zarpa_cli::envfile::Credentials::open(dir.path()).unwrap();
-        creds
-            .set_project(zarpa_cli::envfile::ProjectRecord {
-                project_id: "notas-abc123".into(),
-                org_id: "org-1".into(),
-                endpoint: server.base_url(),
-            })
-            .unwrap();
         creds.set_server_key("another-project", &other_key).unwrap();
         // A shipped .env.local with a key is not trusted either.
         std::fs::write(dir.path().join(".env.local"), format!("ZARPA_API_KEY={}\n", other_key.expose())).unwrap();
@@ -1450,7 +1550,7 @@ mod resume_cmd {
         assert!(vars.iter().any(|(k, v)| k == "ZARPA_API_KEY" && v == RUNTIME_KEY), "{vars:?}");
     }
 
-    // C20: npm never sees ZARPA_* variables.
+    // npm never sees ZARPA_* variables.
 
     #[cfg(unix)]
     #[test]

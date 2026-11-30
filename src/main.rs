@@ -55,7 +55,8 @@ enum Command {
         /// Template folder or .tar.gz URL (else ZARPA_TEMPLATES_SOURCE, else the public repository).
         #[arg(long)]
         source: Option<String>,
-        /// Project id (default <template>-<6 random characters>).
+        /// Project id (default <template>-<6 random characters>). With --resume: resume this
+        /// project on purpose (it must exist; resume never creates one).
         #[arg(long)]
         project_id: Option<String>,
         /// Skip npm install.
@@ -72,7 +73,8 @@ enum Command {
         dir: PathBuf,
         #[arg(long, help = ENDPOINT_HELP)]
         endpoint: Option<String>,
-        /// Project id (overrides .zarpa/project.json).
+        /// Project id (overrides .zarpa/project.json). Also how you choose, once per folder, a
+        /// project that zarpa init did not create there.
         #[arg(long)]
         project: Option<String>,
     },
@@ -81,7 +83,8 @@ enum Command {
         /// Project folder.
         #[arg(long, default_value = ".")]
         dir: PathBuf,
-        /// Project id (overrides .zarpa/project.json).
+        /// Project id (overrides .zarpa/project.json). Also how you choose, once per folder, a
+        /// project that zarpa init did not create there.
         #[arg(long)]
         project: Option<String>,
         #[arg(long, help = ENDPOINT_HELP)]

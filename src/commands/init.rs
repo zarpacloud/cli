@@ -6,15 +6,20 @@
 //! Nothing is created on the engine before the template is validated and
 //! the engine offers everything it needs. Once the project exists (or may
 //! exist), any failure leaves `.zarpa/project.json` behind and prints
-//! `zarpa init --resume` (ruling C18), which finishes every later step
-//! idempotently; there is never an orphan project with no trace (C19).
-use super::{CliEnv, Failure, finish, read_manifest, runtime, runtime_chain, trusted_endpoint, usage};
+//! `zarpa init --resume`, which finishes every later step idempotently;
+//! there is never an orphan project with no trace.
+//!
+//! The user's choice of project for the folder is recorded outside it
+//! (`crate::proof`): before the create request for a generated id, after a
+//! confirmed create for an id given with `--project-id`. `deploy`, `doctor`
+//! and `--resume` act on a folder's project only with that record.
+use super::{CliEnv, Failure, finish, proofs, read_manifest, runtime, runtime_chain, trusted_endpoint, usage};
 use crate::apply;
 use crate::capabilities;
 use crate::commands::doctor;
 use crate::console::{ConsoleApi, ProjectInfo};
 use crate::endpoint::{Endpoint, TrustSource, TrustedEndpoint};
-use crate::envfile::{Credentials, EnvEntry, ProjectFile, ProjectRecord, read_env_local, write_env_local};
+use crate::envfile::{Credentials, EnvEntry, ProjectFile, read_env_local, write_env_local};
 use crate::exit;
 use crate::http::{ApiError, Secret};
 use crate::manifest::Manifest;
@@ -29,6 +34,13 @@ use time::OffsetDateTime;
 
 /// Lifetime of the app's server key (the engine's maximum for agent keys).
 pub const SERVER_KEY_DAYS: u32 = 365;
+/// Printed whenever init leaves the app a server key: the engine deletes
+/// keys an agent token minted when that token is revoked or its member
+/// loses access, and a deployed app would break without warning.
+pub const SERVER_KEY_NOTE: &str = "note: ZARPA_API_KEY is bound to the agent token that created it: revoking that \
+                                   token (or removing its member, or demoting it below developer) deletes the key. For production, \
+                                   create a key in the console.";
+
 /// Longest project id the engine accepts (custom-id rule).
 const PROJECT_ID_MAX: usize = 36;
 /// Random suffix length of a generated project id.
@@ -67,7 +79,7 @@ pub fn run(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Writ
     finish("init", result, err)
 }
 
-/// The command that finishes an interrupted init (ruling C18).
+/// The command that finishes an interrupted init.
 fn resume_command(dest: &Path, trusted: &TrustedEndpoint, project_without_file: Option<&str>) -> String {
     let mut cmd = format!("cd {} && zarpa init --resume", term::shell_quote(&dest.display().to_string()));
     if trusted.source == TrustSource::Flag {
@@ -115,6 +127,7 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
         return Err(usage(format!("templates/{id}/zarpa.json declares id \"{}\"; they must match", m.id)));
     }
     let trusted = trusted_endpoint(args.endpoint.as_deref(), &env)?;
+    let proofs = proofs(&env)?;
     let locale = env.locale;
     let token = env.token.map_err(|e| usage(e.to_string()))?;
     let dest = args.dir.clone().unwrap_or_else(|| PathBuf::from(id));
@@ -139,6 +152,9 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
 
     // 4. The project, recorded at once.
     let console = ConsoleApi::new(trusted.endpoint.clone(), token);
+    // A generated id is new by construction; an explicit one may name a
+    // project that already existed, so only a confirmed create proves it ours.
+    let generated = args.project_id.is_none();
     let project_id = args.project_id.clone().unwrap_or_else(|| project_id_for(id));
     let me = match console.me() {
         Ok(me) => me,
@@ -147,17 +163,15 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
             return Err(runtime(format!("{e}. Nothing was created.")));
         }
     };
-    // C23: the project is recorded in the private credentials file before
-    // the create request, so only this folder's own init can be resumed.
-    let proof = ProjectRecord {
-        project_id: project_id.clone(),
-        org_id: me.org_id.clone(),
-        endpoint: trusted.endpoint.base().to_string(),
-    };
-    if let Err(e) = Credentials::open(&dest).and_then(|mut c| c.set_project(proof)) {
+    // A generated id is recorded as this folder's choice before the create
+    // request, so a create whose answer is lost can still be resumed.
+    if generated && let Err(e) = proofs.record(&project_id, &me.org_id, &trusted.endpoint, &dest) {
         remove_copy(&dest, dest_existed);
         return Err(runtime(format!("{e:#}. Nothing was created.")));
     }
+    let forget = || {
+        let _ = proofs.forget(&project_id, &dest);
+    };
     let record = |id: &str, org: &str, pending: bool| {
         ProjectFile {
             endpoint: trusted.endpoint.base().to_string(),
@@ -170,14 +184,28 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
     let info = match console.create_project(&me.org_id, &project_id, &m.name.en) {
         Ok(info) => info,
         Err(e) if definitely_not_created(&e) => {
-            // Refused before anything was stored: leave no half-made folder either.
+            // Refused before anything was stored: leave no half-made folder
+            // (and no record vouching for one) either.
+            forget();
             remove_copy(&dest, dest_existed);
             return Err(runtime(format!("{e}. Nothing was created.")));
         }
-        // Ambiguous (timeout, dropped connection, 5xx): the id is ours, so ask
-        // (C19). Only "found" settles it: a create still running behind a
-        // proxy can make an early "not found" wrong, so absent or unknown is
-        // recorded as pending and the folder is kept (C24).
+        // Ambiguous (timeout, dropped connection, 5xx) with an id the user
+        // chose: a project with that id may have existed before, so finding
+        // it proves nothing. Recorded as pending; the user resumes it by name.
+        Err(e) if !generated => {
+            // The command names the project, so it works without the file too.
+            let _ = record(&project_id, &me.org_id, true);
+            let cmd = resume_command(&dest, &trusted, Some(project_id.as_str()));
+            return Err(runtime(format!(
+                "{e}\nProject {project_id} may have been created, and zarpa cannot tell whether this run made it \
+                 (the id was given with --project-id). Check the console; if it is yours, run: {cmd}"
+            )));
+        }
+        // Ambiguous with a generated id: the id is ours, so ask. Only "found"
+        // settles it: a create still running behind a proxy can make an early
+        // "not found" wrong, so absent or unknown is recorded as pending and
+        // the folder is kept.
         Err(e) => match console.get_project(&project_id) {
             Ok(Some(info)) => info,
             check => {
@@ -194,8 +222,11 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
             }
         },
     };
+    // Recorded (again) as the engine answered: an explicit id is ours once
+    // the engine confirmed creating it; for a generated one this is a no-op.
+    let vouched = proofs.record(&info.id, &info.org_id, &trusted.endpoint, &dest).is_ok();
     let recorded = record(&info.id, &info.org_id, false);
-    let cmd = resume_command(&dest, &trusted, recorded.is_err().then_some(info.id.as_str()));
+    let cmd = resume_command(&dest, &trusted, (recorded.is_err() || !vouched).then_some(info.id.as_str()));
     let ctx = Ctx { m: &m, endpoint: &trusted.endpoint, console: &console, project: &info.id, dest: &dest, locale };
     let steps = match &recorded {
         Ok(()) => {
@@ -216,11 +247,12 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
 /// `.zarpa/credentials.json`, the server key recorded there is kept, and
 /// values the user put in `.env.local` stay.
 ///
-/// It only acts on a project this folder's init made (ruling C23): the
-/// private `.zarpa/credentials.json`, which a repo cannot plant, must name
-/// the same project as `.zarpa/project.json`; otherwise the user names it
-/// with `--project-id`. Either way the project is looked up first, and a
-/// resume never creates one. Every refusal happens before any request.
+/// It only acts on a project this folder's init made: the user's proof
+/// outside the project (`crate::proof`), which a repo cannot plant, must
+/// vouch for the project `.zarpa/project.json` names, in this folder;
+/// otherwise the user names it with `--project-id`. Either way the project
+/// is looked up first, and a resume never creates one. Every refusal
+/// happens before any request.
 fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Failure> {
     let dest = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let m = read_manifest(&dest.join("zarpa.json"))?;
@@ -232,8 +264,9 @@ fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write
     if let Some(f) = &file {
         trusted.confirm_project_file(&f.endpoint).map_err(usage)?;
     }
+    let proofs = proofs(&env)?;
     // Refused when planted (committed, a link, another user's): exit 2.
-    let mut creds = Credentials::open(&dest).map_err(|e| usage(format!("{e:#}")))?;
+    Credentials::open(&dest).map_err(|e| usage(format!("{e:#}")))?;
     let not_ours = |id: &str| {
         usage(format!(
             "this folder's project ({}) was not created by zarpa init here, so zarpa will not touch it; \
@@ -253,11 +286,9 @@ fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write
         }
         (Some(p), _) => p.clone(),
         (None, Some(f)) => {
-            let ours = creds.project().is_some_and(|r| {
-                r.project_id == f.project_id
-                    && r.org_id == f.org_id
-                    && Endpoint::parse(&r.endpoint).is_ok_and(|e| e == trusted.endpoint)
-            });
+            let ours = proofs
+                .vouches(&f.project_id, &f.org_id, &trusted.endpoint, &dest)
+                .map_err(|e| usage(format!("{e:#}")))?;
             if !ours {
                 return Err(not_ours(&f.project_id));
             }
@@ -296,13 +327,8 @@ fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write
         }
     };
     if explicit {
-        // The user vouched for it: later resumes need no flag.
-        let record = ProjectRecord {
-            project_id: info.id.clone(),
-            org_id: info.org_id.clone(),
-            endpoint: trusted.endpoint.base().into(),
-        };
-        creds.set_project(record).map_err(|e| again(format!("{e:#}")))?;
+        // The user vouched for it: later commands in this folder need no flag.
+        proofs.record(&info.id, &info.org_id, &trusted.endpoint, &dest).map_err(|e| again(format!("{e:#}")))?;
     }
     ProjectFile {
         endpoint: trusted.endpoint.base().to_string(),
@@ -396,6 +422,9 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     let vars = env_entries(c, server_key.as_ref(), &report, &existing, err).map_err(io)?;
     write_env_local(c.dest, &vars).map_err(|e| runtime_chain(&e))?;
     writeln!(out, "wrote .env.local (keys and the demo login stay there; never commit it)").map_err(io)?;
+    if server_key.is_some() {
+        writeln!(out, "{SERVER_KEY_NOTE}").map_err(io)?;
+    }
 
     // 10. Dependencies.
     if !no_install {
@@ -472,7 +501,7 @@ fn env_entries(
     Ok(vars)
 }
 
-/// A child process without any `ZARPA_*` variable (ruling C20): `npm
+/// A child process without any `ZARPA_*` variable: `npm
 /// install` runs every dependency's lifecycle scripts, and none of them may
 /// read the agent token.
 pub fn child_command(program: &str) -> std::process::Command {

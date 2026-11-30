@@ -10,7 +10,7 @@
 //! The endpoint must be loopback.
 //!
 //! Each test creates its own project through the real `zarpa` binary, with
-//! the engine trusted through `ZARPA_ENDPOINT` (ruling C16) and a throwaway
+//! the engine trusted through `ZARPA_ENDPOINT` and a throwaway
 //! user config folder.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -146,6 +146,18 @@ fn live_deploy_is_idempotent_and_additive() {
     let out = text(&second.stdout);
     assert_eq!(second.status.code(), Some(0), "{out}\n{}", text(&second.stderr));
     assert!(out.contains("nothing to apply"), "{out}");
+
+    // The same files in another folder (as a clone ships them) are refused:
+    // the user never chose that project there.
+    let copy = tempfile::tempdir().unwrap();
+    std::fs::create_dir(copy.path().join(".zarpa")).unwrap();
+    for f in ["zarpa.json", ".zarpa/project.json"] {
+        std::fs::copy(dir.join(f), copy.path().join(f)).unwrap();
+    }
+    let refused = l.zarpa(&["deploy", "--schema", "--dir", copy.path().to_str().unwrap()]);
+    let err = text(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(2), "{err}");
+    assert!(err.contains("--project"), "{err}");
 }
 
 #[test]

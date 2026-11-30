@@ -7,24 +7,29 @@ pub mod init;
 pub mod templates;
 pub mod validate;
 
+use crate::console::ConsoleApi;
 use crate::endpoint::{Endpoint, TrustedEndpoint};
 use crate::envfile::{ENDPOINT_ENV, ProjectFile, UserConfig};
 use crate::exit;
 use crate::http::Secret;
 use crate::locale::Locale;
 use crate::manifest::{self, Manifest};
+use crate::proof::Proofs;
+use crate::term;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// What a command reads from outside the project: the agent token, the
-/// endpoints the user trusts with it (ruling C16) and the language.
+/// endpoints the user trusts with it, where the user's own settings and
+/// project proofs live, and the language.
 #[derive(Debug)]
 pub struct CliEnv {
     /// `ZARPA_TOKEN`, checked.
     pub token: anyhow::Result<Secret>,
     /// `ZARPA_ENDPOINT`.
     pub endpoint: Option<String>,
-    /// User config folder (`~/.config/zarpa`), outside any project.
+    /// User config folder (`~/.config/zarpa`), outside any project: the
+    /// trusted endpoint and the project proofs (`crate::proof`).
     pub config_dir: Option<PathBuf>,
     /// From `LANG`.
     pub locale: Locale,
@@ -82,7 +87,8 @@ pub(crate) fn read_manifest(path: &Path) -> Result<Manifest, Failure> {
     })
 }
 
-/// The endpoint the user trusts with the token (ruling C16).
+/// The endpoint the user trusts with the token: never one that only a file
+/// inside the project names.
 pub(crate) fn trusted_endpoint(flag: Option<&str>, env: &CliEnv) -> Result<TrustedEndpoint, Failure> {
     let user_config = match &env.config_dir {
         Some(dir) => UserConfig::read(dir).map_err(|e| usage(format!("{e:#}")))?,
@@ -91,22 +97,57 @@ pub(crate) fn trusted_endpoint(flag: Option<&str>, env: &CliEnv) -> Result<Trust
     TrustedEndpoint::resolve(flag, env.endpoint.as_deref(), user_config.endpoint.as_deref()).map_err(usage)
 }
 
-/// The engine and project a folder's command acts on: the trusted endpoint,
-/// and the project from `--project` or `.zarpa/project.json` (whose endpoint
-/// must be the trusted one; a cloned repo cannot redirect the token).
+/// The project proofs of the user config folder; a usage error when there
+/// is no such folder (no `HOME` and no `XDG_CONFIG_HOME`).
+pub(crate) fn proofs(env: &CliEnv) -> Result<Proofs, Failure> {
+    env.config_dir.as_deref().map(Proofs::new).ok_or_else(|| {
+        usage("cannot find your user config folder, where zarpa records the projects you chose; set HOME or XDG_CONFIG_HOME")
+    })
+}
+
+/// The engine and project a folder's command acts on.
+#[derive(Debug)]
+pub(crate) struct Target {
+    pub endpoint: Endpoint,
+    pub project: String,
+    /// Named with `--project`: [`vouch_explicit`] looks it up and records it.
+    pub explicit: bool,
+}
+
+/// The trusted endpoint and the project from `--project` or
+/// `.zarpa/project.json`. A project file is a file a cloned repo can ship,
+/// so it is used only when its endpoint is the trusted one, it is not
+/// pending, and the user's proof (outside the project) vouches for its
+/// project, organization and engine in this very folder. Otherwise the
+/// command stops here, before any request, and asks for `--project`.
 pub(crate) fn project_target(
     dir: &Path,
     endpoint_flag: Option<&str>,
     project_flag: Option<&str>,
     env: &CliEnv,
-) -> Result<(Endpoint, String), Failure> {
+) -> Result<Target, Failure> {
     let file = ProjectFile::read(dir).map_err(|e| usage(format!("{e:#}")))?;
     let trusted = trusted_endpoint(endpoint_flag, env)?;
-    let project = match (project_flag, &file) {
-        (Some(p), _) => p.to_string(),
+    let (project, explicit) = match (project_flag, &file) {
+        (Some(p), _) => (p.to_string(), true),
         (None, Some(f)) => {
             trusted.confirm_project_file(&f.endpoint).map_err(usage)?;
-            f.project_id.clone()
+            let id = term::line(&f.project_id);
+            if f.pending {
+                return Err(usage(format!(
+                    "project {id} may not exist yet (its creation never confirmed): run zarpa init --resume first"
+                )));
+            }
+            let vouched = proofs(env)?
+                .vouches(&f.project_id, &f.org_id, &trusted.endpoint, dir)
+                .map_err(|e| usage(format!("{e:#}")))?;
+            if !vouched {
+                return Err(usage(format!(
+                    "{} names project {id}, but zarpa init did not create it in this folder and you have not                      chosen it here, so zarpa will not touch it (a cloned repo can name anyone's project).                      If it is yours, run again with --project {id}",
+                    ProjectFile::path(dir).display()
+                )));
+            }
+            (f.project_id.clone(), false)
         }
         (None, None) => {
             return Err(usage(format!(
@@ -115,5 +156,30 @@ pub(crate) fn project_target(
             )));
         }
     };
-    Ok((trusted.endpoint, project))
+    Ok(Target { endpoint: trusted.endpoint, project, explicit })
+}
+
+/// For a project named with `--project`: checks that it exists for this
+/// token, then records the user's choice for `dir` so a later run can use
+/// `.zarpa/project.json` without the flag. Failing to record is a warning.
+pub(crate) fn vouch_explicit(
+    console: &ConsoleApi,
+    target: &Target,
+    dir: &Path,
+    env_config: Option<&Path>,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
+    if !target.explicit {
+        return Ok(());
+    }
+    let info = console.get_project(&target.project).map_err(runtime)?.ok_or_else(|| {
+        runtime(format!("project {} does not exist (or this token cannot reach it)", term::line(&target.project)))
+    })?;
+    if let Some(config) = env_config
+        && let Err(e) = Proofs::new(config).record(&info.id, &info.org_id, &target.endpoint, dir)
+    {
+        writeln!(err, "warning: could not record project {} for this folder: {e:#}", term::line(&info.id))
+            .map_err(runtime)?;
+    }
+    Ok(())
 }

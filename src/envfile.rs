@@ -1,9 +1,12 @@
 //! Files `zarpa` writes into a project folder. `.zarpa/project.json` names
-//! the engine and project a folder belongs to; it holds no secret, so it can
-//! be committed. Its endpoint is never trusted on its own to receive the
-//! agent token (ruling C16): see [`UserConfig`] and `commands::deploy`.
-//! `.zarpa/credentials.json` holds generated seed logins: mode 0600,
-//! git-ignored, and refused unless zarpa could have written it.
+//! the engine and project a folder belongs to. It holds no secret, but
+//! `zarpa init` git-ignores the whole `.zarpa/` folder all the same, and a
+//! project file is never trusted on its own: its endpoint must be the one
+//! the user trusts with the agent token (see [`UserConfig`]), and its
+//! project must be vouched for outside the project (see `crate::proof`).
+//! `.zarpa/credentials.json` holds secrets bound to the project (seed
+//! logins, the app's server key): mode 0600, git-ignored, and refused
+//! unless zarpa could have written it.
 //!
 //! A project folder may come from a repo someone else wrote, so writes never
 //! follow symlinks: `.zarpa` and every file in it must be real, and files are
@@ -87,7 +90,7 @@ fn zarpa_dir(dir: &Path) -> anyhow::Result<PathBuf> {
 /// to a fresh temp file (`O_EXCL`, never follows a link) with `mode`, is
 /// synced, and is renamed over the entry (rename replaces a link itself,
 /// never its target).
-fn replace_file(zarpa: &Path, name: &str, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
+pub(crate) fn replace_file(zarpa: &Path, name: &str, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
     let path = zarpa.join(name);
     if let Ok(m) = std::fs::symlink_metadata(&path)
         && !m.file_type().is_file()
@@ -132,25 +135,11 @@ static PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9]{
 struct CredentialsDoc {
     #[serde(default)]
     users: Vec<StoredUser>,
-    /// The project this folder's `zarpa init` created, recorded **before**
-    /// the create request (ruling C23). A repo cannot plant this file, so it
-    /// is the proof `zarpa init --resume` needs to act on a project.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    project: Option<ProjectRecord>,
     /// The app's server key, recorded the moment it is minted (bound to its
     /// project) so a failure before `.env.local` is written never loses it
     /// and `--resume` never mints a second one against the 20-key cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     server_key: Option<StoredKey>,
-}
-
-/// The project a folder's `zarpa init` made (or tried to make).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ProjectRecord {
-    pub project_id: String,
-    pub org_id: String,
-    pub endpoint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,17 +280,6 @@ impl Credentials {
             .iter()
             .find(|u| u.email == email)
             .map(|u| StoredLogin { password: u.password.clone(), confirmed: u.confirmed })
-    }
-
-    /// The project this folder's `zarpa init` recorded, if any.
-    pub fn project(&self) -> Option<ProjectRecord> {
-        self.doc.project.clone()
-    }
-
-    /// Records the project (before it is created) and writes the file at once.
-    pub fn set_project(&mut self, record: ProjectRecord) -> anyhow::Result<()> {
-        self.doc.project = Some(record);
-        self.save()
     }
 
     /// The server key an earlier run minted for `project`, if any. A key
@@ -448,7 +426,7 @@ pub const ENDPOINT_ENV: &str = "ZARPA_ENDPOINT";
 
 /// User-level settings outside any project (`$XDG_CONFIG_HOME/zarpa/config.json`,
 /// else `~/.config/zarpa/config.json`). A cloned repo cannot write here,
-/// so its endpoint can be trusted with the agent token (ruling C16).
+/// so its endpoint can be trusted with the agent token.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UserConfig {
