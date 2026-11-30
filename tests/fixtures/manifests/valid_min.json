@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "hola",
+  "name": { "es": "Hola", "en": "Hello", "pt": "Olá", "zh": "你好", "ja": "こんにちは" },
+  "description": {
+    "es": "La plantilla más pequeña posible.",
+    "en": "The smallest possible template.",
+    "pt": "O menor modelo possível.",
+    "zh": "最小的模板。",
+    "ja": "最小のテンプレート。"
+  },
+  "category": "tool",
+  "accent": "#0EA5E9",
+  "requires": [],
+  "app": { "framework": "nextjs", "port": 3000 }
+}

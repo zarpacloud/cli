@@ -1,0 +1,18 @@
+//! Library half of the `zarpa` CLI: the binary in `main.rs` only parses
+//! arguments and dispatches here, so tests exercise production code.
+pub mod commands;
+pub mod manifest;
+
+/// Process exit codes, shared by every command.
+pub mod exit {
+    /// Success.
+    pub const OK: i32 = 0;
+    /// Runtime error (network, engine, IO) or blocking `doctor` findings.
+    pub const RUNTIME: i32 = 1;
+    /// Bad usage or an invalid manifest.
+    pub const USAGE: i32 = 2;
+    /// The engine lacks capabilities the template requires.
+    pub const MISSING_CAPABILITIES: i32 = 3;
+    /// Applying the schema would need a destructive change.
+    pub const SCHEMA_CONFLICT: i32 = 4;
+}

@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/OmeniusCorp/zarpa-cli/schema/zarpa.schema.json",
+  "title": "Zarpa template manifest (zarpa.json)",
+  "description": "What a Zarpa template needs: capabilities, database schema, buckets, functions, environment and seed data. Cross-field rules (unique ids, index attributes, public roles, PII, capability requirements) are checked by `zarpa validate`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "name", "description", "category", "accent", "requires", "app"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "id": {
+      "description": "Template id, also its folder name in zarpa-templates.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$"
+    },
+    "name": { "$ref": "#/$defs/localizedName" },
+    "description": { "$ref": "#/$defs/localizedDescription" },
+    "category": {
+      "enum": ["platform", "tool", "catalog", "web", "dashboard", "forms", "booking", "desktop", "automation", "game", "ai", "commerce"]
+    },
+    "accent": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+    "requires": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["db", "auth", "storage", "functions", "cron", "realtime", "rooms", "vectors", "mail"] }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "default": { "id": "main", "name": "Main" },
+      "properties": {
+        "id": { "$ref": "#/$defs/customId" },
+        "name": { "$ref": "#/$defs/label" }
+      }
+    },
+    "collections": { "type": "array", "default": [], "items": { "$ref": "#/$defs/collection" } },
+    "buckets": { "type": "array", "default": [], "items": { "$ref": "#/$defs/bucket" } },
+    "functions": { "type": "array", "default": [], "items": { "$ref": "#/$defs/function" } },
+    "serverKey": {
+      "description": "Runtime key the app's server code uses. Only data scopes are allowed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scopes"],
+      "properties": {
+        "scopes": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "env": { "type": "array", "default": [], "items": { "$ref": "#/$defs/envVar" } },
+    "seed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "users": { "type": "array", "items": { "$ref": "#/$defs/seedUser" } },
+        "documentsDir": { "$ref": "#/$defs/relativePath" }
+      }
+    },
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["framework", "port"],
+      "properties": {
+        "framework": { "enum": ["nextjs", "tauri"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    }
+  },
+  "$defs": {
+    "customId": {
+      "description": "Zarpa/Appwrite custom id: 1-36 chars of a-z, A-Z, 0-9, period, hyphen, underscore; not starting with a special char.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$"
+    },
+    "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "relativePath": {
+      "description": "Path inside the template folder. Absolute paths and `..` are refused by `zarpa validate`.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "shortText": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "longText": { "type": "string", "minLength": 1, "maxLength": 400 },
+    "localizedName": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["es", "en", "pt", "zh", "ja"],
+      "properties": {
+        "es": { "$ref": "#/$defs/shortText" },
+        "en": { "$ref": "#/$defs/shortText" },
+        "pt": { "$ref": "#/$defs/shortText" },
+        "zh": { "$ref": "#/$defs/shortText" },
+        "ja": { "$ref": "#/$defs/shortText" }
+      }
+    },
+    "localizedDescription": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["es", "en", "pt", "zh", "ja"],
+      "properties": {
+        "es": { "$ref": "#/$defs/longText" },
+        "en": { "$ref": "#/$defs/longText" },
+        "pt": { "$ref": "#/$defs/longText" },
+        "zh": { "$ref": "#/$defs/longText" },
+        "ja": { "$ref": "#/$defs/longText" }
+      }
+    },
+    "permissions": {
+      "description": "Permission strings such as read(\"users\") or write(\"team:admins/owner\"). Syntax is checked by `zarpa validate`.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string" }
+    },
+    "collection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "documentSecurity", "permissions", "attributes", "indexes"],
+      "properties": {
+        "id": { "$ref": "#/$defs/customId" },
+        "name": { "$ref": "#/$defs/label" },
+        "public": {
+          "description": "Set to true only when anyone (role any or guests) may reach this collection on purpose.",
+          "type": "boolean",
+          "default": false
+        },
+        "documentSecurity": { "type": "boolean" },
+        "permissions": { "$ref": "#/$defs/permissions" },
+        "attributes": { "type": "array", "items": { "$ref": "#/$defs/attribute" } },
+        "indexes": { "type": "array", "items": { "$ref": "#/$defs/index" } }
+      }
+    },
+    "attribute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "type", "required"],
+      "properties": {
+        "key": { "$ref": "#/$defs/customId" },
+        "type": { "enum": ["string", "integer", "float", "boolean", "datetime", "email", "url", "ip", "enum"] },
+        "required": { "type": "boolean" },
+        "array": { "type": "boolean", "default": false },
+        "size": { "description": "Maximum characters (string only).", "type": "integer" },
+        "default": { "type": ["string", "number", "boolean", "null"] },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "elements": {
+          "description": "Allowed values (enum only).",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 255 }
+        }
+      }
+    },
+    "index": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "type", "attributes"],
+      "properties": {
+        "key": { "$ref": "#/$defs/customId" },
+        "type": { "enum": ["key", "unique", "fulltext"] },
+        "attributes": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "string", "minLength": 1 } },
+        "orders": { "type": "array", "items": { "enum": ["ASC", "DESC"] } }
+      }
+    },
+    "bucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "fileSecurity", "permissions", "maximumFileSize", "allowedFileExtensions"],
+      "properties": {
+        "id": { "$ref": "#/$defs/customId" },
+        "name": { "$ref": "#/$defs/label" },
+        "public": { "type": "boolean", "default": false },
+        "fileSecurity": { "type": "boolean" },
+        "permissions": { "$ref": "#/$defs/permissions" },
+        "maximumFileSize": { "description": "Bytes, at most 5 GB.", "type": "integer", "minimum": 1, "maximum": 5000000000 },
+        "allowedFileExtensions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9]{1,16}$" }
+        }
+      }
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "path", "runtime", "entrypoint", "execute"],
+      "properties": {
+        "id": { "$ref": "#/$defs/customId" },
+        "name": { "$ref": "#/$defs/label" },
+        "path": { "$ref": "#/$defs/relativePath" },
+        "runtime": { "enum": ["node-22", "bun-1", "python-3.12"] },
+        "entrypoint": { "$ref": "#/$defs/relativePath" },
+        "execute": {
+          "description": "Roles allowed to run the function, such as \"users\" or \"team:admins\".",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        },
+        "schedule": { "description": "Cron expression (5 fields).", "type": "string", "minLength": 1, "maxLength": 128 },
+        "events": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 256 } },
+        "timeout": { "description": "Seconds.", "type": "integer", "minimum": 1, "maximum": 900 }
+      }
+    },
+    "envVar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "secret", "required", "description"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,63}$" },
+        "secret": { "type": "boolean" },
+        "required": { "type": "boolean" },
+        "default": { "type": "string" },
+        "description": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["es", "en"],
+          "properties": {
+            "es": { "$ref": "#/$defs/longText" },
+            "en": { "$ref": "#/$defs/longText" }
+          }
+        }
+      }
+    },
+    "seedUser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "email"],
+      "properties": {
+        "id": { "$ref": "#/$defs/customId" },
+        "name": { "$ref": "#/$defs/label" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 }
+      }
+    }
+  }
+}

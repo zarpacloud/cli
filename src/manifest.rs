@@ -1,0 +1,741 @@
+//! The `zarpa.json` template contract.
+//!
+//! [`validate`] runs two passes. The JSON Schema in `schema/zarpa.schema.json`
+//! (draft 2020-12, embedded at build time) checks shapes, types and ranges.
+//! When the shape is right, the semantic pass checks what a schema cannot
+//! express well: unique ids, index attributes, permission grammar, public
+//! roles, personal data in public collections, required capabilities,
+//! environment variables, runtime key scopes and template-relative paths.
+//!
+//! Every [`Issue`] carries a JSON Pointer into the manifest (`""` is the root)
+//! so editors and agents can jump to the offending value.
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Number, Value};
+use std::collections::HashSet;
+use std::fmt;
+use std::path::{Component, Path};
+use std::sync::LazyLock;
+
+/// The manifest JSON Schema, also published for editors.
+pub const SCHEMA: &str = include_str!("../schema/zarpa.schema.json");
+
+/// Scopes a template's server key may hold: data only, never schema or admin.
+pub const RUNTIME_SCOPES: [&str; 6] =
+    ["documents.read", "documents.write", "rows.read", "rows.write", "files.read", "files.write"];
+
+/// Variables `zarpa init` writes itself; a template cannot redefine them.
+pub const BUILTIN_ENV: [&str; 6] = [
+    "NEXT_PUBLIC_ZARPA_ENDPOINT",
+    "NEXT_PUBLIC_ZARPA_PROJECT",
+    "NEXT_PUBLIC_ZARPA_DATABASE",
+    "ZARPA_API_KEY",
+    "ZARPA_DEMO_EMAIL",
+    "ZARPA_DEMO_PASSWORD",
+];
+
+/// Largest `size` a template may give a string attribute. Longer text belongs
+/// in storage; the engine allows more, the contract keeps rows small.
+pub const STRING_SIZE_MAX: i64 = 16_384;
+
+/// Attribute-name fragments of personal data or secrets (same list as the
+/// engine's `zarpa doctor`).
+const PII_FRAGMENTS: [&str; 9] =
+    ["email", "phone", "telefono", "cedula", "direccion", "address", "password", "token", "secret"];
+/// Short fragments matched only as a whole word (`ruc` would otherwise flag
+/// `structure`, `dni` would flag `midnight`).
+const PII_WORDS: [&str; 2] = ["dni", "ruc"];
+/// Roles that reach anyone, signed in or not.
+const PUBLIC_ROLES: [&str; 2] = ["any", "guests"];
+/// System attributes an index may use besides the collection's own.
+const SYSTEM_ATTRIBUTES: [&str; 3] = ["$id", "$createdAt", "$updatedAt"];
+
+const ROLE: &str = r#"(any|guests|users(/verified)?|user:[A-Za-z0-9._-]{1,36}(/verified)?|team:[A-Za-z0-9._-]{1,36}(/[A-Za-z0-9._-]{1,32})?|member:[A-Za-z0-9._-]{1,36}|label:[A-Za-z0-9]{1,36})"#;
+
+static PERMISSION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r#"^(read|create|update|delete|write)\("{ROLE}"\)$"#)).expect("permission regex")
+});
+static ROLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{ROLE}$")).expect("role regex"));
+static VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
+    let schema: Value = serde_json::from_str(SCHEMA).expect("embedded schema is JSON");
+    jsonschema::draft202012::options().should_validate_formats(true).build(&schema).expect("embedded schema compiles")
+});
+
+/// One problem in a manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issue {
+    /// JSON Pointer to the offending value; `""` is the whole document.
+    pub path: String,
+    pub message: String,
+}
+
+impl Issue {
+    fn new(path: impl Into<String>, message: impl Into<String>) -> Self {
+        Issue { path: path.into(), message: message.into() }
+    }
+}
+
+impl fmt::Display for Issue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = if self.path.is_empty() { "/" } else { &self.path };
+        write!(f, "{path}: {}", self.message)
+    }
+}
+
+/// Text in the five languages every template ships its name and description in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Localized {
+    pub es: String,
+    pub en: String,
+    pub pt: String,
+    pub zh: String,
+    pub ja: String,
+}
+
+/// Help text for an environment variable (Spanish and English).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvDescription {
+    pub es: String,
+    pub en: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Category {
+    Platform,
+    Tool,
+    Catalog,
+    Web,
+    Dashboard,
+    Forms,
+    Booking,
+    Desktop,
+    Automation,
+    Game,
+    Ai,
+    Commerce,
+}
+
+/// An engine capability a template needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Capability {
+    Db,
+    Auth,
+    Storage,
+    Functions,
+    Cron,
+    Realtime,
+    Rooms,
+    Vectors,
+    Mail,
+}
+
+impl Capability {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Capability::Db => "db",
+            Capability::Auth => "auth",
+            Capability::Storage => "storage",
+            Capability::Functions => "functions",
+            Capability::Cron => "cron",
+            Capability::Realtime => "realtime",
+            Capability::Rooms => "rooms",
+            Capability::Vectors => "vectors",
+            Capability::Mail => "mail",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Database {
+    pub id: String,
+    pub name: String,
+}
+
+impl Default for Database {
+    fn default() -> Self {
+        Database { id: "main".into(), name: "Main".into() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Collection {
+    pub id: String,
+    pub name: String,
+    /// Declares that roles `any`/`guests` reach this collection on purpose.
+    #[serde(default)]
+    pub public: bool,
+    pub document_security: bool,
+    pub permissions: Vec<String>,
+    pub attributes: Vec<Attribute>,
+    pub indexes: Vec<Index>,
+}
+
+/// Attribute kinds, as the engine names them (`/attributes/<kind>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttrType {
+    String,
+    Integer,
+    Float,
+    Boolean,
+    Datetime,
+    Email,
+    Url,
+    Ip,
+    Enum,
+}
+
+impl AttrType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AttrType::String => "string",
+            AttrType::Integer => "integer",
+            AttrType::Float => "float",
+            AttrType::Boolean => "boolean",
+            AttrType::Datetime => "datetime",
+            AttrType::Email => "email",
+            AttrType::Url => "url",
+            AttrType::Ip => "ip",
+            AttrType::Enum => "enum",
+        }
+    }
+
+    /// Kinds stored as text: the only ones a fulltext index accepts.
+    fn is_text(self) -> bool {
+        matches!(self, AttrType::String | AttrType::Email | AttrType::Url | AttrType::Ip | AttrType::Enum)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Attribute {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub kind: AttrType,
+    pub required: bool,
+    #[serde(default)]
+    pub array: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<Number>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IndexType {
+    Key,
+    Unique,
+    Fulltext,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Order {
+    #[serde(rename = "ASC")]
+    Asc,
+    #[serde(rename = "DESC")]
+    Desc,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Index {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub kind: IndexType,
+    pub attributes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orders: Vec<Order>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Bucket {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub public: bool,
+    pub file_security: bool,
+    pub permissions: Vec<String>,
+    /// Bytes; the schema caps it at 5 GB.
+    pub maximum_file_size: u64,
+    pub allowed_file_extensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Runtime {
+    #[serde(rename = "node-22")]
+    Node22,
+    #[serde(rename = "bun-1")]
+    Bun1,
+    #[serde(rename = "python-3.12")]
+    Python312,
+}
+
+/// A function the template ships under `functions/` (deployed from E1 on).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Function {
+    pub id: String,
+    pub name: String,
+    /// Folder inside the template.
+    pub path: String,
+    pub runtime: Runtime,
+    /// File inside `path` the runtime starts.
+    pub entrypoint: String,
+    /// Roles allowed to run it.
+    pub execute: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
+    /// Seconds (1-900).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerKey {
+    pub scopes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvVar {
+    pub name: String,
+    pub secret: bool,
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    pub description: EnvDescription,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeedUser {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Seed {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub users: Vec<SeedUser>,
+    /// Folder inside the template with the documents to load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documents_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Framework {
+    Nextjs,
+    Tauri,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct App {
+    pub framework: Framework,
+    pub port: u16,
+}
+
+/// A validated `zarpa.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Manifest {
+    /// Editor hint (`$schema`); ignored by the CLI.
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    pub json_schema: Option<String>,
+    pub schema_version: u32,
+    pub id: String,
+    pub name: Localized,
+    pub description: Localized,
+    pub category: Category,
+    pub accent: String,
+    pub requires: Vec<Capability>,
+    #[serde(default)]
+    pub database: Database,
+    #[serde(default)]
+    pub collections: Vec<Collection>,
+    #[serde(default)]
+    pub buckets: Vec<Bucket>,
+    #[serde(default)]
+    pub functions: Vec<Function>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_key: Option<ServerKey>,
+    #[serde(default)]
+    pub env: Vec<EnvVar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<Seed>,
+    pub app: App,
+}
+
+impl Manifest {
+    pub fn requires(&self, cap: Capability) -> bool {
+        self.requires.contains(&cap)
+    }
+}
+
+/// Validates a parsed `zarpa.json`: schema first, then the semantic rules.
+/// Semantic rules only run on a manifest whose shape is already right.
+pub fn validate(raw: &Value) -> Result<Manifest, Vec<Issue>> {
+    let schema_issues: Vec<Issue> =
+        VALIDATOR.iter_errors(raw).map(|e| Issue::new(e.instance_path().to_string(), e.to_string())).collect();
+    if !schema_issues.is_empty() {
+        return Err(schema_issues);
+    }
+    // The schema mirrors these types, so this only fails on a contract bug;
+    // it is still reported as an issue, never a panic.
+    let manifest: Manifest = serde_json::from_value(raw.clone())
+        .map_err(|e| vec![Issue::new("", format!("manifest does not match the contract types: {e}"))])?;
+    let issues = semantic_issues(&manifest);
+    if issues.is_empty() { Ok(manifest) } else { Err(issues) }
+}
+
+fn semantic_issues(m: &Manifest) -> Vec<Issue> {
+    let mut out = Vec::new();
+    check_collections(m, &mut out);
+    check_buckets(m, &mut out);
+    check_functions(m, &mut out);
+    check_requires(m, &mut out);
+    check_env(m, &mut out);
+    check_server_key(m, &mut out);
+    check_seed(m, &mut out);
+    out
+}
+
+/// Records `id` and reports it at `path` when an earlier entry used it.
+/// Ids and keys compare case-insensitively, like the engine's catalog.
+fn unique(seen: &mut HashSet<String>, what: &str, id: &str, path: String, out: &mut Vec<Issue>) {
+    if !seen.insert(id.to_ascii_lowercase()) {
+        out.push(Issue::new(path, format!("duplicate {what} \"{id}\"")));
+    }
+}
+
+fn check_collections(m: &Manifest, out: &mut Vec<Issue>) {
+    let mut ids = HashSet::new();
+    for (ci, c) in m.collections.iter().enumerate() {
+        let at = format!("/collections/{ci}");
+        unique(&mut ids, "collection id", &c.id, format!("{at}/id"), out);
+        check_permissions(&c.permissions, c.public, "collection", &at, out);
+
+        let mut keys = HashSet::new();
+        for (ai, a) in c.attributes.iter().enumerate() {
+            let a_at = format!("{at}/attributes/{ai}");
+            unique(&mut keys, "attribute key", &a.key, format!("{a_at}/key"), out);
+            check_attribute(a, &a_at, out);
+        }
+
+        let mut index_keys = HashSet::new();
+        for (ii, ix) in c.indexes.iter().enumerate() {
+            let i_at = format!("{at}/indexes/{ii}");
+            unique(&mut index_keys, "index key", &ix.key, format!("{i_at}/key"), out);
+            check_index(c, ix, &i_at, out);
+        }
+
+        if c.public {
+            for a in c.attributes.iter().filter(|a| is_pii(&a.key)) {
+                out.push(Issue::new(
+                    at.clone(),
+                    format!(
+                        "public collection \"{}\" has attribute \"{}\", which looks like personal data or a secret; \
+                         keep it in a private collection",
+                        c.id, a.key
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+fn check_attribute(a: &Attribute, at: &str, out: &mut Vec<Issue>) {
+    match a.kind {
+        AttrType::String => match a.size {
+            None => {
+                out.push(Issue::new(at, format!("string attribute \"{}\" needs \"size\" (1-{STRING_SIZE_MAX})", a.key)))
+            }
+            Some(s) if !(1..=STRING_SIZE_MAX).contains(&s) => out.push(Issue::new(
+                at,
+                format!("string attribute \"{}\" has size {s}; it must be between 1 and {STRING_SIZE_MAX}", a.key),
+            )),
+            Some(_) => {}
+        },
+        AttrType::Enum if a.elements.is_empty() => {
+            out.push(Issue::new(at, format!("enum attribute \"{}\" needs \"elements\"", a.key)));
+        }
+        AttrType::Integer => {
+            for (name, bound) in [("min", &a.min), ("max", &a.max)] {
+                if bound.as_ref().is_some_and(|n| n.as_i64().is_none()) {
+                    out.push(Issue::new(
+                        format!("{at}/{name}"),
+                        format!("\"{name}\" of integer attribute \"{}\" must be an integer", a.key),
+                    ));
+                }
+            }
+        }
+        _ => {}
+    }
+    let (min, max) = (a.min.as_ref().and_then(Number::as_f64), a.max.as_ref().and_then(Number::as_f64));
+    if let (Some(lo), Some(hi)) = (min, max)
+        && lo > hi
+    {
+        out.push(Issue::new(at, format!("attribute \"{}\" has min {lo} greater than max {hi}", a.key)));
+    }
+
+    // The engine treats a null default as no default.
+    let Some(default) = a.default.as_ref().filter(|d| !d.is_null()) else { return };
+    let d_at = format!("{at}/default");
+    if a.required {
+        out.push(Issue::new(d_at, "a required attribute cannot have a default"));
+        return;
+    }
+    if a.array {
+        out.push(Issue::new(d_at, "an array attribute cannot have a default"));
+        return;
+    }
+    let type_ok = match a.kind {
+        AttrType::Integer => default.as_i64().is_some(),
+        AttrType::Float => default.is_number(),
+        AttrType::Boolean => default.is_boolean(),
+        _ => default.is_string(),
+    };
+    if !type_ok {
+        out.push(Issue::new(d_at, format!("default must be a valid {}", a.kind.as_str())));
+        return;
+    }
+    if let Some(n) = default.as_f64()
+        && (min.is_some_and(|lo| n < lo) || max.is_some_and(|hi| n > hi))
+    {
+        out.push(Issue::new(&d_at, format!("default {n} is outside min/max")));
+    }
+    if let Some(s) = default.as_str() {
+        if a.kind == AttrType::Enum && !a.elements.iter().any(|e| e == s) {
+            out.push(Issue::new(d_at, format!("default \"{s}\" is not one of the enum elements")));
+        } else if let Some(size) = a.size.filter(|_| a.kind == AttrType::String)
+            && i64::try_from(s.chars().count()).unwrap_or(i64::MAX) > size
+        {
+            out.push(Issue::new(d_at, format!("default is longer than size {size}")));
+        }
+    }
+}
+
+fn check_index(c: &Collection, ix: &Index, at: &str, out: &mut Vec<Issue>) {
+    for name in &ix.attributes {
+        if SYSTEM_ATTRIBUTES.contains(&name.as_str()) {
+            if ix.kind == IndexType::Fulltext && name != "$id" {
+                out.push(Issue::new(
+                    at,
+                    format!("fulltext index \"{}\" needs text attributes; \"{name}\" is a datetime", ix.key),
+                ));
+            }
+            continue;
+        }
+        match c.attributes.iter().find(|a| &a.key == name) {
+            None => out.push(Issue::new(
+                at,
+                format!(
+                    "index \"{}\" uses attribute \"{name}\", which collection \"{}\" does not define",
+                    ix.key, c.id
+                ),
+            )),
+            Some(a) if a.array => {
+                out.push(Issue::new(
+                    at,
+                    format!("index \"{}\" uses array attribute \"{name}\"; arrays cannot be indexed", ix.key),
+                ));
+            }
+            Some(a) if ix.kind == IndexType::Fulltext && !a.kind.is_text() => out.push(Issue::new(
+                at,
+                format!("fulltext index \"{}\" needs text attributes; \"{name}\" is {}", ix.key, a.kind.as_str()),
+            )),
+            Some(_) => {}
+        }
+    }
+    if ix.orders.len() > ix.attributes.len() {
+        out.push(Issue::new(format!("{at}/orders"), format!("index \"{}\" has more orders than attributes", ix.key)));
+    }
+}
+
+/// Permission syntax, and public roles only where `public: true` says so.
+fn check_permissions(perms: &[String], public: bool, what: &str, at: &str, out: &mut Vec<Issue>) {
+    let mut public_role = None;
+    for (pi, p) in perms.iter().enumerate() {
+        let Some(caps) = PERMISSION_RE.captures(p) else {
+            out.push(Issue::new(
+                format!("{at}/permissions/{pi}"),
+                format!("invalid permission {p}; expected action(\"role\"), such as read(\"users\") or write(\"team:editors/owner\")"),
+            ));
+            continue;
+        };
+        let role = caps.get(2).map_or("", |r| r.as_str());
+        if PUBLIC_ROLES.contains(&role) {
+            public_role.get_or_insert_with(|| role.to_string());
+        }
+    }
+    if let Some(role) = public_role.filter(|_| !public) {
+        out.push(Issue::new(
+            format!("{at}/permissions"),
+            format!("role \"{role}\" lets anyone in without signing in; set \"public\": true on this {what} if that is intended"),
+        ));
+    }
+}
+
+fn check_buckets(m: &Manifest, out: &mut Vec<Issue>) {
+    let mut ids = HashSet::new();
+    for (bi, b) in m.buckets.iter().enumerate() {
+        let at = format!("/buckets/{bi}");
+        unique(&mut ids, "bucket id", &b.id, format!("{at}/id"), out);
+        check_permissions(&b.permissions, b.public, "bucket", &at, out);
+    }
+}
+
+fn check_functions(m: &Manifest, out: &mut Vec<Issue>) {
+    let mut ids = HashSet::new();
+    for (fi, f) in m.functions.iter().enumerate() {
+        let at = format!("/functions/{fi}");
+        unique(&mut ids, "function id", &f.id, format!("{at}/id"), out);
+        check_relative(&f.path, &format!("{at}/path"), out);
+        check_relative(&f.entrypoint, &format!("{at}/entrypoint"), out);
+        for (ri, role) in f.execute.iter().enumerate() {
+            if !ROLE_RE.is_match(role) {
+                out.push(Issue::new(
+                    format!("{at}/execute/{ri}"),
+                    format!("invalid role {role}; expected a role such as users, any or team:editors"),
+                ));
+            }
+        }
+        if let Some(s) = &f.schedule
+            && s.split_whitespace().count() != 5
+        {
+            out.push(Issue::new(
+                format!("{at}/schedule"),
+                format!("schedule \"{s}\" must be a cron expression with 5 fields"),
+            ));
+        }
+    }
+}
+
+/// Each declared resource needs the capability that serves it.
+fn check_requires(m: &Manifest, out: &mut Vec<Issue>) {
+    let needs = [
+        (!m.collections.is_empty(), Capability::Db, "collections are declared"),
+        (!m.buckets.is_empty(), Capability::Storage, "buckets are declared"),
+        (!m.functions.is_empty(), Capability::Functions, "functions are declared"),
+        (m.functions.iter().any(|f| f.schedule.is_some()), Capability::Cron, "a function has a schedule"),
+        (m.seed.as_ref().is_some_and(|s| !s.users.is_empty()), Capability::Auth, "seed users are declared"),
+    ];
+    for (declared, cap, why) in needs {
+        if declared && !m.requires(cap) {
+            out.push(Issue::new("/requires", format!("{why} but \"{}\" is not in requires", cap.as_str())));
+        }
+    }
+}
+
+fn check_env(m: &Manifest, out: &mut Vec<Issue>) {
+    let mut names = HashSet::new();
+    for (ei, e) in m.env.iter().enumerate() {
+        let at = format!("/env/{ei}");
+        unique(&mut names, "variable", &e.name, format!("{at}/name"), out);
+        if BUILTIN_ENV.contains(&e.name.as_str()) {
+            out.push(Issue::new(
+                format!("{at}/name"),
+                format!("{} is written by zarpa init; pick another name", e.name),
+            ));
+        }
+        if e.secret && e.name.starts_with("NEXT_PUBLIC_") {
+            out.push(Issue::new(
+                at.clone(),
+                format!(
+                    "secret variable {} must not start with NEXT_PUBLIC_, which Next.js sends to the browser",
+                    e.name
+                ),
+            ));
+        }
+        // A default in a public template repo is a published secret.
+        if e.secret && e.default.is_some() {
+            out.push(Issue::new(
+                format!("{at}/default"),
+                format!("secret variable {} cannot ship a default value", e.name),
+            ));
+        }
+    }
+}
+
+fn check_server_key(m: &Manifest, out: &mut Vec<Issue>) {
+    let Some(key) = &m.server_key else { return };
+    for (si, scope) in key.scopes.iter().enumerate() {
+        if !RUNTIME_SCOPES.contains(&scope.as_str()) {
+            out.push(Issue::new(
+                format!("/serverKey/scopes/{si}"),
+                format!("scope {scope} is not allowed for a server key; use only {}", RUNTIME_SCOPES.join(", ")),
+            ));
+        }
+    }
+}
+
+fn check_seed(m: &Manifest, out: &mut Vec<Issue>) {
+    let Some(seed) = &m.seed else { return };
+    let (mut ids, mut emails) = (HashSet::new(), HashSet::new());
+    for (ui, u) in seed.users.iter().enumerate() {
+        let at = format!("/seed/users/{ui}");
+        unique(&mut ids, "seed user id", &u.id, format!("{at}/id"), out);
+        unique(&mut emails, "seed user email", &u.email, format!("{at}/email"), out);
+    }
+    if let Some(dir) = &seed.documents_dir {
+        check_relative(dir, "/seed/documentsDir", out);
+    }
+}
+
+/// Template paths must stay inside the template folder: relative, no `..`,
+/// no Windows separators or drive prefixes.
+fn check_relative(p: &str, at: &str, out: &mut Vec<Issue>) {
+    let escapes = p.contains('\\')
+        || p.contains(':')
+        || Path::new(p).components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
+    if escapes {
+        out.push(Issue::new(at, format!("path \"{p}\" must be relative and stay inside the template folder")));
+    }
+}
+
+/// Attribute names that look like personal data or secrets. Long fragments
+/// match anywhere; short ones only as a whole word, where words split on
+/// non-alphanumerics and on lower-to-upper camelCase steps.
+pub fn is_pii(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if PII_FRAGMENTS.iter().any(|f| lower.contains(f)) {
+        return true;
+    }
+    let mut words = vec![String::new()];
+    let mut prev_lower = false;
+    for c in name.chars() {
+        if !c.is_ascii_alphanumeric() {
+            words.push(String::new());
+            prev_lower = false;
+            continue;
+        }
+        if c.is_ascii_uppercase() && prev_lower {
+            words.push(String::new());
+        }
+        prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+        if let Some(w) = words.last_mut() {
+            w.push(c.to_ascii_lowercase());
+        }
+    }
+    words.iter().any(|w| PII_WORDS.contains(&w.as_str()))
+}
