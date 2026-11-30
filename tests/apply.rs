@@ -1421,6 +1421,21 @@ fn planted_credentials_are_refused_and_never_used() {
     assert!(Credentials::open(own.path()).unwrap().get("demo@example.com").is_some());
 }
 
+/// A credentials file from before the proof moved out of the project still
+/// opens; its project record is ignored (it vouches for nothing) and dropped
+/// on the next write.
+#[cfg(unix)]
+#[test]
+fn legacy_project_record_in_credentials_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = json!({"users": [], "project": {"projectId": "p", "orgId": "o", "endpoint": "http://localhost:1"}});
+    let path = plant_credentials(dir.path(), "a", 0o600);
+    std::fs::write(&path, doc.to_string()).unwrap();
+    let mut creds = Credentials::open(dir.path()).unwrap();
+    creds.set("demo@example.com", &Secret::new("A".repeat(20)), true).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("\"project\""));
+}
+
 #[test]
 fn credentials_debug_never_prints_passwords() {
     let dir = tempfile::tempdir().unwrap();

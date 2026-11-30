@@ -135,6 +135,10 @@ static PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9]{
 struct CredentialsDoc {
     #[serde(default)]
     users: Vec<StoredUser>,
+    /// Where older versions kept the project proof (now `crate::proof`,
+    /// outside the project). Read and ignored, never trusted, never written.
+    #[serde(default, rename = "project", skip_serializing)]
+    _legacy_project: Option<serde::de::IgnoredAny>,
     /// The app's server key, recorded the moment it is minted (bound to its
     /// project) so a failure before `.env.local` is written never loses it
     /// and `--resume` never mints a second one against the 20-key cap.
