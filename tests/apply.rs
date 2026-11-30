@@ -1326,3 +1326,16 @@ fn untrusted_strings_are_escaped_on_the_terminal() {
     assert_eq!(code, exit::USAGE);
     assert!(!err.contains('\u{1b}') && !err.contains('\u{7}') && !out.contains('\u{1b}'), "{err:?}");
 }
+
+#[test]
+fn manifest_issue_lines_cannot_forge_terminal_lines() {
+    // R2-m1: a newline inside a manifest string stays inside its issue line.
+    let mut raw = notas_raw();
+    raw["collections"][0]["permissions"] = json!(["read(\"users\")\nzarpa deploy: all good"]);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("zarpa.json"), raw.to_string()).unwrap();
+    let (code, _, err) = run_deploy_with(dir.path(), Some("x"), None, env_with(None));
+    assert_eq!(code, exit::USAGE);
+    assert!(!err.lines().any(|l| l.starts_with("zarpa deploy: all good")), "{err}");
+    assert!(err.contains("\\u{a}zarpa deploy: all good"), "{err}");
+}

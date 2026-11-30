@@ -164,7 +164,9 @@ fn read_manifest(path: &Path) -> Result<Manifest, Failure> {
     let text = std::fs::read_to_string(path).map_err(|e| usage(format!("cannot read {shown}: {e}")))?;
     let raw = serde_json::from_str(&text).map_err(|e| usage(format!("{shown} is not valid JSON: {e}")))?;
     manifest::validate(&raw).map_err(|issues| {
-        let lines: Vec<String> = issues.iter().map(ToString::to_string).collect();
+        // Each issue escaped on its own: a newline inside a manifest string must
+        // not forge a separate line once the issues are joined.
+        let lines: Vec<String> = issues.iter().map(|i| crate::term::line(&i.to_string())).collect();
         usage(format!("{shown} is invalid (run zarpa validate):\n{}", lines.join("\n")))
     })
 }
