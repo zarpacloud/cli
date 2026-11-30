@@ -1106,6 +1106,9 @@ fn deploy_refuses_a_shipped_project_file_without_proof() {
     let (code, out, err) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::USAGE, "{out}\n{err}");
     assert!(err.contains("zarpa will not touch it") && err.contains("--project shop"), "{err}");
+    // It says what --project would do and when not to pass it, in one clean line.
+    assert!(err.contains("apply THIS folder's zarpa.json") && err.contains("only if you created this folder"), "{err}");
+    assert!(!err.contains("   "), "no broken line continuation: {err}");
     any.assert_calls(0);
 
     // A proof for the same project in another folder (the user's real
@@ -1177,6 +1180,7 @@ fn explicit_project_is_looked_up_and_remembered() {
     let dir = shipped_dir(&server);
     let (code, out, err) = run_deploy(dir.path(), &server, Some("shop"));
     assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("zarpa will now use project shop for this folder"), "{out}");
     lookup.assert_calls(1);
     let (code, out, err) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::OK, "{out}\n{err}");
@@ -1197,6 +1201,69 @@ fn explicit_project_is_looked_up_and_remembered() {
     assert_eq!(code, exit::RUNTIME);
     assert!(err.contains("project ghost does not exist"), "{err}");
     assert!(!Proofs::new(&config_dir()).path("ghost").unwrap().exists());
+}
+
+/// A read-only `doctor --project` neither looks the project up nor records
+/// it: reading a project must not let a later deploy write to it unasked.
+#[test]
+fn doctor_with_project_records_nothing() {
+    let server = MockServer::start();
+    let lookup = server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/console/projects/shop");
+        then.status(200).json_body(json!({"id": "shop", "orgId": "org-1"}));
+    });
+    mock_doctor(&server, json!([]));
+    let dir = shipped_dir(&server);
+    let args = zarpa_cli::commands::doctor::DoctorArgs {
+        dir: dir.path().to_path_buf(),
+        project: Some("shop".into()),
+        endpoint: None,
+        json: true,
+    };
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    let code = zarpa_cli::commands::doctor::run(&args, env_with(Some(server.base_url())), &mut o, &mut e);
+    assert_eq!(code, exit::OK, "{}", String::from_utf8_lossy(&e));
+    lookup.assert_calls(0);
+    assert!(!Proofs::new(&config_dir()).path("shop").unwrap().exists());
+    // So deploy in that folder still refuses without the flag.
+    assert_eq!(run_deploy(dir.path(), &server, None).0, exit::USAGE);
+}
+
+/// A folder deleted and re-created at the same path (another clone with the
+/// same name) is a new folder: the old proof does not vouch for it.
+#[cfg(unix)]
+#[test]
+fn a_recreated_folder_at_the_same_path_is_not_vouched_for() {
+    let server = MockServer::start();
+    let any = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
+    });
+    let base = tempfile::tempdir().unwrap();
+    let path = base.path().join("acortador");
+    let endpoint = Endpoint::parse(&server.base_url()).unwrap();
+    let write_folder = || {
+        std::fs::create_dir(&path).unwrap();
+        std::fs::copy(notas_dir().join("zarpa.json"), path.join("zarpa.json")).unwrap();
+        ProjectFile { endpoint: server.base_url(), project_id: "shop".into(), org_id: "org-1".into(), pending: false }
+            .write(&path)
+            .unwrap();
+    };
+    write_folder();
+    let proofs = Proofs::new(&config_dir());
+    proofs.record("shop", "org-1", &endpoint, &path).unwrap();
+    assert!(proofs.vouches("shop", "org-1", &endpoint, &path).unwrap());
+    // Keep the old folder around under another name so its inode is not reused.
+    std::fs::rename(&path, base.path().join("old")).unwrap();
+    write_folder();
+    assert!(!proofs.vouches("shop", "org-1", &endpoint, &path).unwrap());
+    let (code, _, err) = run_deploy(&path, &server, None);
+    assert_eq!(code, exit::USAGE, "{err}");
+    any.assert_calls(0);
+    // Vouching again replaces the stale entry instead of adding a second one.
+    proofs.record("shop", "org-1", &endpoint, &path).unwrap();
+    assert!(proofs.vouches("shop", "org-1", &endpoint, &path).unwrap());
+    assert_eq!(proofs.read("shop").unwrap().unwrap().folders.len(), 1);
 }
 
 /// A pending project file (its create never confirmed) sends the user

@@ -64,7 +64,7 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     }
 
     let console = ConsoleApi::new(endpoint.clone(), token);
-    vouch_explicit(&console, &target, &args.dir, env.config_dir.as_deref(), err)?;
+    vouch_explicit(&console, &target, &args.dir, env.config_dir.as_deref(), out, err)?;
     let api = ProjectApi::new(endpoint, project.clone(), KeySource::Session(console.clone(), project.clone()));
     let remote = apply::snapshot(&api, &m).map_err(|e| runtime_chain(&e))?;
     let plan = apply::plan(&m, &remote);

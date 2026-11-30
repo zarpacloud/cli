@@ -1,6 +1,6 @@
 //! `zarpa doctor`: the engine's findings for the project plus a local scan
 //! for keys in the repo and the browser bundle (`key_in_repo`, critical).
-use super::{CliEnv, Failure, finish, project_target, runtime, usage, vouch_explicit};
+use super::{CliEnv, Failure, finish, project_target, runtime, usage};
 use crate::console::{ConsoleApi, DoctorReport, Finding, Text};
 use crate::exit;
 use crate::locale::Locale;
@@ -148,15 +148,15 @@ pub fn blocking(report: &DoctorReport) -> usize {
 
 /// Runs the command. Exit 1 when any finding is critical or high.
 pub fn run(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let result = doctor(args, env, out, err);
+    let result = doctor(args, env, out);
     finish("doctor", result, err)
 }
 
-fn doctor(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Failure> {
+fn doctor(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write) -> Result<i32, Failure> {
     let target = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
     let token = env.token.map_err(|e| usage(e.to_string()))?;
-    let console = ConsoleApi::new(target.endpoint.clone(), token);
-    vouch_explicit(&console, &target, &args.dir, env.config_dir.as_deref(), err)?;
+    // Read-only: `--project` is a one-off read here and records nothing.
+    let console = ConsoleApi::new(target.endpoint, token);
     let report = collect(&console, &target.project, &args.dir)?;
     let io = |e: io::Error| runtime(e);
     if args.json {

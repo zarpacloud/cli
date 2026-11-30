@@ -269,10 +269,10 @@ fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write
     Credentials::open(&dest).map_err(|e| usage(format!("{e:#}")))?;
     let not_ours = |id: &str| {
         usage(format!(
-            "this folder's project ({}) was not created by zarpa init here, so zarpa will not touch it; \
-             pass --project-id {} to resume it on purpose",
-            term::line(id),
-            term::line(id)
+            "this folder's project ({id}) was not created by zarpa init here, so zarpa will not touch it \
+             (a cloned repo can name anyone's project, yours included). --project-id {id} would apply THIS \
+             folder's zarpa.json and seed to that project: pass it only if you created this folder yourself",
+            id = term::line(id)
         ))
     };
     let explicit = args.project_id.is_some();
@@ -329,6 +329,7 @@ fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write
     if explicit {
         // The user vouched for it: later commands in this folder need no flag.
         proofs.record(&info.id, &info.org_id, &trusted.endpoint, &dest).map_err(|e| again(format!("{e:#}")))?;
+        writeln!(out, "{}", super::now_using(&info.id)).map_err(runtime)?;
     }
     ProjectFile {
         endpoint: trusted.endpoint.base().to_string(),

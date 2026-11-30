@@ -110,7 +110,8 @@ pub(crate) fn proofs(env: &CliEnv) -> Result<Proofs, Failure> {
 pub(crate) struct Target {
     pub endpoint: Endpoint,
     pub project: String,
-    /// Named with `--project`: [`vouch_explicit`] looks it up and records it.
+    /// Named with `--project`: `deploy` looks it up and records it
+    /// ([`vouch_explicit`]); `doctor` only reads it.
     pub explicit: bool,
 }
 
@@ -143,7 +144,9 @@ pub(crate) fn project_target(
                 .map_err(|e| usage(format!("{e:#}")))?;
             if !vouched {
                 return Err(usage(format!(
-                    "{} names project {id}, but zarpa init did not create it in this folder and you have not                      chosen it here, so zarpa will not touch it (a cloned repo can name anyone's project).                      If it is yours, run again with --project {id}",
+                    "{} names project {id}, which you have not chosen for this folder, so zarpa will not touch it \
+                     (a cloned repo can name anyone's project, yours included). --project {id} would apply THIS \
+                     folder's zarpa.json to that project: pass it only if you created this folder yourself",
                     ProjectFile::path(dir).display()
                 )));
             }
@@ -159,14 +162,18 @@ pub(crate) fn project_target(
     Ok(Target { endpoint: trusted.endpoint, project, explicit })
 }
 
-/// For a project named with `--project`: checks that it exists for this
-/// token, then records the user's choice for `dir` so a later run can use
-/// `.zarpa/project.json` without the flag. Failing to record is a warning.
+/// For a project named with `--project` on a command that writes to it
+/// (`deploy`): checks that it exists for this token, then records the
+/// user's choice for `dir`, says so, so a later run can use
+/// `.zarpa/project.json` without the flag. Read-only commands (`doctor`)
+/// never call this: reading a project must not grant later writes. Failing
+/// to record is a warning.
 pub(crate) fn vouch_explicit(
     console: &ConsoleApi,
     target: &Target,
     dir: &Path,
     env_config: Option<&Path>,
+    out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Failure> {
     if !target.explicit {
@@ -175,11 +182,15 @@ pub(crate) fn vouch_explicit(
     let info = console.get_project(&target.project).map_err(runtime)?.ok_or_else(|| {
         runtime(format!("project {} does not exist (or this token cannot reach it)", term::line(&target.project)))
     })?;
-    if let Some(config) = env_config
-        && let Err(e) = Proofs::new(config).record(&info.id, &info.org_id, &target.endpoint, dir)
-    {
-        writeln!(err, "warning: could not record project {} for this folder: {e:#}", term::line(&info.id))
-            .map_err(runtime)?;
+    let Some(config) = env_config else { return Ok(()) };
+    match Proofs::new(config).record(&info.id, &info.org_id, &target.endpoint, dir) {
+        Ok(()) => writeln!(out, "{}", now_using(&info.id)),
+        Err(e) => writeln!(err, "warning: could not record project {} for this folder: {e:#}", term::line(&info.id)),
     }
-    Ok(())
+    .map_err(runtime)
+}
+
+/// Printed whenever a project is recorded as a folder's choice.
+pub(crate) fn now_using(project: &str) -> String {
+    format!("zarpa will now use project {} for this folder (deploy, doctor, init --resume)", term::line(project))
 }

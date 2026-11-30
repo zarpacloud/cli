@@ -74,7 +74,8 @@ enum Command {
         #[arg(long, help = ENDPOINT_HELP)]
         endpoint: Option<String>,
         /// Project id (overrides .zarpa/project.json). Also how you choose, once per folder, a
-        /// project that zarpa init did not create there.
+        /// project that zarpa init did not create there: only for a folder you created yourself,
+        /// since this folder's zarpa.json is applied to it.
         #[arg(long)]
         project: Option<String>,
     },
@@ -83,8 +84,7 @@ enum Command {
         /// Project folder.
         #[arg(long, default_value = ".")]
         dir: PathBuf,
-        /// Project id (overrides .zarpa/project.json). Also how you choose, once per folder, a
-        /// project that zarpa init did not create there.
+        /// Project id (overrides .zarpa/project.json). A one-off read: nothing is recorded.
         #[arg(long)]
         project: Option<String>,
         #[arg(long, help = ENDPOINT_HELP)]

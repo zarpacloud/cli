@@ -83,12 +83,20 @@ every project, in `$XDG_CONFIG_HOME/zarpa/projects/<projectId>.json` (mode
 0600). A choice is recorded in two cases:
 
 - when `zarpa init` creates the project in the folder;
-- the first time you name the project yourself, with `--project <id>`
-  (`deploy`, `doctor`) or `--project-id <id>` (`init --resume`), after the
-  engine confirms the project exists.
+- the first time you name the project yourself, with `deploy --project <id>`
+  or `init --resume --project-id <id>`, after the engine confirms the
+  project exists. zarpa says so when it records the choice.
 
-In any other folder (a clone, a copy, a starter someone sent you), the
-command stops before sending anything and asks for `--project`.
+A choice names the folder by its path and its identity on disk.
+
+`doctor --project <id>` only reads the project and records nothing.
+
+In any other folder (a clone, a copy, a starter someone sent you, or a
+folder deleted and re-created at the same path), the command stops before
+sending anything. The project it names may well be yours: project ids are
+public. Passing `--project` there applies **that folder's** `zarpa.json`
+(and, on resume, its demo data) to your project, so pass it only for a
+folder you created yourself.
 
 ## Files in a project folder
 

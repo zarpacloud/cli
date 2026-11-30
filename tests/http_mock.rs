@@ -926,7 +926,8 @@ mod init_cmd {
         let endpoint = zarpa_cli::endpoint::Endpoint::parse(&server.base_url()).unwrap();
         assert!(proofs.vouches("notas-abc123", "org-1", &endpoint, &dir).unwrap());
         let proof = proofs.read("notas-abc123").unwrap().unwrap();
-        assert_eq!(proof.folders, [std::fs::canonicalize(&dir).unwrap().to_str().unwrap()]);
+        assert_eq!(proof.folders, [zarpa_cli::proof::folder_id(&dir).unwrap()]);
+        assert_eq!(proof.folders[0].path, std::fs::canonicalize(&dir).unwrap().to_str().unwrap());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1391,6 +1392,7 @@ mod resume_cmd {
         a.project_id = Some("notas-abc123".into());
         let (code, out, err) = go(&a, env(&server));
         assert_eq!(code, exit::OK, "{out}\n{err}");
+        assert!(out.contains("zarpa will now use project notas-abc123 for this folder"), "{out}");
         engine.create.assert_calls(0);
         let (code, out, err) = go(&resume_args(&dir), env(&server));
         assert_eq!(code, exit::OK, "{out}\n{err}");
@@ -1465,6 +1467,12 @@ mod resume_cmd {
             let (code, _, err) = go(&resume_args(dir.path()), env(&server));
             assert_eq!(code, exit::USAGE, "{err}");
             assert!(err.contains("was not created by zarpa init here") && err.contains("--project-id"), "{err}");
+            // It says what the flag would do, and when not to use it.
+            assert!(
+                err.contains("apply THIS folder's zarpa.json") && err.contains("only if you created this folder"),
+                "{err}"
+            );
+            assert!(!err.contains("   "), "no broken line continuation: {err}");
 
             // A committed credentials file vouching for it (0644 after checkout).
             #[cfg(unix)]
