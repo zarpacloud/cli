@@ -1,0 +1,55 @@
+{
+  "$schema": "https://github.com/OmeniusCorp/zarpa-cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "notas",
+  "name": { "es": "Notas", "en": "Notes", "pt": "Notas", "zh": "笔记", "ja": "メモ" },
+  "description": {
+    "es": "Notas con etiquetas y adjuntos.",
+    "en": "Notes with tags and attachments.",
+    "pt": "Notas com etiquetas e anexos.",
+    "zh": "带标签和附件的笔记。",
+    "ja": "タグと添付ファイル付きのメモ。"
+  },
+  "category": "tool",
+  "accent": "#0f766e",
+  "requires": ["db", "auth", "storage"],
+  "database": { "id": "main", "name": "Main" },
+  "collections": [
+    {
+      "id": "notes",
+      "name": "Notes",
+      "documentSecurity": true,
+      "permissions": ["create(\"users\")"],
+      "attributes": [
+        { "key": "title", "type": "string", "required": true, "size": 200 },
+        { "key": "body", "type": "string", "required": false, "size": 5000, "default": "" },
+        { "key": "pinned", "type": "boolean", "required": false, "default": false },
+        { "key": "dueAt", "type": "datetime", "required": false }
+      ],
+      "indexes": [{ "key": "by_title", "type": "key", "attributes": ["title"] }]
+    },
+    {
+      "id": "tags",
+      "name": "Tags",
+      "documentSecurity": false,
+      "permissions": ["read(\"users\")", "write(\"users\")"],
+      "attributes": [{ "key": "label", "type": "string", "required": true, "size": 40 }],
+      "indexes": []
+    }
+  ],
+  "buckets": [
+    {
+      "id": "attachments",
+      "name": "Attachments",
+      "fileSecurity": true,
+      "permissions": ["create(\"users\")"],
+      "maximumFileSize": 10000000,
+      "allowedFileExtensions": ["png", "jpg", "pdf"]
+    }
+  ],
+  "seed": {
+    "users": [{ "id": "demo", "name": "Demo", "email": "demo@example.com" }],
+    "documentsDir": "seed"
+  },
+  "app": { "framework": "nextjs", "port": 3000 }
+}

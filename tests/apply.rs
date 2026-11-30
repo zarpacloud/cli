@@ -1,0 +1,786 @@
+//! Additive schema plan/apply, seed loading and `zarpa deploy --schema`.
+use httpmock::prelude::*;
+use httpmock::{Mock, MockServer};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use time::macros::datetime;
+use zarpa_cli::apply::{self, Conflict, Op, RemoteBucket, RemoteCollection, RemoteSchema, execute, plan, snapshot};
+use zarpa_cli::commands::deploy::{self, DeployArgs};
+use zarpa_cli::console::ConsoleApi;
+use zarpa_cli::endpoint::Endpoint;
+use zarpa_cli::envfile::ProjectFile;
+use zarpa_cli::exit;
+use zarpa_cli::http::Secret;
+use zarpa_cli::manifest::{AttrType, Manifest, validate};
+use zarpa_cli::project::{KeySource, ProjectApi};
+use zarpa_cli::seed::{PASSWORD_LEN, SeedSet, apply_seed, load_seed, resolve_now};
+
+fn notas_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/templates/notas")
+}
+
+fn notas_raw() -> Value {
+    serde_json::from_str(&std::fs::read_to_string(notas_dir().join("zarpa.json")).unwrap()).unwrap()
+}
+
+fn notas() -> Manifest {
+    validate(&notas_raw()).expect("notas fixture is valid")
+}
+
+/// The project exactly as `m` describes it (permissions as the engine
+/// stores them: `write` expanded).
+fn remote_like(m: &Manifest) -> RemoteSchema {
+    let collections = m
+        .collections
+        .iter()
+        .map(|c| {
+            let rc = RemoteCollection {
+                name: c.name.clone(),
+                permissions: apply::permission_set(&c.permissions).into_iter().collect(),
+                document_security: c.document_security,
+                attributes: c.attributes.iter().map(|a| (a.key.clone(), a.clone())).collect(),
+                indexes: c.indexes.iter().map(|i| (i.key.clone(), i.clone())).collect(),
+            };
+            (c.id.clone(), rc)
+        })
+        .collect();
+    let buckets = m
+        .buckets
+        .iter()
+        .map(|b| {
+            let rb = RemoteBucket {
+                name: b.name.clone(),
+                permissions: b.permissions.clone(),
+                file_security: b.file_security,
+                maximum_file_size: b.maximum_file_size,
+                allowed_file_extensions: b.allowed_file_extensions.clone(),
+            };
+            (b.id.clone(), rb)
+        })
+        .collect();
+    RemoteSchema { database: true, collections, buckets }
+}
+
+fn position(ops: &[Op], op: &Op) -> usize {
+    ops.iter().position(|o| o == op).unwrap_or_else(|| panic!("{op:?} not planned"))
+}
+
+// ---- plan (pure) -----------------------------------------------------------
+
+#[test]
+fn empty_remote_plans_everything_in_order() {
+    let m = notas();
+    let p = plan(&m, &RemoteSchema::default());
+    assert_eq!(p.ops[0], Op::CreateDatabase);
+    assert!(p.conflicts.is_empty() && p.untouched.is_empty());
+    let ix = position(&p.ops, &Op::CreateIndex("notes".into(), "by_title".into()));
+    assert!(position(&p.ops, &Op::CreateAttribute("notes".into(), "title".into())) < ix);
+    for c in &m.collections {
+        let create = position(&p.ops, &Op::CreateCollection(c.id.clone()));
+        for a in &c.attributes {
+            assert!(create < position(&p.ops, &Op::CreateAttribute(c.id.clone(), a.key.clone())));
+        }
+    }
+    // Attributes keep manifest order; buckets come last.
+    let attrs: Vec<&Op> = p.ops.iter().filter(|o| matches!(o, Op::CreateAttribute(..))).collect();
+    assert_eq!(attrs[0], &Op::CreateAttribute("notes".into(), "title".into()));
+    assert_eq!(attrs[4], &Op::CreateAttribute("tags".into(), "label".into()));
+    assert_eq!(p.ops.last(), Some(&Op::CreateBucket("attachments".into())));
+    assert_eq!(p.ops.len(), 1 + 2 + 5 + 1 + 1);
+}
+
+#[test]
+fn identical_remote_plans_nothing() {
+    let m = notas();
+    let p = plan(&m, &remote_like(&m));
+    assert!(p.ops.is_empty() && p.conflicts.is_empty(), "{p:#?}");
+    assert!(p.untouched.is_empty());
+}
+
+#[test]
+fn new_attribute_is_additive() {
+    let m = notas();
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("notes").unwrap().attributes.remove("title");
+    remote.collections.get_mut("notes").unwrap().indexes.clear();
+    let p = plan(&m, &remote);
+    assert_eq!(
+        p.ops,
+        vec![Op::CreateAttribute("notes".into(), "title".into()), Op::CreateIndex("notes".into(), "by_title".into())]
+    );
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("notes").unwrap().attributes.remove("title");
+    assert_eq!(plan(&m, &remote).ops, vec![Op::CreateAttribute("notes".into(), "title".into())]);
+}
+
+#[test]
+fn type_change_is_a_conflict_not_an_op() {
+    let m = notas();
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("notes").unwrap().attributes.get_mut("title").unwrap().kind = AttrType::Integer;
+    let p = plan(&m, &remote);
+    assert_eq!(p.conflicts[0].target, "notes.title");
+    assert!(p.conflicts[0].reason.contains("integer"), "{}", p.conflicts[0].reason);
+    assert!(p.ops.is_empty());
+}
+
+#[test]
+fn size_required_array_elements_and_index_changes_conflict() {
+    let m = notas();
+    let edits: [fn(&mut RemoteCollection); 5] = [
+        |c| c.attributes.get_mut("title").unwrap().size = Some(100),
+        |c| c.attributes.get_mut("title").unwrap().required = false,
+        |c| c.attributes.get_mut("title").unwrap().array = true,
+        |c| c.indexes.get_mut("by_title").unwrap().kind = zarpa_cli::manifest::IndexType::Unique,
+        |c| c.indexes.get_mut("by_title").unwrap().orders = vec![zarpa_cli::manifest::Order::Desc],
+    ];
+    for edit in edits {
+        let mut remote = remote_like(&m);
+        edit(remote.collections.get_mut("notes").unwrap());
+        let p = plan(&m, &remote);
+        assert_eq!(p.conflicts.len(), 1, "{p:#?}");
+        assert!(p.ops.is_empty());
+    }
+    // An explicit ASC equals no order.
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("notes").unwrap().indexes.get_mut("by_title").unwrap().orders =
+        vec![zarpa_cli::manifest::Order::Asc];
+    assert!(plan(&m, &remote).conflicts.is_empty());
+}
+
+#[test]
+fn enum_elements_conflict() {
+    let mut raw = notas_raw();
+    raw["collections"][1]["attributes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "key": "color", "type": "enum", "required": false, "elements": ["red", "blue"] }));
+    let m = validate(&raw).unwrap();
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("tags").unwrap().attributes.get_mut("color").unwrap().elements = vec!["red".into()];
+    let p = plan(&m, &remote);
+    assert_eq!(p.conflicts, vec![Conflict { target: "tags.color".into(), reason: p.conflicts[0].reason.clone() }]);
+    assert!(p.conflicts[0].reason.contains("elements"));
+}
+
+#[test]
+fn permission_change_updates_collection() {
+    let m = notas();
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("notes").unwrap().permissions = vec!["read(\"any\")".into()];
+    let p = plan(&m, &remote);
+    assert_eq!(p.ops, vec![Op::UpdateCollection("notes".into())]);
+    assert_eq!(apply::render(&p, &m, &remote), vec!["~ update collection notes (permissions)"]);
+
+    // `write("users")` in the manifest equals update+delete in the project.
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("tags").unwrap().permissions =
+        vec!["delete(\"users\")".into(), "read(\"users\")".into(), "update(\"users\")".into()];
+    assert!(plan(&m, &remote).ops.is_empty());
+
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("tags").unwrap().document_security = true;
+    remote.buckets.get_mut("attachments").unwrap().maximum_file_size = 1;
+    let p = plan(&m, &remote);
+    assert_eq!(p.ops, vec![Op::UpdateCollection("tags".into()), Op::UpdateBucket("attachments".into())]);
+    assert_eq!(
+        apply::render(&p, &m, &remote),
+        vec!["~ update collection tags (documentSecurity)", "~ update bucket attachments (maximumFileSize)"]
+    );
+}
+
+#[test]
+fn extra_remote_collection_is_untouched() {
+    let m = notas();
+    let mut remote = remote_like(&m);
+    let legacy = remote.collections["tags"].clone();
+    remote.collections.insert("legacy".into(), legacy);
+    let p = plan(&m, &remote);
+    assert_eq!(p.untouched, vec!["collections/legacy"]);
+    assert!(p.ops.is_empty());
+
+    let mut remote = remote_like(&m);
+    let old = remote.collections["notes"].attributes["title"].clone();
+    remote.collections.get_mut("notes").unwrap().attributes.insert("old".into(), old);
+    let b = remote.buckets["attachments"].clone();
+    remote.buckets.insert("archive".into(), b);
+    let p = plan(&m, &remote);
+    assert_eq!(p.untouched, vec!["collections/notes/attributes/old", "buckets/archive"]);
+    assert_eq!(
+        apply::render(&p, &m, &remote),
+        vec!["= untouched collections/notes/attributes/old", "= untouched buckets/archive"]
+    );
+}
+
+// ---- snapshot and execute (mock engine) ------------------------------------
+
+const KEY: &str = "zk_session_for_tests";
+
+fn token() -> Secret {
+    Secret::new(format!("zat_{}", "b2".repeat(24)))
+}
+
+fn mock_mint(server: &MockServer) -> Mock<'_> {
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/zarpa/console/projects/shop/session-key");
+        then.status(201).json_body(json!({"keyId": "k", "secret": KEY, "scopes": [], "expiresAt": null}));
+    })
+}
+
+fn api(server: &MockServer) -> ProjectApi {
+    let ep = Endpoint::parse(&server.base_url()).unwrap();
+    ProjectApi::new(ep.clone(), "shop", KeySource::Session(ConsoleApi::new(ep, token()), "shop".into()))
+}
+
+/// The engine's JSON for the notas schema, with `tweak` applied.
+fn engine_collections(tweak: impl Fn(&mut Value)) -> Value {
+    let mut v = json!({"total": 2, "collections": [
+        {
+            "$id": "notes", "name": "Notes", "$permissions": ["create(\"users\")"], "documentSecurity": true,
+            "attributes": [
+                {"key": "title", "type": "string", "status": "available", "required": true, "array": false, "size": 200, "default": null},
+                {"key": "body", "type": "string", "required": false, "array": false, "size": 5000, "default": ""},
+                {"key": "pinned", "type": "boolean", "required": false, "array": false, "default": false},
+                {"key": "dueAt", "type": "datetime", "format": "datetime", "required": false, "array": false, "default": null}
+            ],
+            "indexes": [{"$id": "by_title", "key": "by_title", "type": "key", "attributes": ["title"], "orders": [], "lengths": []}]
+        },
+        {
+            "$id": "tags", "name": "Tags", "documentSecurity": false,
+            "$permissions": ["read(\"users\")", "update(\"users\")", "delete(\"users\")"],
+            "attributes": [{"key": "label", "type": "string", "required": true, "array": false, "size": 40}],
+            "indexes": []
+        }
+    ]});
+    tweak(&mut v);
+    v
+}
+
+fn engine_buckets() -> Value {
+    json!({"total": 1, "buckets": [{
+        "$id": "attachments", "name": "Attachments", "$permissions": ["create(\"users\")"], "fileSecurity": true,
+        "maximumFileSize": 10_000_000, "allowedFileExtensions": ["png", "jpg", "pdf"], "compression": "none"
+    }]})
+}
+
+fn mock_schema(server: &MockServer, database: bool, collections: Value, buckets: Value) {
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/databases/main");
+        if database {
+            then.status(200).json_body(json!({"$id": "main", "name": "Main"}));
+        } else {
+            then.status(404).json_body(json!({"message": "x", "code": 404, "type": "database_not_found"}));
+        }
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/databases/main/collections");
+        then.status(200).json_body(collections);
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/storage/buckets");
+        then.status(200).json_body(buckets);
+    });
+}
+
+#[test]
+fn snapshot_reads_the_engine_shapes() {
+    let server = MockServer::start();
+    mock_mint(&server);
+    mock_schema(
+        &server,
+        true,
+        engine_collections(|v| {
+            v["collections"][1]["attributes"].as_array_mut().unwrap().extend([
+                json!({"key": "mail", "type": "string", "format": "email", "required": false, "array": false}),
+                json!({"key": "ratio", "type": "double", "required": false, "array": false, "min": 0, "max": 1.5}),
+            ]);
+        }),
+        engine_buckets(),
+    );
+    let m = notas();
+    let remote = snapshot(&api(&server), &m).unwrap();
+    assert!(remote.database);
+    let tags = &remote.collections["tags"];
+    assert_eq!(tags.attributes["mail"].kind, AttrType::Email);
+    assert_eq!(tags.attributes["ratio"].kind, AttrType::Float);
+    assert_eq!(remote.buckets["attachments"].maximum_file_size, 10_000_000);
+    // The engine's own view of the fixture plans no change, only the two
+    // extra attributes are left alone.
+    let p = plan(&m, &remote);
+    assert!(p.ops.is_empty() && p.conflicts.is_empty(), "{p:#?}");
+    assert_eq!(p.untouched, vec!["collections/tags/attributes/mail", "collections/tags/attributes/ratio"]);
+}
+
+#[test]
+fn snapshot_without_database_skips_collections() {
+    let server = MockServer::start();
+    mock_mint(&server);
+    let colls = server.mock(|when, then| {
+        when.method(GET).path("/v1/databases/main/collections");
+        then.status(404);
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/databases/main");
+        then.status(404).json_body(json!({"message": "x", "code": 404, "type": "database_not_found"}));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/storage/buckets");
+        then.status(200).json_body(json!({"total": 0, "buckets": []}));
+    });
+    let remote = snapshot(&api(&server), &notas()).unwrap();
+    assert_eq!(remote, RemoteSchema::default());
+    colls.assert_calls(0);
+}
+
+#[test]
+fn execute_refuses_conflicts() {
+    let server = MockServer::start();
+    let any = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
+    });
+    let m = notas();
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("notes").unwrap().attributes.get_mut("title").unwrap().kind = AttrType::Integer;
+    remote.collections.get_mut("tags").unwrap().name = "Old".into();
+    let p = plan(&m, &remote);
+    assert!(!p.ops.is_empty() && !p.conflicts.is_empty());
+    assert!(execute(&p, &m, &api(&server)).unwrap_err().to_string().contains("conflict"));
+    any.assert_calls(0);
+}
+
+#[test]
+fn execute_builds_requests_from_the_manifest() {
+    let server = MockServer::start();
+    mock_mint(&server);
+    let db = server.mock(|when, then| {
+        when.method(POST).path("/v1/databases").json_body(json!({"databaseId": "main", "name": "Main"}));
+        then.status(201).json_body(json!({}));
+    });
+    let colls = server.mock(|when, then| {
+        when.method(POST).path("/v1/databases/main/collections");
+        then.status(201).json_body(json!({}));
+    });
+    // A 5000.0 in raw JSON reaches the engine as the integer 5000.
+    let body = server.mock(|when, then| {
+        when.method(POST).path("/v1/databases/main/collections/notes/attributes/string").json_body(json!({
+            "key": "body", "required": false, "array": false, "size": 5000, "default": ""
+        }));
+        then.status(202).json_body(json!({}));
+    });
+    let attrs = server.mock(|when, then| {
+        when.method(POST).is_true(|req| req.uri().path().contains("/attributes/"));
+        then.status(202).json_body(json!({}));
+    });
+    let index = server.mock(|when, then| {
+        when.method(POST)
+            .path("/v1/databases/main/collections/notes/indexes")
+            .json_body(json!({"key": "by_title", "type": "key", "attributes": ["title"]}));
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "index_already_exists"}));
+    });
+    let bucket = server.mock(|when, then| {
+        when.method(POST).path("/v1/storage/buckets").json_body(json!({
+            "bucketId": "attachments", "name": "Attachments", "permissions": ["create(\"users\")"],
+            "fileSecurity": true, "enabled": true, "maximumFileSize": 10_000_000,
+            "allowedFileExtensions": ["png", "jpg", "pdf"]
+        }));
+        then.status(201).json_body(json!({}));
+    });
+    let mut raw = notas_raw();
+    raw["collections"][0]["attributes"][1]["size"] = json!(5000.0);
+    let m = validate(&raw).unwrap();
+    let p = plan(&m, &RemoteSchema::default());
+    assert_eq!(execute(&p, &m, &api(&server)).unwrap(), p.ops.len());
+    db.assert_calls(1);
+    colls.assert_calls(2);
+    body.assert_calls(1);
+    // title, pinned, dueAt, label (body matched its own mock first).
+    attrs.assert_calls(4);
+    index.assert_calls(1);
+    bucket.assert_calls(1);
+}
+
+#[test]
+fn execute_stops_at_the_first_failure_and_names_it() {
+    let server = MockServer::start();
+    mock_mint(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/databases");
+        then.status(201).json_body(json!({}));
+    });
+    let colls = server.mock(|when, then| {
+        when.method(POST).path("/v1/databases/main/collections");
+        then.status(400).json_body(json!({"message": "bad name", "code": 400, "type": "general_argument_invalid"}));
+    });
+    let m = notas();
+    let err = execute(&plan(&m, &RemoteSchema::default()), &m, &api(&server)).unwrap_err();
+    let text = format!("{err:#}");
+    assert!(text.contains("create collection notes failed") && text.contains("bad name"), "{text}");
+    colls.assert_calls(1);
+}
+
+// ---- seed ------------------------------------------------------------------
+
+#[test]
+fn now_tokens_resolve() {
+    let now = datetime!(2026-11-30 12:00:00 UTC);
+    let mut v = json!({
+        "a": "@now", "b": "@now-3d", "c": "@now+2h", "d": "@now+90m", "e": "x@now", "f": "@now-3w",
+        "nested": ["@now+1d", {"g": "@now"}], "n": 5
+    });
+    resolve_now(&mut v, now);
+    assert_eq!(v["a"], "2026-11-30T12:00:00.000+00:00");
+    assert_eq!(v["b"], "2026-11-27T12:00:00.000+00:00");
+    assert_eq!(v["c"], "2026-11-30T14:00:00.000+00:00");
+    assert_eq!(v["d"], "2026-11-30T13:30:00.000+00:00");
+    assert_eq!(v["e"], "x@now");
+    assert_eq!(v["f"], "@now-3w");
+    assert_eq!(v["nested"][0], "2026-12-01T12:00:00.000+00:00");
+    assert_eq!(v["nested"][1]["g"], "2026-11-30T12:00:00.000+00:00");
+    assert_eq!(v["n"], 5);
+}
+
+#[test]
+fn notas_seed_loads_users_and_documents() {
+    let now = datetime!(2026-11-30 12:00:00 UTC);
+    let seed = load_seed(&notas_dir(), &notas(), now).unwrap();
+    assert_eq!(seed.users[0].email, "demo@example.com");
+    let ids: Vec<(&str, &str)> = seed.documents.iter().map(|(c, d)| (c.as_str(), d["$id"].as_str().unwrap())).collect();
+    assert_eq!(ids, [("notes", "welcome"), ("notes", "groceries"), ("tags", "home")]);
+    assert_eq!(seed.documents[0].1["dueAt"], "2026-12-02T12:00:00.000+00:00");
+    assert_eq!(seed.documents[1].1["dueAt"], "2026-11-27T12:00:00.000+00:00");
+}
+
+/// A copy of the notas template in a temp dir, with `files` written under `seed/`.
+fn seed_copy(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("seed")).unwrap();
+    for (name, body) in files {
+        std::fs::write(dir.path().join("seed").join(name), body).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn seed_doc_without_id_is_rejected() {
+    let now = datetime!(2026-11-30 12:00:00 UTC);
+    for body in [r#"[{"title": "x"}]"#, r#"[{"$id": 7, "title": "x"}]"#, r#"[{"$id": "", "title": "x"}]"#] {
+        let dir = seed_copy(&[("notes.json", body)]);
+        let err = load_seed(dir.path(), &notas(), now).unwrap_err().to_string();
+        assert!(err.contains("$id"), "{err}");
+    }
+}
+
+#[test]
+fn seed_files_must_be_arrays_of_objects_for_known_collections() {
+    let now = datetime!(2026-11-30 12:00:00 UTC);
+    for (name, body, needle) in [
+        ("notes.json", r#"{"$id": "a"}"#, "array"),
+        ("notes.json", r#"["a"]"#, "object"),
+        ("notes.json", "not json", "JSON"),
+        ("note.json", "[]", "no collection"),
+    ] {
+        let dir = seed_copy(&[(name, body)]);
+        let err = load_seed(dir.path(), &notas(), now).unwrap_err().to_string();
+        assert!(err.contains(needle), "{name}: {err}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn seed_folder_symlink_out_of_the_template_is_refused() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("notes.json"), r#"[{"$id": "x", "title": "x"}]"#).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("seed")).unwrap();
+    let err = load_seed(dir.path(), &notas(), datetime!(2026-11-30 12:00:00 UTC)).unwrap_err().to_string();
+    assert!(err.contains("outside"), "{err}");
+}
+
+#[test]
+fn apply_seed_creates_and_counts() {
+    let server = MockServer::start();
+    mock_mint(&server);
+    let user = server.mock(|when, then| {
+        when.method(POST).path("/v1/users").json_body_includes(r#"{"userId": "demo", "email": "demo@example.com"}"#);
+        then.status(201).json_body(json!({"$id": "demo"}));
+    });
+    let existing = server.mock(|when, then| {
+        when.method(POST).path("/v1/databases/main/collections/tags/documents");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "document_already_exists"}));
+    });
+    let notes = server.mock(|when, then| {
+        when.method(POST).path("/v1/databases/main/collections/notes/documents");
+        then.status(201).json_body(json!({}));
+    });
+    let seed = load_seed(&notas_dir(), &notas(), datetime!(2026-11-30 12:00:00 UTC)).unwrap();
+    let report = apply_seed(&seed, "main", &api(&server)).unwrap();
+    assert_eq!(report.users_created.len(), 1);
+    let (email, password) = &report.users_created[0];
+    assert_eq!(email, "demo@example.com");
+    assert_eq!(password.expose().len(), PASSWORD_LEN);
+    assert!(password.expose().chars().all(|c| c.is_ascii_alphanumeric()));
+    assert_eq!(format!("{password:?}"), "****");
+    assert!(report.users_existed.is_empty());
+    assert_eq!((report.docs_new, report.docs_existed), (2, 1));
+    user.assert_calls(1);
+    notes.assert_calls(2);
+    existing.assert_calls(1);
+}
+
+#[test]
+fn existing_seed_user_has_no_password_to_show() {
+    // M3: the engine kept the old password, so the generated one is useless.
+    for kind in ["user_already_exists", "user_email_already_exists"] {
+        let server = MockServer::start();
+        mock_mint(&server);
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/users");
+            then.status(409).json_body(json!({"message": "dup", "code": 409, "type": kind}));
+        });
+        let seed = SeedSet { users: notas().seed.unwrap().users, documents: vec![] };
+        let report = apply_seed(&seed, "main", &api(&server)).unwrap();
+        assert!(report.users_created.is_empty(), "{kind}");
+        assert_eq!(report.users_existed, ["demo@example.com"]);
+    }
+}
+
+#[test]
+fn passwords_differ_between_users() {
+    let a = zarpa_cli::seed::generate_password();
+    let b = zarpa_cli::seed::generate_password();
+    assert_ne!(a.expose(), b.expose());
+}
+
+// ---- project file ----------------------------------------------------------
+
+#[test]
+fn project_file_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(ProjectFile::read(dir.path()).unwrap(), None);
+    let f = ProjectFile { endpoint: "http://localhost:8790".into(), project_id: "shop".into(), org_id: "org-1".into() };
+    f.write(dir.path()).unwrap();
+    let text = std::fs::read_to_string(dir.path().join(".zarpa/project.json")).unwrap();
+    assert!(text.contains("\"projectId\": \"shop\"") && text.contains("\"orgId\""), "{text}");
+    assert_eq!(ProjectFile::read(dir.path()).unwrap(), Some(f));
+    std::fs::write(dir.path().join(".zarpa/project.json"), "{\"endpoint\": 1}").unwrap();
+    assert!(ProjectFile::read(dir.path()).is_err());
+}
+
+// ---- zarpa deploy --schema -------------------------------------------------
+
+/// A project folder with the notas manifest and a project file for `server`.
+fn project_dir(server: &MockServer) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(notas_dir().join("zarpa.json"), dir.path().join("zarpa.json")).unwrap();
+    ProjectFile { endpoint: server.base_url(), project_id: "shop".into(), org_id: "org-1".into() }
+        .write(dir.path())
+        .unwrap();
+    dir
+}
+
+fn mock_capabilities(server: &MockServer, caps: &[&str]) {
+    let caps: Vec<String> = caps.iter().map(|s| (*s).to_string()).collect();
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/capabilities");
+        then.status(200).json_body(json!({"version": "zarpa-0.1.0", "capabilities": caps}));
+    });
+}
+
+fn mock_doctor(server: &MockServer, findings: Value) -> Mock<'_> {
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/console/projects/shop/doctor");
+        then.status(200).json_body(json!({"lastRunAt": "2026-11-30T00:00:00.000+00:00", "findings": findings}));
+    })
+}
+
+fn run_deploy(dir: &Path, project: Option<&str>, endpoint: Option<String>) -> (i32, String, String) {
+    let args = DeployArgs { schema: true, dir: dir.to_path_buf(), endpoint, project: project.map(str::to_string) };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = deploy::run(&args, Ok(token()), &mut out, &mut err);
+    (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}
+
+#[test]
+fn deploy_applies_the_plan_then_runs_doctor() {
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "auth", "storage"]);
+    let mint = mock_mint(&server);
+    mock_schema(
+        &server,
+        true,
+        engine_collections(|v| v["collections"].as_array_mut().unwrap().truncate(1)),
+        engine_buckets(),
+    );
+    let tags = server.mock(|when, then| {
+        when.method(POST).path("/v1/databases/main/collections").json_body_includes(r#"{"collectionId": "tags"}"#);
+        then.status(201).json_body(json!({}));
+    });
+    let label = server.mock(|when, then| {
+        when.method(POST).path("/v1/databases/main/collections/tags/attributes/string");
+        then.status(202).json_body(json!({}));
+    });
+    let doctor = mock_doctor(
+        &server,
+        json!([{
+            "id": "key_never_expires", "key": "key_never_expires:k1", "severity": "medium", "target": "k1",
+            "message": {"es": "m", "en": "a key never expires"}, "fix": {"es": "f", "en": "set an expiry"}
+        }]),
+    );
+    let dir = project_dir(&server);
+    let (code, out, err) = run_deploy(dir.path(), None, None);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("+ create collection tags"), "{out}");
+    assert!(out.contains("+ create attribute tags.label"), "{out}");
+    assert!(out.contains("applied 2 change(s)"), "{out}");
+    assert!(out.contains("[medium] k1: a key never expires"), "{out}");
+    tags.assert_calls(1);
+    label.assert_calls(1);
+    doctor.assert_calls(1);
+    mint.assert_calls(1);
+    // Seed is never loaded by deploy.
+    assert!(!out.contains("demo@example.com"));
+}
+
+#[test]
+fn deploy_up_to_date_project_changes_nothing() {
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "auth", "storage"]);
+    mock_mint(&server);
+    mock_schema(&server, true, engine_collections(|_| {}), engine_buckets());
+    let writes = server.mock(|when, then| {
+        when.method(POST).path_prefix("/v1/databases");
+        then.status(500);
+    });
+    mock_doctor(&server, json!([]));
+    let dir = project_dir(&server);
+    let (code, out, _) = run_deploy(dir.path(), None, None);
+    assert_eq!(code, exit::OK);
+    assert!(out.contains("schema is up to date"), "{out}");
+    writes.assert_calls(0);
+}
+
+#[test]
+fn deploy_conflict_exits_4_without_writing() {
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "auth", "storage"]);
+    mock_mint(&server);
+    mock_schema(
+        &server,
+        true,
+        engine_collections(|v| {
+            v["collections"][0]["attributes"][0]["type"] = json!("integer");
+            v["collections"].as_array_mut().unwrap().truncate(1);
+        }),
+        engine_buckets(),
+    );
+    let writes = server.mock(|when, then| {
+        when.method(POST).path_prefix("/v1/");
+        then.status(500);
+    });
+    let doctor = mock_doctor(&server, json!([]));
+    let dir = project_dir(&server);
+    let (code, out, err) = run_deploy(dir.path(), None, None);
+    assert_eq!(code, exit::SCHEMA_CONFLICT, "{out}\n{err}");
+    assert!(out.contains("! conflict notes.title: type is integer in the project, string in zarpa.json"), "{out}");
+    assert!(out.contains("+ create collection tags"), "the plan is still shown: {out}");
+    assert!(err.contains("never alters or deletes"), "{err}");
+    writes.assert_calls(0);
+    doctor.assert_calls(0);
+}
+
+#[test]
+fn deploy_blocking_doctor_finding_exits_1() {
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "auth", "storage"]);
+    mock_mint(&server);
+    mock_schema(&server, true, engine_collections(|_| {}), engine_buckets());
+    mock_doctor(
+        &server,
+        json!([{
+            "id": "collection_public_read_pii", "key": "collection_public_read_pii:main/notes", "severity": "high",
+            "target": "main/notes", "message": {"es": "m", "en": "public personal data"}, "fix": {"es": "f", "en": "make it private"}
+        }]),
+    );
+    let dir = project_dir(&server);
+    let (code, out, err) = run_deploy(dir.path(), None, None);
+    assert_eq!(code, exit::RUNTIME);
+    assert!(out.contains("[high] main/notes: public personal data") && out.contains("fix: make it private"), "{out}");
+    assert!(err.contains("1 critical/high"), "{err}");
+}
+
+#[test]
+fn deploy_missing_capability_exits_3() {
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "storage"]);
+    let mint = mock_mint(&server);
+    let dir = project_dir(&server);
+    let (code, _, err) = run_deploy(dir.path(), None, None);
+    assert_eq!(code, exit::MISSING_CAPABILITIES);
+    assert!(err.contains("lacks auth"), "{err}");
+    mint.assert_calls(0);
+}
+
+#[test]
+fn deploy_flags_override_the_project_file() {
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "auth", "storage"]);
+    let other = server.mock(|when, then| {
+        when.method(POST).path("/v1/zarpa/console/projects/other/session-key");
+        then.status(403).json_body(json!({"message": "no access", "code": 403, "type": "general_access_forbidden"}));
+    });
+    let dir = project_dir(&server);
+    let (code, _, err) = run_deploy(dir.path(), Some("other"), None);
+    assert_eq!(code, exit::RUNTIME);
+    assert!(err.contains("no access"), "{err}");
+    other.assert_calls(1);
+
+    // A plain-http remote endpoint is refused before any request.
+    let (code, _, err) = run_deploy(dir.path(), None, Some("http://api.example.com".into()));
+    assert_eq!(code, exit::USAGE);
+    assert!(err.contains("https"), "{err}");
+}
+
+#[test]
+fn deploy_usage_errors_exit_2() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(notas_dir().join("zarpa.json"), dir.path().join("zarpa.json")).unwrap();
+    // No project file and no --project.
+    let (code, _, err) = run_deploy(dir.path(), None, Some("http://localhost:9".into()));
+    assert_eq!(code, exit::USAGE);
+    assert!(err.contains("--project"), "{err}");
+
+    // No --schema.
+    let args = DeployArgs { schema: false, dir: dir.path().to_path_buf(), endpoint: None, project: Some("x".into()) };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(deploy::run(&args, Ok(token()), &mut out, &mut err), exit::USAGE);
+
+    // Missing token.
+    let args = DeployArgs { schema: true, dir: dir.path().to_path_buf(), endpoint: None, project: Some("x".into()) };
+    let code = deploy::run(&args, Err(anyhow::anyhow!("ZARPA_TOKEN is not set")), &mut out, &mut err);
+    assert_eq!(code, exit::USAGE);
+
+    // Invalid manifest.
+    std::fs::write(dir.path().join("zarpa.json"), r#"{"schemaVersion": 1}"#).unwrap();
+    let (code, _, err) = run_deploy(dir.path(), Some("x"), None);
+    assert_eq!(code, exit::USAGE);
+    assert!(err.contains("invalid"), "{err}");
+}
+
+#[test]
+fn deploy_binary_reads_the_token_from_the_environment_only() {
+    let bin = env!("CARGO_BIN_EXE_zarpa");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(notas_dir().join("zarpa.json"), dir.path().join("zarpa.json")).unwrap();
+    let out = std::process::Command::new(bin)
+        .args(["deploy", "--schema", "--project", "x", "--endpoint", "http://localhost:9", "--dir"])
+        .arg(dir.path())
+        .env_remove("ZARPA_TOKEN")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(exit::USAGE));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ZARPA_TOKEN"));
+    // There is no token flag.
+    let out = std::process::Command::new(bin).args(["deploy", "--schema", "--token", "zat_x"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(exit::USAGE));
+}

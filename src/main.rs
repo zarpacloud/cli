@@ -2,8 +2,9 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use zarpa_cli::commands::validate;
+use zarpa_cli::commands::{deploy, validate};
 use zarpa_cli::exit;
+use zarpa_cli::http::Secret;
 
 #[derive(Parser)]
 #[command(name = "zarpa", version, about = "Create and check Zarpa projects from templates")]
@@ -24,8 +25,23 @@ enum Command {
     Templates,
     /// Create a project from a template.
     Init,
-    /// Apply a template's schema to its project.
-    Deploy,
+    /// Apply a template's schema to its project (additive only), then run the doctor.
+    ///
+    /// The agent token is read from ZARPA_TOKEN, never from a flag.
+    Deploy {
+        /// Apply the collections, attributes, indexes and buckets of zarpa.json.
+        #[arg(long)]
+        schema: bool,
+        /// Project folder with zarpa.json and .zarpa/project.json.
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        /// Engine URL (overrides .zarpa/project.json).
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// Project id (overrides .zarpa/project.json).
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// Check a project for common security mistakes.
     Doctor,
 }
@@ -39,7 +55,12 @@ fn main() -> ExitCode {
         }
         Command::Templates => not_yet("templates"),
         Command::Init => not_yet("init"),
-        Command::Deploy => not_yet("deploy"),
+        Command::Deploy { schema, dir, endpoint, project } => deploy::run(
+            &deploy::DeployArgs { schema, dir, endpoint, project },
+            Secret::token_from_env(),
+            &mut std::io::stdout().lock(),
+            &mut std::io::stderr().lock(),
+        ),
         Command::Doctor => not_yet("doctor"),
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))
