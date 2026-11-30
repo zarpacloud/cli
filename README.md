@@ -1,20 +1,132 @@
 # zarpa
 
-Command-line tool for [Zarpa](https://github.com/OmeniusCorp): validate templates, create projects from them and check them for common security mistakes.
+Command-line tool for [Zarpa](https://github.com/OmeniusCorp). It creates
+projects from templates, applies a template's schema, and checks a project
+for common security mistakes.
 
 ## Install
+
+Build it from this repository (it is not published to a package registry
+yet):
 
 ```sh
 cargo install --path .
 ```
 
-## Usage
+## Authentication
+
+The CLI reads the agent token from the `ZARPA_TOKEN` environment variable.
+There is no token flag. Create a token in the Zarpa console. It acts with at
+most the role of the member who made it.
 
 ```sh
-zarpa validate [PATH]   # check a zarpa.json template manifest (default ./zarpa.json)
+export ZARPA_TOKEN=zat_...
 ```
 
-More commands (`templates`, `init`, `deploy`, `doctor`) are on the way.
+## Which engine gets the token
+
+The token goes to the first of these that is set:
+
+1. `--endpoint <url>`
+2. `ZARPA_ENDPOINT`
+3. `{"endpoint": "<url>"}` in `$XDG_CONFIG_HOME/zarpa/config.json` (default
+   `~/.config/zarpa/config.json`)
+4. `https://api.zarpa.run`
+
+A project folder never chooses the engine. When `.zarpa/project.json` names
+a different engine, the command refuses and sends nothing. Don't work around
+this by exporting `ZARPA_ENDPOINT` to whatever a repository says. Pass
+`--endpoint` only for an engine you trust. Plain `http://` is accepted only
+for `localhost`, `127.0.0.0/8` and `::1`.
+
+## Commands
+
+```sh
+zarpa validate [PATH]             # check a zarpa.json manifest (default ./zarpa.json)
+zarpa templates [--json]          # list the available templates
+zarpa init --template <id>        # a new app folder and project from a template
+zarpa init --resume               # finish an init that stopped (run inside its folder)
+zarpa deploy --schema             # apply zarpa.json's schema to the project, then run the doctor
+zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle
+```
+
+Run `zarpa <command> --help` for every flag.
+
+`init` runs these steps in order:
+
+1. Checks the template, and that the engine offers everything the template
+   needs.
+2. Copies the files.
+3. Creates the project.
+4. Registers `localhost` as a web platform.
+5. Applies the schema.
+6. Loads the demo data.
+7. Mints the app's server key.
+8. Writes `.env.local`.
+9. Runs `npm install`, with every `ZARPA_*` variable removed from its
+   environment.
+10. Runs the doctor.
+
+If a step fails after the project exists, `init` prints the
+`zarpa init --resume` command. That command finishes the remaining steps
+and never creates a second project. `deploy --schema` is additive only: it
+never deletes or alters existing attributes or indexes, and it never loads
+demo data.
+
+### Which project a folder acts on
+
+`deploy`, `doctor` and `init --resume` act on the project that
+`.zarpa/project.json` names only when you chose that project for this
+folder. Project ids are public, so a cloned repository could ship a
+`project.json` that names someone else's project. Your choices live outside
+every project, in `$XDG_CONFIG_HOME/zarpa/projects/<projectId>.json` (mode
+0600). A choice is recorded in two cases:
+
+- when `zarpa init` creates the project in the folder;
+- the first time you name the project yourself, with `--project <id>`
+  (`deploy`, `doctor`) or `--project-id <id>` (`init --resume`), after the
+  engine confirms the project exists.
+
+In any other folder (a clone, a copy, a starter someone sent you), the
+command stops before sending anything and asks for `--project`.
+
+## Files in a project folder
+
+- `.env.local` (mode 0600) holds the endpoint, project and database ids,
+  the server key (`ZARPA_API_KEY`) and the demo login. Next.js reads it.
+- `.zarpa/project.json` holds the engine, project and organization the folder
+  belongs to.
+- `.zarpa/credentials.json` (mode 0600) holds the generated demo passwords
+  and the server key, bound to the project.
+
+`init` adds `.env*.local` and `.zarpa/` to the project's `.gitignore`. Never
+commit either of them.
+
+## The app's server key
+
+`init` mints `ZARPA_API_KEY` with data scopes only, through your agent
+token, and **the key is bound to that token**. Revoking the token (routine
+rotation: tokens last at most 90 days), removing its member, or demoting
+that member below developer deletes the key, and an app that uses it stops working. For
+production, create a key in the console and put it in your host's
+environment.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Runtime error (network, engine, files), or critical/high doctor findings |
+| 2 | Usage error, invalid manifest, untrusted endpoint, or a project folder you did not choose |
+| 3 | The engine lacks a capability the template requires |
+| 4 | Applying the schema would need a destructive change |
+
+## Development
+
+```sh
+scripts/check.sh                         # fmt, clippy -D warnings, tests
+scripts/live-test.sh <engine-checkout>   # live tests against a throwaway engine dev stack
+```
 
 ## License
 

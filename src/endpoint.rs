@@ -127,7 +127,7 @@ impl fmt::Display for TrustSource {
     }
 }
 
-/// The engine the user trusts with the agent token (ruling C16): `--endpoint`,
+/// The engine the user trusts with the agent token: `--endpoint`,
 /// then `ZARPA_ENDPOINT`, then the user config outside the project, then
 /// [`DEFAULT_ENDPOINT`]. A file inside the project never chooses it.
 #[derive(Debug, Clone, PartialEq, Eq)]

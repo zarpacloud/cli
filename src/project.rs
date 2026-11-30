@@ -199,7 +199,7 @@ impl ProjectApi {
     /// Sets name, permissions and document security to the manifest's and
     /// sends `kept` (settings the manifest does not manage, as the project
     /// reported them) back unchanged: the engine would reset an omitted
-    /// `enabled` to `true` (ruling C14).
+    /// `enabled` to `true`.
     pub fn update_collection(&self, db: &str, c: &Collection, kept: &Map<String, Value>) -> Result<(), ApiError> {
         self.put(&Self::coll_path(db, &c.id)?, &with_kept(collection_body(c), kept))
     }
@@ -241,7 +241,7 @@ impl ProjectApi {
 
     /// Sets name, permissions, file security, size and extensions to the
     /// manifest's and sends `kept` back unchanged: the engine resets an
-    /// omitted `enabled`, `antivirus` or `transformations` to `true` (ruling C14).
+    /// omitted `enabled`, `antivirus` or `transformations` to `true`.
     pub fn update_bucket(&self, b: &Bucket, kept: &Map<String, Value>) -> Result<(), ApiError> {
         self.put(&format!("/storage/buckets/{}", seg(&b.id)?), &with_kept(bucket_body(b), kept))
     }

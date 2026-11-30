@@ -104,7 +104,7 @@ pub fn load_seed(root: &Path, m: &Manifest, now: OffsetDateTime) -> anyhow::Resu
 }
 
 /// Seed `$permissions` follow the same contract as the manifest's (grammar
-/// and ruling C12): no `any`/`guests` writes, and `read("any")` only in a
+/// and public-access rules): no `any`/`guests` writes, and `read("any")` only in a
 /// `public` collection. The engine accepts any permission from a key, so
 /// this is the only place they are checked.
 fn check_document_permissions(doc: &Value, c: &Collection, at: &str, id: &str) -> anyhow::Result<()> {

@@ -6,9 +6,8 @@
 //! index whose definition differs is a `conflict` that blocks the whole plan,
 //! because the only fix (drop and recreate) loses data and is the user's call.
 //! Settings deploy does not manage (a collection someone disabled, a bucket's
-//! antivirus) are read and sent back unchanged on update (ruling C14), and a
-//! default/min/max that differs is reported as a warning, never applied
-//! (ruling C15).
+//! antivirus) are read and sent back unchanged on update, and a
+//! default/min/max that differs is reported as a warning, never applied.
 use crate::http::ApiError;
 use crate::manifest::{self, AttrType, Attribute, Bucket, Collection, Index, IndexType, Manifest, Order};
 use crate::project::{Created, ProjectApi};
@@ -114,7 +113,7 @@ pub struct Plan {
     pub ops: Vec<Op>,
     /// Differences only a destructive change could resolve; they block.
     pub conflicts: Vec<Conflict>,
-    /// Default/min/max drift (ruling C15): shown, never applied, never blocking.
+    /// Default/min/max drift: shown, never applied, never blocking.
     pub warnings: Vec<Conflict>,
     /// Remote items the manifest does not declare: `collections/<id>`,
     /// `collections/<id>/attributes/<key>`, `collections/<id>/indexes/<key>`,
@@ -412,7 +411,7 @@ fn bound(kind: AttrType, n: Option<&Number>, is_min: bool) -> Option<f64> {
     }
 }
 
-/// Default/min/max differences (ruling C15), reported, never applied.
+/// Default/min/max differences, reported, never applied.
 fn attribute_drift(want: &Attribute, have: &Attribute) -> Vec<String> {
     let mut out = Vec::new();
     let show = |v: Option<&Value>| v.filter(|v| !v.is_null()).map_or_else(|| "none".to_string(), Value::to_string);
@@ -600,7 +599,7 @@ pub fn render(p: &Plan, m: &Manifest, remote: &RemoteSchema) -> Vec<String> {
 /// Runs `plan` in order and returns how many steps ran. Refuses a plan with
 /// conflicts. A step the engine reports as already done (`409`, e.g. from a
 /// concurrent run) counts as run. Updates send back the unmanaged settings
-/// `remote` holds (ruling C14). On failure the error says how many steps
+/// `remote` holds. On failure the error says how many steps
 /// ran; a new run resumes, since the next snapshot sees them.
 pub fn execute(plan: &Plan, m: &Manifest, remote: &RemoteSchema, api: &ProjectApi) -> anyhow::Result<usize> {
     if !plan.conflicts.is_empty() {

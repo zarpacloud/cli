@@ -652,7 +652,7 @@ fn check_index(c: &Collection, ix: &Index, at: &str, out: &mut Vec<Issue>) {
 }
 
 /// Issues with a permission list under the contract's rules (grammar and
-/// ruling C12), reported at `at`: for seed documents, which the manifest
+/// public access), reported at `at`: for seed documents, which the manifest
 /// validator never sees.
 pub fn permission_issues(perms: &[String], public: bool, what: &str, id: &str, at: &str) -> Vec<Issue> {
     let mut out = Vec::new();
@@ -660,7 +660,7 @@ pub fn permission_issues(perms: &[String], public: bool, what: &str, id: &str, a
     out
 }
 
-/// Permission syntax and public access (ruling C12): the contract forbids
+/// Permission syntax and public access: the contract forbids
 /// public writes outright; `public: true` only unlocks public reads.
 fn check_permissions(perms: &[String], public: bool, what: &str, id: &str, at: &str, out: &mut Vec<Issue>) {
     let mut public_role = None;
@@ -757,6 +757,11 @@ fn check_requires(m: &Manifest, out: &mut Vec<Issue>) {
     }
 }
 
+/// Names in zarpa's own namespace (`ZARPA_*`, `NEXT_PUBLIC_ZARPA_*`).
+fn is_zarpa_name(name: &str) -> bool {
+    name.starts_with("ZARPA_") || name.starts_with("NEXT_PUBLIC_ZARPA_")
+}
+
 fn check_env(m: &Manifest, out: &mut Vec<Issue>) {
     let mut names = HashSet::new();
     for (ei, e) in m.env.iter().enumerate() {
@@ -766,6 +771,17 @@ fn check_env(m: &Manifest, out: &mut Vec<Issue>) {
             out.push(Issue::new(
                 format!("{at}/name"),
                 format!("{} is written by zarpa init; pick another name", e.name),
+            ));
+        } else if is_zarpa_name(&e.name) {
+            // The SDK reads these prefixes as its own settings: an app
+            // variable there could shadow or break one (an empty
+            // NEXT_PUBLIC_ZARPA_API_KEY makes the server config throw).
+            out.push(Issue::new(
+                format!("{at}/name"),
+                format!(
+                    "{} uses the ZARPA_ / NEXT_PUBLIC_ZARPA_ prefix, which belongs to zarpa; pick another name",
+                    e.name
+                ),
             ));
         }
         if e.secret && e.name.starts_with("NEXT_PUBLIC_") {

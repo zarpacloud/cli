@@ -347,6 +347,25 @@ fn env_cannot_shadow_builtin() {
 }
 
 #[test]
+fn env_cannot_use_the_zarpa_namespace() {
+    for (name, secret) in [("NEXT_PUBLIC_ZARPA_API_KEY", false), ("ZARPA_REGION", false), ("ZARPA_OTHER_KEY", true)] {
+        let mut v = load("valid_min.json");
+        v["env"] = json!([{
+            "name": name, "secret": secret, "required": false,
+            "description": { "es": "x", "en": "x" }
+        }]);
+        assert_issue(&v, "/env/0/name", "ZARPA_ / NEXT_PUBLIC_ZARPA_ prefix");
+    }
+    // Names that only contain ZARPA elsewhere stay valid.
+    let mut v = load("valid_min.json");
+    v["env"] = json!([{
+        "name": "MY_ZARPA_REGION", "secret": false, "required": false,
+        "description": { "es": "x", "en": "x" }
+    }]);
+    assert!(validate(&v).is_ok(), "{:?}", validate(&v).err());
+}
+
+#[test]
 fn server_key_scopes_are_runtime_only() {
     let mut v = load("valid_full.json");
     v["serverKey"] = json!({ "scopes": ["collections.write"] });
@@ -364,7 +383,7 @@ fn template_paths_stay_inside_the_template() {
     assert_issue(&v, "/seed/documentsDir", "inside");
 }
 
-// ---- fix round 1: ruling C12 and review minors ----------------------------
+// ---- permission contract and smaller checks --------------------------------
 
 const PUBLIC_WRITE_NEEDLES: [&str; 3] = ["forbids public writes", "server route", "project key"];
 

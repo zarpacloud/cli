@@ -3,7 +3,7 @@
 //!
 //! Scanned: every file, all of `.next` included (prerendered HTML and RSC
 //! payloads under `.next/server/app` are served as they are), except
-//! `.git`, `node_modules`, `.next/cache` (ruling C21), symbolic links and
+//! `.git`, `node_modules`, `.next/cache`, symbolic links and
 //! the private `.zarpa/credentials.json`.
 //! In `.env*.local`, where keys belong, only `NEXT_PUBLIC_*` lines count:
 //! Next.js sends those to every browser. Findings name the file and line,

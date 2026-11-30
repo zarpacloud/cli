@@ -303,7 +303,7 @@ fn templates_lists_the_index_in_the_cli_language() {
 
 #[test]
 fn scan_covers_prerendered_output_and_public_env_lines() {
-    // C21: prerendered pages under .next/server reach the browser; only the cache is skipped.
+    // Prerendered pages under .next/server reach the browser; only the cache is skipped.
     let dir = tempfile::tempdir().unwrap();
     let zk = key("zk");
     write(&dir.path().join(".next/server/app/index.html"), &format!("<script>self.k=\"{zk}\"</script>"));

@@ -14,7 +14,7 @@ pub const MAX_ATTEMPTS: u32 = 3;
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
 /// Wait before retrying a `429` that has no `Retry-After`.
 pub const DEFAULT_RETRY_WAIT: Duration = Duration::from_secs(1);
-/// Engine error type of the per-token runtime key limit (ruling C4): a `429`
+/// Engine error type of the per-token runtime key limit: a `429`
 /// that waiting never clears.
 pub const AGENT_KEY_LIMIT: &str = "agent_key_limit_exceeded";
 /// Whole-request timeout.
@@ -25,7 +25,7 @@ pub const USER_AGENT: &str = concat!("zarpa-cli/", env!("CARGO_PKG_VERSION"));
 /// flags end up in shell history and process lists.
 pub const TOKEN_ENV: &str = "ZARPA_TOKEN";
 
-/// Agent token shape (`zat_` + 48 lowercase alphanumerics, engine `agents.rs`).
+/// Agent token shape (`zat_` + 48 lowercase alphanumerics, as the engine mints them).
 static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^zat_[a-z0-9]{48}$").expect("token regex"));
 
 /// A token, key or password. `Debug` and `Display` print only its kind
