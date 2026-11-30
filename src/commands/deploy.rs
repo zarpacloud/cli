@@ -58,7 +58,8 @@ pub fn run(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn
         Ok(code) => code,
         Err(Failure(code, message)) => {
             // Nothing left to report to if stderr itself is closed.
-            let _ = writeln!(err, "zarpa deploy: {message}");
+            // Messages quote the manifest, the project file and the engine.
+            let _ = writeln!(err, "zarpa deploy: {}", crate::term::text(&message));
             code
         }
     }
@@ -126,9 +127,9 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     let remote = apply::snapshot(&api, &m).map_err(|e| runtime_chain(&e))?;
     let plan = apply::plan(&m, &remote);
     let io = |e: std::io::Error| runtime(e);
-    writeln!(out, "schema plan for project {project}:").map_err(io)?;
+    writeln!(out, "schema plan for project {}:", crate::term::line(&project)).map_err(io)?;
     for line in apply::render(&plan, &m, &remote) {
-        writeln!(out, "  {line}").map_err(io)?;
+        writeln!(out, "  {}", crate::term::line(&line)).map_err(io)?;
     }
     if !plan.conflicts.is_empty() {
         return Err(Failure(

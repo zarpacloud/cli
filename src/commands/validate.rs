@@ -23,7 +23,7 @@ fn check(path: &Path, out: &mut impl Write, err: &mut impl Write) -> io::Result<
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) => {
-            writeln!(err, "zarpa validate: cannot read {shown}: {e}")?;
+            writeln!(err, "zarpa validate: cannot read {}: {e}", crate::term::line(&shown.to_string()))?;
             let code = if e.kind() == io::ErrorKind::NotFound { exit::USAGE } else { exit::RUNTIME };
             return Ok(code);
         }
@@ -39,7 +39,8 @@ fn check(path: &Path, out: &mut impl Write, err: &mut impl Write) -> io::Result<
         Err(e) => vec![Issue { path: String::new(), message: format!("invalid JSON: {e}") }],
     };
     for issue in &issues {
-        writeln!(out, "{issue}")?;
+        // Issues quote the manifest's own strings.
+        writeln!(out, "{}", crate::term::line(&issue.to_string()))?;
     }
     let n = issues.len();
     writeln!(err, "{shown}: {n} issue{}", if n == 1 { "" } else { "s" })?;

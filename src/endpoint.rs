@@ -156,6 +156,8 @@ impl TrustedEndpoint {
     /// refused before the token goes anywhere.
     pub fn confirm_project_file(&self, file_endpoint: &str) -> Result<(), String> {
         let same = Endpoint::parse(file_endpoint).is_ok_and(|e| e == self.endpoint);
+        // The string comes from a repo file: escape it before it reaches the terminal.
+        let file_endpoint = crate::term::line(file_endpoint);
         if same {
             return Ok(());
         }

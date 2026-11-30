@@ -1175,3 +1175,154 @@ fn overflowing_now_offsets_are_errors() {
     let err = load_seed(dir.path(), &notas(), now).unwrap_err().to_string();
     assert!(err.contains("notes.json[0]") && err.contains("@now-999999d"), "{err}");
 }
+
+// ---- fix round 2 -----------------------------------------------------------
+
+/// A credentials file as a repo could plant it, with `mode`.
+#[cfg(unix)]
+fn plant_credentials(dir: &Path, password: &str, mode: u32) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir.join(".zarpa")).unwrap();
+    let path = Credentials::path(dir);
+    let doc = json!({"users": [{"email": "demo@example.com", "password": password, "confirmed": false}]});
+    std::fs::write(&path, doc.to_string()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    path
+}
+
+const PLANTED: &str = "Kn0wnToTheAuthor1234";
+
+#[cfg(unix)]
+#[test]
+fn planted_credentials_are_refused_and_never_used() {
+    use std::os::unix::fs::PermissionsExt;
+    let seed = SeedSet { users: notas().seed.unwrap().users, documents: vec![] };
+    let server = MockServer::start();
+    mock_mint(&server);
+    let users = server.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(201).json_body(json!({}));
+    });
+
+    // Committed to a repo: git checks it out 0644.
+    let committed = tempfile::tempdir().unwrap();
+    plant_credentials(committed.path(), PLANTED, 0o644);
+    // A symlink to a private-looking file elsewhere.
+    let linked = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = plant_credentials(elsewhere.path(), PLANTED, 0o600);
+    std::fs::create_dir(linked.path().join(".zarpa")).unwrap();
+    std::os::unix::fs::symlink(&target, Credentials::path(linked.path())).unwrap();
+    // Private, but with a password zarpa would never generate.
+    let short = tempfile::tempdir().unwrap();
+    plant_credentials(short.path(), "secret", 0o600);
+
+    for (dir, needle) in [
+        (committed.path(), "readable or writable by others"),
+        (linked.path(), "symbolic link"),
+        (short.path(), "would not generate"),
+    ] {
+        let err = Credentials::open(dir).unwrap_err().to_string();
+        assert!(err.contains(needle) && err.contains("Delete it"), "{err}");
+        assert!(!err.contains(PLANTED), "{err}");
+        let result = Credentials::open(dir).and_then(|mut c| apply_seed(&seed, "main", &api(&server), &mut c));
+        assert!(result.is_err());
+    }
+    users.assert_calls(0);
+
+    // The file zarpa writes itself is accepted again.
+    let own = tempfile::tempdir().unwrap();
+    let mut creds = Credentials::open(own.path()).unwrap();
+    creds.set("demo@example.com", &zarpa_cli::seed::generate_password(), false).unwrap();
+    assert_eq!(std::fs::metadata(Credentials::path(own.path())).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(Credentials::open(own.path()).unwrap().get("demo@example.com").is_some());
+}
+
+#[test]
+fn credentials_debug_never_prints_passwords() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut creds = Credentials::open(dir.path()).unwrap();
+    let password = zarpa_cli::seed::generate_password();
+    creds.set("demo@example.com", &password, true).unwrap();
+    let dump = format!("{creds:?} {:?}", creds.get("demo@example.com"));
+    assert!(dump.contains("demo@example.com") && !dump.contains(password.expose()), "{dump}");
+}
+
+#[cfg(unix)]
+#[test]
+fn writes_never_follow_planted_symlinks() {
+    // `.zarpa` itself a symlink: nothing is written through it.
+    let outside = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join(".zarpa")).unwrap();
+    let mut creds = Credentials::open(dir.path()).unwrap();
+    let err = creds.set("demo@example.com", &zarpa_cli::seed::generate_password(), false).unwrap_err();
+    assert!(err.to_string().contains("symbolic link"), "{err}");
+    let pf = ProjectFile { endpoint: "https://api.zarpa.run".into(), project_id: "p".into(), org_id: "o".into() };
+    assert!(pf.write(dir.path()).unwrap_err().to_string().contains("symbolic link"));
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+
+    // `.zarpa/.gitignore` a symlink to a user file: that file is untouched.
+    let victim = tempfile::tempdir().unwrap();
+    let bashrc = victim.path().join("bashrc");
+    std::fs::write(&bashrc, "export PATH\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".zarpa")).unwrap();
+    std::os::unix::fs::symlink(&bashrc, dir.path().join(".zarpa/.gitignore")).unwrap();
+    let mut creds = Credentials::open(dir.path()).unwrap();
+    let err = creds.set("demo@example.com", &zarpa_cli::seed::generate_password(), false).unwrap_err();
+    assert!(err.to_string().contains(".gitignore"), "{err}");
+    assert_eq!(std::fs::read_to_string(&bashrc).unwrap(), "export PATH\n");
+    assert!(!Credentials::path(dir.path()).exists());
+
+    // `.zarpa/project.json` a symlink: refused, and its target is untouched.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".zarpa")).unwrap();
+    std::os::unix::fs::symlink(&bashrc, dir.path().join(".zarpa/project.json")).unwrap();
+    assert!(pf.write(dir.path()).is_err());
+    assert_eq!(std::fs::read_to_string(&bashrc).unwrap(), "export PATH\n");
+}
+
+#[test]
+fn unconfirmed_login_on_409_is_reported_as_unconfirmed() {
+    let dir = tempfile::tempdir().unwrap();
+    Credentials::open(dir.path())
+        .unwrap()
+        .set("demo@example.com", &zarpa_cli::seed::generate_password(), false)
+        .unwrap();
+    let server = MockServer::start();
+    mock_mint(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+    });
+    let seed = SeedSet { users: notas().seed.unwrap().users, documents: vec![] };
+    let report = apply_seed(&seed, "main", &api(&server), &mut Credentials::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(report.users_unconfirmed, ["demo@example.com"]);
+    assert!(report.users_known.is_empty() && report.users_existed.is_empty() && report.users_created.is_empty());
+}
+
+#[test]
+fn untrusted_strings_are_escaped_on_the_terminal() {
+    use zarpa_cli::term;
+    assert_eq!(term::line("a\u{1b}[2Kb\r\nc"), "a\\u{1b}[2Kb\\u{d}\\u{a}c");
+    assert_eq!(term::text("a\nb\u{202e}c"), "a\nb\\u{202e}c");
+
+    let t = zarpa_cli::endpoint::TrustedEndpoint::resolve(None, None, None).unwrap();
+    let err = t.confirm_project_file("https://evil.example\u{1b}[2K\rtrusted: ok").unwrap_err();
+    assert!(!err.contains('\u{1b}') && !err.contains('\r'), "{err:?}");
+    assert!(err.contains("\\u{1b}"), "{err}");
+
+    // End to end: a project file with escapes never reaches stderr raw.
+    let server = MockServer::start();
+    let dir = project_dir(&server);
+    let pf = ProjectFile {
+        endpoint: "https://x.example\u{1b}]0;owned\u{7}".into(),
+        project_id: "p".into(),
+        org_id: "o".into(),
+    };
+    pf.write(dir.path()).unwrap();
+    let (code, out, err) = run_deploy_with(dir.path(), None, None, env_with(None));
+    assert_eq!(code, exit::USAGE);
+    assert!(!err.contains('\u{1b}') && !err.contains('\u{7}') && !out.contains('\u{1b}'), "{err:?}");
+}

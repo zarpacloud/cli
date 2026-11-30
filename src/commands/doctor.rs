@@ -22,8 +22,10 @@ pub fn render(report: &DoctorReport, out: &mut dyn Write) -> io::Result<usize> {
     let mut findings: Vec<_> = report.findings.iter().collect();
     findings.sort_by_key(|f| (rank(&f.severity), f.key.clone()));
     for f in &findings {
-        writeln!(out, "[{}] {}: {}", f.severity, f.target, f.message.en)?;
-        writeln!(out, "    fix: {}", f.fix.en)?;
+        // Engine text, which echoes project data (ids, names): escaped.
+        let t = crate::term::line;
+        writeln!(out, "[{}] {}: {}", t(&f.severity), t(&f.target), t(&f.message.en))?;
+        writeln!(out, "    fix: {}", t(&f.fix.en))?;
     }
     let blocking = findings.iter().filter(|f| BLOCKING.contains(&f.severity.as_str())).count();
     writeln!(out, "doctor: {} finding(s), {blocking} blocking", findings.len())?;

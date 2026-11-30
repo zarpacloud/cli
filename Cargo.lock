@@ -2395,6 +2395,7 @@ dependencies = [
  "flate2",
  "httpmock",
  "jsonschema",
+ "libc",
  "rand 0.9.5",
  "regex",
  "reqwest",

@@ -10,6 +10,7 @@ pub mod http;
 pub mod manifest;
 pub mod project;
 pub mod seed;
+pub mod term;
 
 /// Process exit codes, shared by every command.
 pub mod exit {

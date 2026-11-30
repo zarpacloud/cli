@@ -2,12 +2,19 @@
 //! the engine and project a folder belongs to; it holds no secret, so it can
 //! be committed. Its endpoint is never trusted on its own to receive the
 //! agent token (ruling C16): see [`UserConfig`] and `commands::deploy`.
-//! `.zarpa/credentials.json` holds generated seed logins: mode 0600 and
-//! git-ignored.
+//! `.zarpa/credentials.json` holds generated seed logins: mode 0600,
+//! git-ignored, and refused unless zarpa could have written it.
+//!
+//! A project folder may come from a repo someone else wrote, so writes never
+//! follow symlinks: `.zarpa` and every file in it must be real, and files are
+//! replaced through a fresh temp file (`O_EXCL`) and a rename.
 use crate::http::Secret;
-use anyhow::Context;
-use serde::{Deserialize, Serialize};
+use anyhow::{Context, bail};
+use regex::Regex;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// Folder (inside the project) for files `zarpa` owns.
 pub const ZARPA_DIR: &str = ".zarpa";
@@ -43,18 +50,78 @@ impl ProjectFile {
 
     /// Writes the file in `dir` (creating `.zarpa/`), pretty-printed.
     pub fn write(&self, dir: &Path) -> anyhow::Result<()> {
-        let path = Self::path(dir);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
-        }
+        let zarpa = zarpa_dir(dir)?;
         let mut text = serde_json::to_string_pretty(self)?;
         text.push('\n');
-        std::fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
+        replace_file(&zarpa, PROJECT_FILE, text.as_bytes(), 0o644)
     }
+}
+
+/// Creates `<dir>/.zarpa` if needed and returns it; refuses a `.zarpa` that
+/// is a symlink or not a directory (a planted link would steer writes).
+fn zarpa_dir(dir: &Path) -> anyhow::Result<PathBuf> {
+    let zarpa = dir.join(ZARPA_DIR);
+    match std::fs::symlink_metadata(&zarpa) {
+        Ok(m) if m.file_type().is_symlink() => {
+            bail!(
+                "{} is a symbolic link; zarpa only writes into a real folder. Remove it and run again",
+                zarpa.display()
+            )
+        }
+        Ok(m) if !m.is_dir() => bail!("{} is not a folder; remove it and run again", zarpa.display()),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(&zarpa).with_context(|| format!("cannot create {}", zarpa.display()))?;
+        }
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", zarpa.display())),
+    }
+    Ok(zarpa)
+}
+
+/// Replaces `<zarpa>/<name>` with `bytes` without following symlinks: the
+/// existing entry must be a regular file (or absent); the new content goes
+/// to a fresh temp file (`O_EXCL`, never follows a link) with `mode`, is
+/// synced, and is renamed over the entry (rename replaces a link itself,
+/// never its target).
+fn replace_file(zarpa: &Path, name: &str, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
+    let path = zarpa.join(name);
+    if let Ok(m) = std::fs::symlink_metadata(&path)
+        && !m.file_type().is_file()
+    {
+        bail!("{} is not a regular file (a symbolic link?); remove it and run again", path.display());
+    }
+    let tmp = zarpa.join(format!("{name}.tmp"));
+    if let Ok(m) = std::fs::symlink_metadata(&tmp)
+        && !m.is_dir()
+    {
+        std::fs::remove_file(&tmp).with_context(|| format!("cannot remove {}", tmp.display()))?;
+    }
+    write_new(&tmp, bytes, mode).with_context(|| format!("cannot write {}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Creates a new file (`O_EXCL | O_NOFOLLOW`) with `mode` on Unix.
+fn write_new(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(mode).custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let mut f = opts.open(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 /// File (inside [`ZARPA_DIR`]) with the seed logins `zarpa` generated.
 pub const CREDENTIALS_FILE: &str = "credentials.json";
+
+/// The only passwords zarpa writes: 20 characters of `[A-Za-z0-9]`.
+static PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9]{20}$").expect("password regex"));
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,14 +129,24 @@ struct CredentialsDoc {
     users: Vec<StoredUser>,
 }
 
+/// One stored login. The password is a [`Secret`], so `Debug` prints `****`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredUser {
     email: String,
-    password: String,
+    #[serde(serialize_with = "ser_secret", deserialize_with = "de_secret")]
+    password: Secret,
     /// `true` once the engine answered that it created the user with this
     /// password; `false` while the create is pending or its answer was lost.
     confirmed: bool,
+}
+
+fn ser_secret<S: Serializer>(s: &Secret, ser: S) -> Result<S::Ok, S::Error> {
+    ser.serialize_str(s.expose())
+}
+
+fn de_secret<'de, D: Deserializer<'de>>(de: D) -> Result<Secret, D::Error> {
+    String::deserialize(de).map(Secret::new)
 }
 
 /// A seed login recorded in `.zarpa/credentials.json`.
@@ -83,10 +160,17 @@ pub struct StoredLogin {
 /// git-ignored by `.zarpa/.gitignore`) **before** each user is created, so
 /// a failure later in the seed never loses a login the engine accepted, and
 /// a re-run reuses the same password instead of generating another.
-#[derive(Debug)]
 pub struct Credentials {
     dir: PathBuf,
     doc: CredentialsDoc,
+}
+
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Emails only: the passwords never print, not even redacted ones.
+        let emails: Vec<&str> = self.doc.users.iter().map(|u| u.email.as_str()).collect();
+        f.debug_struct("Credentials").field("dir", &self.dir).field("users", &emails).finish()
+    }
 }
 
 impl Credentials {
@@ -94,15 +178,54 @@ impl Credentials {
         dir.join(ZARPA_DIR).join(CREDENTIALS_FILE)
     }
 
-    /// Opens the store of the project folder `dir` (empty when there is no file).
+    /// Opens the store of the project folder `dir` (empty when there is no
+    /// file). A file zarpa could not have written is refused, never used:
+    /// one committed to a repo (mode 0644 after checkout), a symlink, a file
+    /// of another user, or one with a password zarpa would not generate.
+    /// Otherwise a repo could choose the seed users' passwords.
     pub fn open(dir: &Path) -> anyhow::Result<Credentials> {
         let path = Self::path(dir);
-        let doc = match std::fs::read_to_string(&path) {
-            Ok(t) => serde_json::from_str(&t)
-                .with_context(|| format!("{} is not a valid credentials file", path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => CredentialsDoc::default(),
+        let refuse = |why: &str| {
+            anyhow::anyhow!(
+                "{} {why}, so zarpa did not write it and will not use its passwords. Delete it and run again; \
+                 zarpa writes a private one itself",
+                path.display()
+            )
+        };
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Credentials { dir: dir.to_path_buf(), doc: CredentialsDoc::default() });
+            }
             Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
         };
+        if meta.file_type().is_symlink() {
+            return Err(refuse("is a symbolic link"));
+        }
+        if !meta.is_file() {
+            return Err(refuse("is not a regular file"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            // SAFETY: getuid has no preconditions and cannot fail.
+            let uid = unsafe { libc::getuid() };
+            if meta.uid() != uid {
+                return Err(refuse("belongs to another user"));
+            }
+            if meta.mode() & 0o077 != 0 {
+                return Err(refuse(&format!(
+                    "is readable or writable by others (mode {:o}, as a file committed to a repo is)",
+                    meta.mode() & 0o777
+                )));
+            }
+        }
+        let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let doc: CredentialsDoc =
+            serde_json::from_str(&text).map_err(|_| refuse("is not a credentials file zarpa wrote"))?;
+        if doc.users.iter().any(|u| !PASSWORD_RE.is_match(u.password.expose())) {
+            return Err(refuse("holds a password zarpa would not generate"));
+        }
         Ok(Credentials { dir: dir.to_path_buf(), doc })
     }
 
@@ -111,12 +234,12 @@ impl Credentials {
             .users
             .iter()
             .find(|u| u.email == email)
-            .map(|u| StoredLogin { password: Secret::new(u.password.clone()), confirmed: u.confirmed })
+            .map(|u| StoredLogin { password: u.password.clone(), confirmed: u.confirmed })
     }
 
     /// Records a login and writes the file at once.
     pub fn set(&mut self, email: &str, password: &Secret, confirmed: bool) -> anyhow::Result<()> {
-        let entry = StoredUser { email: email.to_string(), password: password.expose().to_string(), confirmed };
+        let entry = StoredUser { email: email.to_string(), password: password.clone(), confirmed };
         match self.doc.users.iter_mut().find(|u| u.email == email) {
             Some(u) => *u = entry,
             None => self.doc.users.push(entry),
@@ -125,16 +248,12 @@ impl Credentials {
     }
 
     fn save(&self) -> anyhow::Result<()> {
-        let zarpa = self.dir.join(ZARPA_DIR);
-        std::fs::create_dir_all(&zarpa).with_context(|| format!("cannot create {}", zarpa.display()))?;
+        let zarpa = zarpa_dir(&self.dir)?;
         ensure_ignored(&zarpa)?;
-        let path = Self::path(&self.dir);
-        let tmp = zarpa.join(format!("{CREDENTIALS_FILE}.tmp"));
         let mut text = serde_json::to_string_pretty(&self.doc)?;
         text.push('\n');
-        write_private(&tmp, text.as_bytes()).with_context(|| format!("cannot write {}", tmp.display()))?;
         // Rename over the old file: a crash leaves either version, never half.
-        std::fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))
+        replace_file(&zarpa, CREDENTIALS_FILE, text.as_bytes(), 0o600)
     }
 }
 
@@ -143,7 +262,14 @@ const IGNORED: [&str; 2] = [CREDENTIALS_FILE, "credentials.json.tmp"];
 
 fn ensure_ignored(zarpa: &Path) -> anyhow::Result<()> {
     let path = zarpa.join(".gitignore");
-    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    let current = match std::fs::symlink_metadata(&path) {
+        Ok(m) if !m.file_type().is_file() => {
+            bail!("{} is not a regular file (a symbolic link?); remove it and run again", path.display())
+        }
+        Ok(_) => std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    };
     let missing: Vec<&str> = IGNORED.iter().copied().filter(|l| !current.lines().any(|x| x.trim() == *l)).collect();
     if missing.is_empty() {
         return Ok(());
@@ -158,23 +284,7 @@ fn ensure_ignored(zarpa: &Path) -> anyhow::Result<()> {
         text.push_str(l);
         text.push('\n');
     }
-    std::fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
-}
-
-/// Writes `bytes` to a new file only the owner can read (0600 on Unix).
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let _ = std::fs::remove_file(path);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(path)?;
-    f.write_all(bytes)?;
-    f.sync_all()
+    replace_file(zarpa, ".gitignore", text.as_bytes(), 0o644)
 }
 
 /// Environment variable naming the engine the user trusts with the token.

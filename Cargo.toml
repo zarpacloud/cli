@@ -31,6 +31,10 @@ tar = "0.4"
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 url = "2"
 
+[target.'cfg(unix)'.dependencies]
+# getuid and O_NOFOLLOW for the credentials file.
+libc = "0.2"
+
 [dev-dependencies]
 httpmock = "0.8"
 tempfile = "3"

@@ -38,8 +38,12 @@ pub struct SeedReport {
     /// Users that already existed and that an earlier run of this folder
     /// created: `.zarpa/credentials.json` holds the confirmed password.
     pub users_known: Vec<(String, Secret)>,
+    /// Users that already existed and whose recorded password was never
+    /// confirmed (the earlier create's answer was lost): it may or may not
+    /// be theirs, so it is not shown as their login.
+    pub users_unconfirmed: Vec<String>,
     /// Emails of users that already existed with a password this folder does
-    /// not know for sure; it was **not** changed and must never be shown.
+    /// not know; it was **not** changed and must never be shown.
     pub users_existed: Vec<String>,
     pub docs_new: usize,
     pub docs_existed: usize,
@@ -223,10 +227,11 @@ pub fn apply_seed(seed: &SeedSet, db: &str, api: &ProjectApi, creds: &mut Creden
                 creds.set(&u.email, &password, true)?;
                 report.users_created.push((u.email.clone(), password));
             }
-            Created::Existed if stored.is_some_and(|s| s.confirmed) => {
-                report.users_known.push((u.email.clone(), password));
-            }
-            Created::Existed => report.users_existed.push(u.email.clone()),
+            Created::Existed => match stored {
+                Some(s) if s.confirmed => report.users_known.push((u.email.clone(), password)),
+                Some(_) => report.users_unconfirmed.push(u.email.clone()),
+                None => report.users_existed.push(u.email.clone()),
+            },
         }
     }
     for (coll, doc) in &seed.documents {
