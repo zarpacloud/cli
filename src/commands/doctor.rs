@@ -4,7 +4,7 @@ use super::{CliEnv, Failure, finish, project_target, runtime, usage};
 use crate::console::{ConsoleApi, DoctorReport, Finding, Text};
 use crate::exit;
 use crate::locale::Locale;
-use crate::localscan::{LocalFinding, scan_for_keys};
+use crate::localscan::{LocalFinding, MAX_SCANNED_FILES, scan};
 use serde_json::json;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -108,10 +108,35 @@ pub fn render(report: &DoctorReport, locale: Locale, out: &mut dyn Write) -> io:
     Ok(blocking)
 }
 
+/// The `key_scan_incomplete` finding (medium): the scan stopped at its
+/// file limit, so a clean result does not prove the folder is clean.
+pub fn scan_limit_finding(max_files: usize) -> Finding {
+    Finding {
+        id: "key_scan_incomplete".into(),
+        key: "key_scan_incomplete:.".into(),
+        severity: "medium".into(),
+        target: ".".into(),
+        message: Text {
+            es: format!(
+                "La búsqueda de llaves se detuvo tras {max_files} archivos: puede haber llaves que no se revisaron."
+            ),
+            en: format!("The key scan stopped after {max_files} files: keys in the rest were not checked."),
+        },
+        fix: Text {
+            es: "Ejecuta zarpa doctor en la carpeta del proyecto, no en una carpeta superior.".into(),
+            en: "Run zarpa doctor in the project folder, not in a folder above it.".into(),
+        },
+    }
+}
+
 /// The engine's findings for `project` plus the local key scan of `dir`.
 pub(crate) fn collect(console: &ConsoleApi, project: &str, dir: &std::path::Path) -> Result<DoctorReport, Failure> {
     let mut report = console.doctor(project).map_err(runtime)?;
-    report.findings.extend(key_findings(&scan_for_keys(dir)));
+    let local = scan(dir, MAX_SCANNED_FILES);
+    report.findings.extend(key_findings(&local.findings));
+    if local.truncated {
+        report.findings.push(scan_limit_finding(MAX_SCANNED_FILES));
+    }
     sort(&mut report.findings);
     Ok(report)
 }

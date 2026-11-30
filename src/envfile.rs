@@ -130,28 +130,35 @@ static PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9]{
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CredentialsDoc {
+    #[serde(default)]
     users: Vec<StoredUser>,
-    /// The app's server key, recorded the moment it is minted so a failure
-    /// before `.env.local` is written never loses it (and `--resume` never
-    /// mints a second one against the token's 20-key cap).
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "ser_opt_secret",
-        deserialize_with = "de_opt_secret"
-    )]
-    server_key: Option<Secret>,
+    /// The project this folder's `zarpa init` created, recorded **before**
+    /// the create request (ruling C23). A repo cannot plant this file, so it
+    /// is the proof `zarpa init --resume` needs to act on a project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<ProjectRecord>,
+    /// The app's server key, recorded the moment it is minted (bound to its
+    /// project) so a failure before `.env.local` is written never loses it
+    /// and `--resume` never mints a second one against the 20-key cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server_key: Option<StoredKey>,
 }
 
-fn ser_opt_secret<S: Serializer>(s: &Option<Secret>, ser: S) -> Result<S::Ok, S::Error> {
-    match s {
-        Some(k) => ser.serialize_some(k.expose()),
-        None => ser.serialize_none(),
-    }
+/// The project a folder's `zarpa init` made (or tried to make).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRecord {
+    pub project_id: String,
+    pub org_id: String,
+    pub endpoint: String,
 }
 
-fn de_opt_secret<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Secret>, D::Error> {
-    Option::<String>::deserialize(de).map(|o| o.map(Secret::new))
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredKey {
+    project_id: String,
+    #[serde(serialize_with = "ser_secret", deserialize_with = "de_secret")]
+    key: Secret,
 }
 
 /// A project key as the engine mints it.
@@ -206,6 +213,24 @@ impl Credentials {
         dir.join(ZARPA_DIR).join(CREDENTIALS_FILE)
     }
 
+    /// Whether the file is one zarpa could have written: regular (not a
+    /// link), owned by the current user, no group or other bits (Unix).
+    pub fn is_private_file(path: &Path) -> bool {
+        let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+        if !meta.file_type().is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            // SAFETY: getuid has no preconditions and cannot fail.
+            let uid = unsafe { libc::getuid() };
+            meta.uid() == uid && meta.mode() & 0o077 == 0
+        }
+        #[cfg(not(unix))]
+        true
+    }
+
     /// Opens the store of the project folder `dir` (empty when there is no
     /// file). A file zarpa could not have written is refused, never used:
     /// one committed to a repo (mode 0644 after checkout), a symlink, a file
@@ -254,7 +279,7 @@ impl Credentials {
         if doc.users.iter().any(|u| !PASSWORD_RE.is_match(u.password.expose())) {
             return Err(refuse("holds a password zarpa would not generate"));
         }
-        if doc.server_key.as_ref().is_some_and(|k| !SERVER_KEY_RE.is_match(k.expose())) {
+        if doc.server_key.as_ref().is_some_and(|k| !SERVER_KEY_RE.is_match(k.key.expose())) {
             return Err(refuse("holds a server key the engine would not mint"));
         }
         Ok(Credentials { dir: dir.to_path_buf(), doc })
@@ -268,14 +293,26 @@ impl Credentials {
             .map(|u| StoredLogin { password: u.password.clone(), confirmed: u.confirmed })
     }
 
-    /// The server key an earlier run minted, if any.
-    pub fn server_key(&self) -> Option<Secret> {
-        self.doc.server_key.clone()
+    /// The project this folder's `zarpa init` recorded, if any.
+    pub fn project(&self) -> Option<ProjectRecord> {
+        self.doc.project.clone()
     }
 
-    /// Records the server key and writes the file at once.
-    pub fn set_server_key(&mut self, key: &Secret) -> anyhow::Result<()> {
-        self.doc.server_key = Some(key.clone());
+    /// Records the project (before it is created) and writes the file at once.
+    pub fn set_project(&mut self, record: ProjectRecord) -> anyhow::Result<()> {
+        self.doc.project = Some(record);
+        self.save()
+    }
+
+    /// The server key an earlier run minted for `project`, if any. A key
+    /// recorded for another project is never returned.
+    pub fn server_key_for(&self, project: &str) -> Option<Secret> {
+        self.doc.server_key.as_ref().filter(|k| k.project_id == project).map(|k| k.key.clone())
+    }
+
+    /// Records the server key of `project` and writes the file at once.
+    pub fn set_server_key(&mut self, project: &str, key: &Secret) -> anyhow::Result<()> {
+        self.doc.server_key = Some(StoredKey { project_id: project.to_string(), key: key.clone() });
         self.save()
     }
 

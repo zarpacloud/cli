@@ -358,6 +358,43 @@ fn shell_quote_makes_paste_safe_commands() {
     assert_eq!(shell_quote("http://localhost:8790"), "http://localhost:8790");
     assert_eq!(shell_quote("my apps/notas"), "'my apps/notas'");
     assert_eq!(shell_quote("it's; rm -rf ~"), r"'it'\''s; rm -rf ~'");
-    assert_eq!(shell_quote("-rf"), "'-rf'");
+    // `cd '-rf'` is still an option: a leading dash becomes a relative path.
+    assert_eq!(shell_quote("-rf"), "./-rf");
+    assert_eq!(shell_quote("-my app"), "'./-my app'");
     assert_eq!(shell_quote("a\u{1b}b"), "'a\\u{1b}b'");
+}
+
+#[test]
+fn scan_reads_export_lines_and_reports_its_limit() {
+    use zarpa_cli::localscan::scan;
+    let dir = tempfile::tempdir().unwrap();
+    let zk = key("zk");
+    write(&dir.path().join(".env.local"), &format!("export NEXT_PUBLIC_K={zk}\nexport ZARPA_API_KEY={zk}\n"));
+    let found = scan_for_keys(dir.path());
+    assert_eq!(found.len(), 1);
+    assert!(found[0].public_env && found[0].line == 1);
+
+    for i in 0..5 {
+        write(&dir.path().join(format!("f{i}.txt")), "x");
+    }
+    let s = scan(dir.path(), 3);
+    assert!(s.truncated);
+    assert!(!scan(dir.path(), 100).truncated);
+    let f = zarpa_cli::commands::doctor::scan_limit_finding(3);
+    assert_eq!((f.id.as_str(), f.severity.as_str()), ("key_scan_incomplete", "medium"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_committed_credentials_file_is_scanned() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".zarpa/credentials.json");
+    write(&path, &format!("{{\"serverKey\":{{\"projectId\":\"p\",\"key\":\"{}\"}}}}", key("zk")));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(scan_for_keys(dir.path()).is_empty(), "the private file is skipped");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let found = scan_for_keys(dir.path());
+    assert_eq!(found.len(), 1, "a checked-out copy is scanned");
+    assert_eq!(found[0].path, PathBuf::from(".zarpa/credentials.json"));
 }

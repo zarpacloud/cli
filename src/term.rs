@@ -34,10 +34,19 @@ pub fn text(s: &str) -> String {
 }
 
 /// A path or word as a POSIX shell reads it back: bare when it only holds
-/// `[A-Za-z0-9._/:@+,=-]` (and does not start with `-`), else single-quoted
-/// with `'` written as `'\''`. Control characters are then escaped, so a
-/// pasted command never runs something else.
+/// `[A-Za-z0-9._/:@+,=-]`, else single-quoted
+/// with `'` written as `'\''`; a leading `-` gets `./` so `cd` never reads
+/// it as an option. Control characters are then escaped, so a pasted command
+/// never runs something else.
 pub fn shell_quote(s: &str) -> String {
+    // `cd -x` reads `-x` as an option even when quoted: make it a path.
+    let owned;
+    let s = if s.starts_with('-') {
+        owned = format!("./{s}");
+        owned.as_str()
+    } else {
+        s
+    };
     let bare = !s.is_empty()
         && !s.starts_with('-')
         && s.chars()

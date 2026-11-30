@@ -38,28 +38,45 @@ pub struct LocalFinding {
 
 /// Every key or token under `dir`, in path order.
 pub fn scan_for_keys(dir: &Path) -> Vec<LocalFinding> {
-    let mut out = Vec::new();
-    let mut budget = MAX_SCANNED_FILES;
-    walk(dir, dir, &mut out, &mut budget);
-    out.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
-    out
+    scan(dir, MAX_SCANNED_FILES).findings
+}
+
+/// A scan's result: the findings, and whether it stopped at the file limit
+/// (then a clean result proves nothing and doctor says so).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scan {
+    pub findings: Vec<LocalFinding>,
+    pub truncated: bool,
+}
+
+/// Scans at most `max_files` files under `dir`.
+pub fn scan(dir: &Path, max_files: usize) -> Scan {
+    let mut findings = Vec::new();
+    let mut budget = max_files;
+    let truncated = walk(dir, dir, &mut findings, &mut budget);
+    findings.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
+    Scan { findings, truncated }
 }
 
 /// `.zarpa/credentials.json` (and its temp file) holds the seed logins and
-/// the server key on purpose: mode 0600, git-ignored, checked on open.
-fn private_zarpa_file(rel: &Path) -> bool {
-    rel == Path::new(".zarpa/credentials.json") || rel == Path::new(".zarpa/credentials.json.tmp")
+/// the server key on purpose, private (0600, owned by the user) and
+/// git-ignored. A copy that is not private (force-committed, then checked
+/// out 0644) is scanned like any file.
+fn private_zarpa_file(rel: &Path, path: &Path) -> bool {
+    let named = rel == Path::new(".zarpa/credentials.json") || rel == Path::new(".zarpa/credentials.json.tmp");
+    named && crate::envfile::Credentials::is_private_file(path)
 }
 
 fn real_key(body: &[u8]) -> bool {
     body.iter().collect::<BTreeSet<_>>().len() >= MIN_DISTINCT
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<LocalFinding>, budget: &mut usize) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+/// Returns `true` when the file budget ran out before the walk finished.
+fn walk(root: &Path, dir: &Path, out: &mut Vec<LocalFinding>, budget: &mut usize) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
     for entry in entries.flatten() {
         if *budget == 0 {
-            return;
+            return true;
         }
         let path = entry.path();
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
@@ -70,8 +87,10 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<LocalFinding>, budget: &mut usize
             if name == ".git" || name == "node_modules" || rel == Path::new(".next/cache") {
                 continue;
             }
-            walk(root, &path, out, budget);
-        } else if meta.is_file() && meta.len() <= MAX_SCANNED_BYTES && !private_zarpa_file(&rel) {
+            if walk(root, &path, out, budget) {
+                return true;
+            }
+        } else if meta.is_file() && meta.len() <= MAX_SCANNED_BYTES && !private_zarpa_file(&rel, &path) {
             *budget -= 1;
             let Ok(bytes) = std::fs::read(&path) else { continue };
             let env_local = is_env_local(&name);
@@ -81,7 +100,13 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<LocalFinding>, budget: &mut usize
                     continue;
                 }
                 let line_start = bytes[..m.start()].iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-                let public_env = env_local && bytes[line_start..].trim_ascii_start().starts_with(b"NEXT_PUBLIC_");
+                // dotenv (and Next.js) accept an optional `export ` before the name.
+                let line = bytes[line_start..].trim_ascii_start();
+                let line = line
+                    .strip_prefix(b"export")
+                    .filter(|r| r.first().is_some_and(u8::is_ascii_whitespace))
+                    .map_or(line, <[u8]>::trim_ascii_start);
+                let public_env = env_local && line.starts_with(b"NEXT_PUBLIC_");
                 if env_local && !public_env {
                     continue;
                 }
@@ -90,4 +115,5 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<LocalFinding>, budget: &mut usize
             }
         }
     }
+    false
 }
