@@ -1,7 +1,12 @@
 //! Library half of the `zarpa` CLI: the binary in `main.rs` only parses
 //! arguments and dispatches here, so tests exercise production code.
+pub mod capabilities;
 pub mod commands;
+pub mod console;
+pub mod endpoint;
+pub mod http;
 pub mod manifest;
+pub mod project;
 
 /// Process exit codes, shared by every command.
 pub mod exit {

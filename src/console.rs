@@ -1,0 +1,155 @@
+//! The engine console API (`/v1/zarpa/console`) as an agent token sees it.
+//!
+//! The token goes in `Authorization: Bearer`. With that header the console
+//! skips its CSRF check, so no `X-Zarpa-Console` header and never a cookie.
+use crate::endpoint::{Endpoint, segment};
+use crate::http::{self, ApiError, Http, Secret};
+use reqwest::Method;
+use reqwest::blocking::RequestBuilder;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// Default lifetime of a runtime key minted by an agent token (engine rule).
+pub const RUNTIME_KEY_DEFAULT_DAYS: u32 = 90;
+/// Longest lifetime the engine accepts for an agent-minted runtime key.
+pub const RUNTIME_KEY_MAX_DAYS: u32 = 365;
+
+/// Who the token is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Me {
+    pub org_id: String,
+}
+
+/// A project the console created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectInfo {
+    pub id: String,
+    pub org_id: String,
+}
+
+/// Spanish and English text of a doctor finding.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Text {
+    pub es: String,
+    pub en: String,
+}
+
+/// One doctor finding (the engine's shape).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Finding {
+    /// The check; repeats across targets.
+    pub id: String,
+    /// `<id>:<target>`, unique and stable.
+    pub key: String,
+    /// `critical`, `high` or `medium`.
+    pub severity: String,
+    pub target: String,
+    pub message: Text,
+    pub fix: Text,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DoctorReport {
+    pub findings: Vec<Finding>,
+}
+
+/// Console client bound to one engine and one agent token.
+#[derive(Debug, Clone)]
+pub struct ConsoleApi {
+    endpoint: Endpoint,
+    token: Secret,
+    http: Http,
+}
+
+impl ConsoleApi {
+    pub fn new(endpoint: Endpoint, token: Secret) -> ConsoleApi {
+        ConsoleApi { endpoint, token, http: Http::new() }
+    }
+
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.http
+            .client()
+            .request(method, self.endpoint.console(path))
+            .bearer_auth(self.token.expose())
+            .header(reqwest::header::ACCEPT, "application/json")
+    }
+
+    fn call(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
+        let mut rb = self.request(method, path);
+        if let Some(b) = body {
+            rb = rb.json(b);
+        }
+        http::json(self.http.send(rb)?)
+    }
+
+    /// `GET /me`: the token's organization.
+    pub fn me(&self) -> Result<Me, ApiError> {
+        let v = self.call(Method::GET, "/me", None)?;
+        if v.get("agentToken").is_none_or(Value::is_null) {
+            return Err(ApiError::unexpected("the console did not recognize ZARPA_TOKEN as an agent token"));
+        }
+        Ok(Me { org_id: http::str_field(&v, "/agentToken/orgId")? })
+    }
+
+    /// `POST /orgs/{org}/projects {name, projectId}` (role admin+, scope `write`).
+    pub fn create_project(&self, org: &str, id: &str, name: &str) -> Result<ProjectInfo, ApiError> {
+        let path = format!("/orgs/{}/projects", seg(org)?);
+        let v = self.call(Method::POST, &path, Some(&json!({"name": name, "projectId": id})))?;
+        Ok(ProjectInfo { id: http::str_field(&v, "/id")?, org_id: http::str_field(&v, "/orgId")? })
+    }
+
+    /// `POST /projects/{id}/platforms {kind: "web", name, hostname}`. A
+    /// platform that already exists (`409`) counts as done.
+    pub fn add_web_platform(&self, project: &str, name: &str, hostname: &str) -> Result<(), ApiError> {
+        let path = format!("/projects/{}/platforms", seg(project)?);
+        match self.call(Method::POST, &path, Some(&json!({"kind": "web", "name": name, "hostname": hostname}))) {
+            Ok(_) => Ok(()),
+            Err(e) if e.already_exists() => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `POST /projects/{id}/session-key`: a project key valid 15 minutes with
+    /// the scopes of the token's role.
+    pub fn session_key(&self, project: &str) -> Result<Secret, ApiError> {
+        let v = self.call(Method::POST, &format!("/projects/{}/session-key", seg(project)?), None)?;
+        Ok(Secret::new(http::str_field(&v, "/secret")?))
+    }
+
+    /// `POST /projects/{id}/keys`: a runtime key for the app's server
+    /// (scopes within documents/rows/files read/write, 1-365 days). The
+    /// engine binds it to this token: revoking the token deletes it, and a
+    /// token holds at most 20 live runtime keys (`429 agent_key_limit_exceeded`).
+    pub fn create_runtime_key(
+        &self,
+        project: &str,
+        name: &str,
+        scopes: &[String],
+        days: u32,
+    ) -> Result<Secret, ApiError> {
+        if !(1..=RUNTIME_KEY_MAX_DAYS).contains(&days) {
+            return Err(ApiError::local(
+                "argument_invalid",
+                format!("a runtime key lasts 1 to {RUNTIME_KEY_MAX_DAYS} days, not {days}"),
+            ));
+        }
+        let path = format!("/projects/{}/keys", seg(project)?);
+        let v =
+            self.call(Method::POST, &path, Some(&json!({"name": name, "scopes": scopes, "expiresInDays": days})))?;
+        Ok(Secret::new(http::str_field(&v, "/secret")?))
+    }
+
+    /// `GET /projects/{id}/doctor`: every finding for the project.
+    pub fn doctor(&self, project: &str) -> Result<DoctorReport, ApiError> {
+        let v = self.call(Method::GET, &format!("/projects/{}/doctor", seg(project)?), None)?;
+        serde_json::from_value(v).map_err(|e| ApiError::unexpected(format!("doctor answer: {e}")))
+    }
+}
+
+pub(crate) fn seg(s: &str) -> Result<String, ApiError> {
+    segment(s).map_err(|m| ApiError::local("argument_invalid", m))
+}
