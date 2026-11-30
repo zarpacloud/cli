@@ -1,0 +1,25 @@
+[
+  {
+    "id": "notas",
+    "name": {
+      "es": "Notas",
+      "en": "Notes",
+      "pt": "Notas",
+      "zh": "笔记",
+      "ja": "メモ"
+    },
+    "description": {
+      "es": "Notas con etiquetas y adjuntos.",
+      "en": "Notes with tags and attachments.",
+      "pt": "Notas com etiquetas e anexos.",
+      "zh": "带标签和附件的笔记。",
+      "ja": "タグと添付ファイル付きのメモ。"
+    },
+    "requires": [
+      "db",
+      "auth",
+      "storage"
+    ],
+    "category": "tool"
+  }
+]

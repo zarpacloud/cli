@@ -11,6 +11,7 @@ use zarpa_cli::endpoint::Endpoint;
 use zarpa_cli::envfile::{Credentials, ProjectFile};
 use zarpa_cli::exit;
 use zarpa_cli::http::Secret;
+use zarpa_cli::locale::Locale;
 use zarpa_cli::manifest::{AttrType, Manifest, validate};
 use zarpa_cli::project::{KeySource, ProjectApi};
 use zarpa_cli::seed::{PASSWORD_LEN, SeedSet, apply_seed, load_seed, resolve_now};
@@ -609,7 +610,7 @@ fn mock_doctor(server: &MockServer, findings: Value) -> Mock<'_> {
 
 /// No user config: tests never read the real `~/.config/zarpa`.
 fn env_with(trusted: Option<String>) -> DeployEnv {
-    DeployEnv { token: Ok(token()), endpoint: trusted, config_dir: None }
+    DeployEnv { token: Ok(token()), endpoint: trusted, config_dir: None, locale: Locale::En }
 }
 
 /// Runs deploy with `--endpoint` = `flag` and `ZARPA_ENDPOINT` = `trusted`.
@@ -681,7 +682,7 @@ fn deploy_up_to_date_project_changes_nothing() {
     let dir = project_dir(&server);
     let (code, out, _) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::OK);
-    assert!(out.contains("schema is up to date"), "{out}");
+    assert!(out.contains("nothing to apply"), "{out}");
     writes.assert_calls(0);
 }
 
@@ -782,7 +783,12 @@ fn deploy_usage_errors_exit_2() {
 
     // Missing token.
     let args = DeployArgs { schema: true, dir: dir.path().to_path_buf(), endpoint: None, project: Some("x".into()) };
-    let env = DeployEnv { token: Err(anyhow::anyhow!("ZARPA_TOKEN is not set")), endpoint: None, config_dir: None };
+    let env = DeployEnv {
+        token: Err(anyhow::anyhow!("ZARPA_TOKEN is not set")),
+        endpoint: None,
+        config_dir: None,
+        locale: Locale::En,
+    };
     let code = deploy::run(&args, env, &mut out, &mut err);
     assert_eq!(code, exit::USAGE);
 
@@ -939,7 +945,7 @@ fn changed_default_is_one_warning_and_deploy_still_exits_0() {
     let (code, out, _) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::OK, "{out}");
     assert!(out.contains("? notes.pinned: default is true in the project, false in zarpa.json (not applied"), "{out}");
-    assert!(out.contains("schema is up to date"), "{out}");
+    assert!(out.contains("nothing to apply"), "{out}");
 }
 
 // I3: generated passwords are on disk before the user exists.
@@ -1061,7 +1067,12 @@ fn user_config_outside_the_project_is_trusted() {
     let dir = project_dir(&server);
     let config = tempfile::tempdir().unwrap();
     std::fs::write(config.path().join("config.json"), json!({"endpoint": server.base_url()}).to_string()).unwrap();
-    let env = DeployEnv { token: Ok(token()), endpoint: None, config_dir: Some(config.path().to_path_buf()) };
+    let env = DeployEnv {
+        token: Ok(token()),
+        endpoint: None,
+        config_dir: Some(config.path().to_path_buf()),
+        locale: Locale::En,
+    };
     let (code, out, err) = run_deploy_with(dir.path(), None, None, env);
     assert_eq!(code, exit::OK, "{out}\n{err}");
 }

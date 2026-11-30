@@ -600,5 +600,6 @@ fn binary_exit_codes() {
     assert_eq!(status(&["validate", fixture("valid_min.json").to_str().unwrap()]), Some(exit::OK));
     assert_eq!(status(&["validate", fixture("nope.json").to_str().unwrap()]), Some(exit::USAGE));
     assert_eq!(status(&["--bogus"]), Some(exit::USAGE));
-    assert_eq!(status(&["doctor"]), Some(exit::RUNTIME));
+    // No project here: a usage error, before any network call.
+    assert_eq!(status(&["doctor", "--dir", fixture("").to_str().unwrap()]), Some(exit::USAGE));
 }

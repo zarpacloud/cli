@@ -7,9 +7,12 @@ pub mod console;
 pub mod endpoint;
 pub mod envfile;
 pub mod http;
+pub mod locale;
+pub mod localscan;
 pub mod manifest;
 pub mod project;
 pub mod seed;
+pub mod source;
 pub mod term;
 
 /// Process exit codes, shared by every command.

@@ -47,6 +47,7 @@
       "allowedFileExtensions": ["png", "jpg", "pdf"]
     }
   ],
+  "serverKey": { "scopes": ["documents.read", "documents.write"] },
   "seed": {
     "users": [{ "id": "demo", "name": "Demo", "email": "demo@example.com" }],
     "documentsDir": "seed"

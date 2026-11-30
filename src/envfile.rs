@@ -261,7 +261,13 @@ impl Credentials {
 const IGNORED: [&str; 2] = [CREDENTIALS_FILE, "credentials.json.tmp"];
 
 fn ensure_ignored(zarpa: &Path) -> anyhow::Result<()> {
-    let path = zarpa.join(".gitignore");
+    ensure_gitignore(zarpa, &IGNORED, "# Seed logins zarpa generated: never commit them.")
+}
+
+/// Makes `<dir>/.gitignore` list every line of `lines` (appending what is
+/// missing, with `header` above them in a new file), never through a link.
+fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<()> {
+    let path = dir.join(".gitignore");
     let current = match std::fs::symlink_metadata(&path) {
         Ok(m) if !m.file_type().is_file() => {
             bail!("{} is not a regular file (a symbolic link?); remove it and run again", path.display())
@@ -270,13 +276,14 @@ fn ensure_ignored(zarpa: &Path) -> anyhow::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
-    let missing: Vec<&str> = IGNORED.iter().copied().filter(|l| !current.lines().any(|x| x.trim() == *l)).collect();
+    let missing: Vec<&str> = lines.iter().copied().filter(|l| !current.lines().any(|x| x.trim() == *l)).collect();
     if missing.is_empty() {
         return Ok(());
     }
     let mut text = current;
     if text.is_empty() {
-        text.push_str("# Seed logins zarpa generated: never commit them.\n");
+        text.push_str(header);
+        text.push('\n');
     } else if !text.ends_with('\n') {
         text.push('\n');
     }
@@ -284,7 +291,76 @@ fn ensure_ignored(zarpa: &Path) -> anyhow::Result<()> {
         text.push_str(l);
         text.push('\n');
     }
-    replace_file(zarpa, ".gitignore", text.as_bytes(), 0o644)
+    replace_file(dir, ".gitignore", text.as_bytes(), 0o644)
+}
+
+/// File name of the app's local settings (Next.js reads it, git ignores it).
+pub const ENV_LOCAL: &str = ".env.local";
+/// Lines the project `.gitignore` must hold.
+pub const PROJECT_IGNORED: [&str; 2] = [".env*.local", ".zarpa/"];
+
+/// One `.env.local` line.
+#[derive(Clone, PartialEq, Eq)]
+pub struct EnvEntry {
+    pub name: String,
+    pub value: String,
+    /// Marked `# secret` in the file; redacted in `Debug`.
+    pub secret: bool,
+}
+
+impl fmt::Debug for EnvEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = if self.secret { "****" } else { self.value.as_str() };
+        f.debug_struct("EnvEntry")
+            .field("name", &self.name)
+            .field("value", &value)
+            .field("secret", &self.secret)
+            .finish()
+    }
+}
+
+/// A value as dotenv reads it back literally: bare when it only holds safe
+/// characters, else single-quoted (no `$` expansion). Values with a quote or
+/// a line break cannot be written safely and are refused.
+fn env_value(name: &str, value: &str) -> anyhow::Result<String> {
+    let bare = value.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:@+,".contains(c));
+    if bare {
+        return Ok(value.to_string());
+    }
+    if value.contains(['\'', '\n', '\r']) || value.chars().any(char::is_control) {
+        bail!("the value of {name} has a quote or a line break, which .env.local cannot hold safely");
+    }
+    Ok(format!("'{value}'"))
+}
+
+/// Writes `<dir>/.env.local` (mode 0600, replaced atomically, never through
+/// a link) with a `# secret` line above each secret, and makes sure
+/// `<dir>/.gitignore` lists `.env*.local` and `.zarpa/`.
+pub fn write_env_local(dir: &Path, vars: &[EnvEntry]) -> anyhow::Result<()> {
+    let mut text = String::from("# Written by zarpa init. Never commit this file.\n");
+    for v in vars {
+        if v.secret {
+            text.push_str("# secret\n");
+        }
+        text.push_str(&format!("{}={}\n", v.name, env_value(&v.name, &v.value)?));
+    }
+    ensure_gitignore(dir, &PROJECT_IGNORED, "# Local settings and zarpa state: never commit them.")?;
+    replace_file(dir, ENV_LOCAL, text.as_bytes(), 0o600)
+}
+
+/// Reads `NAME=value` pairs back from a `.env.local` zarpa wrote.
+pub fn read_env_local(dir: &Path) -> anyhow::Result<Vec<(String, String)>> {
+    let path = dir.join(ENV_LOCAL);
+    let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    Ok(text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && !l.trim().is_empty())
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| {
+            let v = v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')).unwrap_or(v);
+            (k.to_string(), v.to_string())
+        })
+        .collect())
 }
 
 /// Environment variable naming the engine the user trusts with the token.

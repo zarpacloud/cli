@@ -1,33 +1,126 @@
-//! Rendering of engine doctor findings (the `zarpa doctor` command itself
-//! comes with Task 5; `zarpa deploy` already uses the renderer).
-use crate::console::DoctorReport;
+//! `zarpa doctor`: the engine's findings for the project plus a local scan
+//! for keys in the repo and the browser bundle (`key_in_repo`, critical).
+use super::{CliEnv, Failure, finish, project_target, runtime, usage};
+use crate::console::{ConsoleApi, DoctorReport, Finding, Text};
+use crate::exit;
+use crate::locale::Locale;
+use crate::localscan::{LocalFinding, scan_for_keys};
+use serde_json::json;
 use std::io::{self, Write};
+use std::path::PathBuf;
 
 /// Severities that fail a deploy or a doctor run.
 pub const BLOCKING: [&str; 2] = ["critical", "high"];
 
-/// Prints one block per finding, worst first, and returns how many are
-/// blocking (`critical` or `high`).
-pub fn render(report: &DoctorReport, out: &mut dyn Write) -> io::Result<usize> {
-    if report.findings.is_empty() {
-        writeln!(out, "doctor: no findings")?;
-        return Ok(0);
-    }
-    let rank = |s: &str| match s {
+/// Parsed `zarpa doctor` flags.
+#[derive(Debug, Clone)]
+pub struct DoctorArgs {
+    pub dir: PathBuf,
+    pub project: Option<String>,
+    pub endpoint: Option<String>,
+    pub json: bool,
+}
+
+fn rank(severity: &str) -> u8 {
+    match severity {
         "critical" => 0,
         "high" => 1,
         "medium" => 2,
         _ => 3,
-    };
-    let mut findings: Vec<_> = report.findings.iter().collect();
-    findings.sort_by_key(|f| (rank(&f.severity), f.key.clone()));
+    }
+}
+
+/// Findings worst first (critical → high → medium), then by key.
+pub fn sort(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| (rank(&a.severity), &a.key).cmp(&(rank(&b.severity), &b.key)));
+}
+
+/// One `key_in_repo` finding (critical) per key the local scan found. The
+/// key itself is never repeated.
+pub fn key_findings(scan: &[LocalFinding]) -> Vec<Finding> {
+    scan.iter()
+        .map(|f| {
+            let target = format!("{}:{}", f.path.display(), f.line);
+            Finding {
+                id: "key_in_repo".into(),
+                key: format!("key_in_repo:{target}"),
+                severity: "critical".into(),
+                target: target.clone(),
+                message: Text {
+                    es: format!(
+                        "Hay una llave o token de Zarpa en {target}: cualquiera que lea el repositorio o el sitio puede usarlo."
+                    ),
+                    en: format!(
+                        "A Zarpa key or token is in {target}: anyone who reads the repository or the site can use it."
+                    ),
+                },
+                fix: Text {
+                    es: "Bórrala de ese archivo, revócala en la consola y crea otra; guarda las llaves solo en .env.local y úsalas solo en el servidor.".into(),
+                    en: "Remove it from that file, revoke it in the console and create a new one; keep keys only in .env.local and use them on the server only.".into(),
+                },
+            }
+        })
+        .collect()
+}
+
+/// Prints one block per finding, worst first, and returns how many are
+/// blocking (`critical` or `high`). Engine text echoes project data, so
+/// every field is escaped.
+pub fn render(report: &DoctorReport, locale: Locale, out: &mut dyn Write) -> io::Result<usize> {
+    if report.findings.is_empty() {
+        writeln!(out, "doctor: no findings")?;
+        return Ok(0);
+    }
+    let mut findings = report.findings.clone();
+    sort(&mut findings);
+    let text = |t: &Text| crate::term::line(if locale.spanish() { &t.es } else { &t.en });
     for f in &findings {
-        // Engine text, which echoes project data (ids, names): escaped.
-        let t = crate::term::line;
-        writeln!(out, "[{}] {}: {}", t(&f.severity), t(&f.target), t(&f.message.en))?;
-        writeln!(out, "    fix: {}", t(&f.fix.en))?;
+        let (sev, target) = (crate::term::line(&f.severity), crate::term::line(&f.target));
+        writeln!(out, "[{sev}] {target}: {}", text(&f.message))?;
+        writeln!(out, "    fix: {}", text(&f.fix))?;
     }
     let blocking = findings.iter().filter(|f| BLOCKING.contains(&f.severity.as_str())).count();
     writeln!(out, "doctor: {} finding(s), {blocking} blocking", findings.len())?;
     Ok(blocking)
+}
+
+/// The engine's findings for `project` plus the local key scan of `dir`.
+pub(crate) fn collect(console: &ConsoleApi, project: &str, dir: &std::path::Path) -> Result<DoctorReport, Failure> {
+    let mut report = console.doctor(project).map_err(runtime)?;
+    report.findings.extend(key_findings(&scan_for_keys(dir)));
+    sort(&mut report.findings);
+    Ok(report)
+}
+
+/// How many findings are critical or high.
+pub fn blocking(report: &DoctorReport) -> usize {
+    report.findings.iter().filter(|f| BLOCKING.contains(&f.severity.as_str())).count()
+}
+
+/// Runs the command. Exit 1 when any finding is critical or high.
+pub fn run(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let result = doctor(args, env, out);
+    finish("doctor", result, err)
+}
+
+fn doctor(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write) -> Result<i32, Failure> {
+    let (endpoint, project) = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
+    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    let console = ConsoleApi::new(endpoint, token);
+    let report = collect(&console, &project, &args.dir)?;
+    let io = |e: io::Error| runtime(e);
+    if args.json {
+        let findings: Vec<_> = report
+            .findings
+            .iter()
+            .map(|f| {
+                json!({"id": f.id, "key": f.key, "severity": f.severity, "target": f.target,
+                       "message": {"es": f.message.es, "en": f.message.en}, "fix": {"es": f.fix.es, "en": f.fix.en}})
+            })
+            .collect();
+        writeln!(out, "{}", json!({ "findings": findings })).map_err(io)?;
+    } else {
+        render(&report, env.locale, out).map_err(io)?;
+    }
+    Ok(if blocking(&report) > 0 { exit::RUNTIME } else { exit::OK })
 }
