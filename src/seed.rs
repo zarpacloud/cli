@@ -4,8 +4,9 @@
 //! of objects with a string `$id`, so a second run finds them (`409`) instead
 //! of duplicating them. String values `@now` and `@now±<n>(d|h|m)` become a
 //! timestamp relative to the moment of loading, so demo data never looks old.
+use crate::envfile::Credentials;
 use crate::http::Secret;
-use crate::manifest::{Manifest, SeedUser};
+use crate::manifest::{self, Collection, Manifest, SeedUser};
 use crate::project::{Created, ProjectApi};
 use anyhow::{Context, bail};
 use rand::Rng;
@@ -15,6 +16,8 @@ use std::path::Path;
 use std::sync::LazyLock;
 use time::{Duration, OffsetDateTime, UtcOffset};
 
+/// Largest `@now` offset: demo data a century away is a typo.
+pub const MAX_NOW_OFFSET_DAYS: i64 = 36_600;
 /// Length of a generated seed password (`[A-Za-z0-9]`).
 pub const PASSWORD_LEN: usize = 20;
 
@@ -30,10 +33,13 @@ pub struct SeedSet {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeedReport {
-    /// Users created now, with the password they got (shown once).
+    /// Users created now, with the password they got.
     pub users_created: Vec<(String /* email */, Secret /* password */)>,
-    /// Emails of users that already existed: their password is unknown and
-    /// was **not** changed, so it must never be shown as their login.
+    /// Users that already existed and that an earlier run of this folder
+    /// created: `.zarpa/credentials.json` holds the confirmed password.
+    pub users_known: Vec<(String, Secret)>,
+    /// Emails of users that already existed with a password this folder does
+    /// not know for sure; it was **not** changed and must never be shown.
     pub users_existed: Vec<String>,
     pub docs_new: usize,
     pub docs_existed: usize,
@@ -57,10 +63,14 @@ pub fn load_seed(root: &Path, m: &Manifest, now: OffsetDateTime) -> anyhow::Resu
         check_no_stray_files(&dir, m)?;
         for c in &m.collections {
             let file = dir.join(format!("{}.json", c.id));
-            if !file.exists() {
-                continue;
+            // symlink_metadata, not exists(): a dangling link must fail, not be skipped.
+            match std::fs::symlink_metadata(&file) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e).with_context(|| format!("cannot read {}", file.display())),
+                Ok(_) => {}
             }
-            let canonical = file.canonicalize()?;
+            let canonical =
+                file.canonicalize().with_context(|| format!("seed file {} is a broken link", file.display()))?;
             if !canonical.starts_with(&root) {
                 bail!("seed file {} is outside the template folder", file.display());
             }
@@ -72,16 +82,41 @@ pub fn load_seed(root: &Path, m: &Manifest, now: OffsetDateTime) -> anyhow::Resu
                 if !doc.is_object() {
                     bail!("{shown}[{i}] must be a JSON object");
                 }
-                match doc.get("$id") {
-                    Some(Value::String(id)) if !id.is_empty() => {}
+                let id = match doc.get("$id") {
+                    Some(Value::String(id)) if !id.is_empty() => id.clone(),
                     _ => bail!("{shown}[{i}] needs a string \"$id\" so a second run does not duplicate it"),
-                }
-                resolve_now(&mut doc, now);
+                };
+                check_document_permissions(&doc, c, &format!("{shown}[{i}]"), &id)?;
+                resolve_now(&mut doc, now).map_err(|v| {
+                    anyhow::anyhow!(
+                        "{shown}[{i}]: {v} is out of range; @now offsets go up to {MAX_NOW_OFFSET_DAYS} days"
+                    )
+                })?;
                 documents.push((c.id.clone(), doc));
             }
         }
     }
     Ok(SeedSet { users: seed.users.clone(), documents })
+}
+
+/// Seed `$permissions` follow the same contract as the manifest's (grammar
+/// and ruling C12): no `any`/`guests` writes, and `read("any")` only in a
+/// `public` collection. The engine accepts any permission from a key, so
+/// this is the only place they are checked.
+fn check_document_permissions(doc: &Value, c: &Collection, at: &str, id: &str) -> anyhow::Result<()> {
+    let Some(raw) = doc.get("$permissions") else { return Ok(()) };
+    let perms: Vec<String> = match raw.as_array() {
+        Some(items) if items.iter().all(Value::is_string) => {
+            items.iter().filter_map(Value::as_str).map(str::to_string).collect()
+        }
+        _ => bail!("{at}: \"$permissions\" must be an array of strings"),
+    };
+    let issues = manifest::permission_issues(&perms, c.public, "collection", &c.id, at);
+    if let Some(first) = issues.first() {
+        let all: Vec<String> = issues.iter().map(|i| i.message.clone()).collect();
+        bail!("{} (document {id}, permissions {}): {}", first.path, perms.join(", "), all.join("; "));
+    }
+    Ok(())
 }
 
 /// A `.json` file that names no declared collection is almost always a typo
@@ -101,32 +136,45 @@ fn check_no_stray_files(dir: &Path, m: &Manifest) -> anyhow::Result<()> {
 
 /// Replaces every string that is exactly `@now` or `@now±<n>(d|h|m)` with an
 /// ISO-8601 UTC timestamp with milliseconds (`2026-11-27T12:00:00.000+00:00`).
-pub fn resolve_now(v: &mut Value, now: OffsetDateTime) {
+/// A token whose date falls outside the representable range is an `Err`
+/// with that token, never left in place as data.
+pub fn resolve_now(v: &mut Value, now: OffsetDateTime) -> Result<(), String> {
     match v {
-        Value::String(s) => {
-            if let Some(t) = now_token(s, now) {
+        Value::String(s) => match now_token(s, now) {
+            None => Ok(()),
+            Some(Ok(t)) => {
                 *s = t;
+                Ok(())
             }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|x| resolve_now(x, now)),
-        Value::Object(map) => map.values_mut().for_each(|x| resolve_now(x, now)),
-        _ => {}
+            Some(Err(())) => Err(s.clone()),
+        },
+        Value::Array(items) => items.iter_mut().try_for_each(|x| resolve_now(x, now)),
+        Value::Object(map) => map.values_mut().try_for_each(|x| resolve_now(x, now)),
+        _ => Ok(()),
     }
 }
 
-fn now_token(s: &str, now: OffsetDateTime) -> Option<String> {
+/// `None`: not a token. `Some(Err)`: a token out of range.
+fn now_token(s: &str, now: OffsetDateTime) -> Option<Result<String, ()>> {
     let caps = NOW_RE.captures(s)?;
     let mut at = now.to_offset(UtcOffset::UTC);
     if let (Some(sign), Some(n), Some(unit)) = (caps.get(1), caps.get(2), caps.get(3)) {
-        let n: i64 = n.as_str().parse().ok()?;
+        let Ok(n) = n.as_str().parse::<i64>() else { return Some(Err(())) };
         let delta = match unit.as_str() {
             "d" => Duration::days(n),
             "h" => Duration::hours(n),
             _ => Duration::minutes(n),
         };
-        at = if sign.as_str() == "-" { at.checked_sub(delta)? } else { at.checked_add(delta)? };
+        if delta > Duration::days(MAX_NOW_OFFSET_DAYS) {
+            return Some(Err(()));
+        }
+        let moved = if sign.as_str() == "-" { at.checked_sub(delta) } else { at.checked_add(delta) };
+        match moved {
+            Some(t) => at = t,
+            None => return Some(Err(())),
+        }
     }
-    Some(format_ms(at))
+    Some(Ok(format_ms(at)))
 }
 
 /// `YYYY-MM-DDTHH:MM:SS.mmm+00:00`, the engine's datetime form.
@@ -150,14 +198,34 @@ pub fn generate_password() -> Secret {
     Secret::new(s)
 }
 
-/// Creates the seed users (each with a new password) and documents. Items
-/// that already exist are counted, never changed.
-pub fn apply_seed(seed: &SeedSet, db: &str, api: &ProjectApi) -> anyhow::Result<SeedReport> {
+/// Creates the seed users and documents. Items that already exist are
+/// counted, never changed.
+///
+/// Passwords survive any failure: each one is written to `creds`
+/// (`.zarpa/credentials.json`, 0600, git-ignored) **before** its user is
+/// created and marked confirmed once the engine answers `201`. A re-run
+/// reuses a recorded password instead of generating a new one, so a run that
+/// failed halfway resumes with the same logins.
+pub fn apply_seed(seed: &SeedSet, db: &str, api: &ProjectApi, creds: &mut Credentials) -> anyhow::Result<SeedReport> {
     let mut report = SeedReport::default();
     for u in &seed.users {
-        let password = generate_password();
+        let stored = creds.get(&u.email);
+        let password = match &stored {
+            Some(s) => s.password.clone(),
+            None => {
+                let p = generate_password();
+                creds.set(&u.email, &p, false).context("recording the seed password before creating the user")?;
+                p
+            }
+        };
         match api.create_user(u, &password).with_context(|| format!("creating seed user {}", u.email))? {
-            Created::New => report.users_created.push((u.email.clone(), password)),
+            Created::New => {
+                creds.set(&u.email, &password, true)?;
+                report.users_created.push((u.email.clone(), password));
+            }
+            Created::Existed if stored.is_some_and(|s| s.confirmed) => {
+                report.users_known.push((u.email.clone(), password));
+            }
             Created::Existed => report.users_existed.push(u.email.clone()),
         }
     }

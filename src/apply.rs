@@ -5,32 +5,75 @@
 //! manifest does not mention is left alone (`untouched`); an attribute or
 //! index whose definition differs is a `conflict` that blocks the whole plan,
 //! because the only fix (drop and recreate) loses data and is the user's call.
+//! Settings deploy does not manage (a collection someone disabled, a bucket's
+//! antivirus) are read and sent back unchanged on update (ruling C14), and a
+//! default/min/max that differs is reported as a warning, never applied
+//! (ruling C15).
 use crate::http::ApiError;
-use crate::manifest::{AttrType, Attribute, Bucket, Collection, Index, IndexType, Manifest, Order};
+use crate::manifest::{self, AttrType, Attribute, Bucket, Collection, Index, IndexType, Manifest, Order};
 use crate::project::{Created, ProjectApi};
 use anyhow::{Context, bail};
-use serde_json::Value;
+use serde_json::{Map, Number, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+/// Collection settings `zarpa.json` does not declare; kept on update.
+pub const COLLECTION_KEPT: [&str; 2] = ["enabled", "description"];
+/// Bucket settings `zarpa.json` does not declare; kept on update. The
+/// engine resets `antivirus` and `transformations` to `true` and `enabled`
+/// to `true` when an update omits them.
+pub const BUCKET_KEPT: [&str; 7] =
+    ["enabled", "description", "antivirus", "transformations", "compression", "encryption", "stripMetadata"];
+
 /// A collection as the engine reports it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RemoteCollection {
     pub name: String,
     pub permissions: Vec<String>,
     pub document_security: bool,
     pub attributes: BTreeMap<String, Attribute>,
     pub indexes: BTreeMap<String, Index>,
+    /// Items that exist but cannot be compared or used: a kind `zarpa.json`
+    /// cannot declare, or a status other than `available`. Key
+    /// `attributes/<key>` or `indexes/<key>`, value the reason.
+    pub unusable: BTreeMap<String, String>,
+    /// [`COLLECTION_KEPT`] settings as reported, sent back on update.
+    pub kept: Map<String, Value>,
+}
+
+impl RemoteCollection {
+    /// Whether the collection is enabled (the engine default when unreported).
+    pub fn enabled(&self) -> bool {
+        self.kept.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+    }
 }
 
 /// A bucket as the engine reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RemoteBucket {
     pub name: String,
     pub permissions: Vec<String>,
     pub file_security: bool,
     pub maximum_file_size: u64,
     pub allowed_file_extensions: Vec<String>,
+    /// [`BUCKET_KEPT`] settings as reported (enabled, antivirus,
+    /// transformations, ...), sent back on update.
+    pub kept: Map<String, Value>,
+}
+
+impl RemoteBucket {
+    fn kept_flag(&self, k: &str) -> bool {
+        self.kept.get(k).and_then(Value::as_bool).unwrap_or(true)
+    }
+    pub fn enabled(&self) -> bool {
+        self.kept_flag("enabled")
+    }
+    pub fn antivirus(&self) -> bool {
+        self.kept_flag("antivirus")
+    }
+    pub fn transformations(&self) -> bool {
+        self.kept_flag("transformations")
+    }
 }
 
 /// What the project holds today.
@@ -58,7 +101,7 @@ pub enum Op {
     UpdateBucket(String),
 }
 
-/// A difference only a destructive change could resolve.
+/// A difference on one item: a blocking conflict, or a drift warning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conflict {
     /// `collection.attribute` or `collection.index`.
@@ -69,7 +112,10 @@ pub struct Conflict {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
     pub ops: Vec<Op>,
+    /// Differences only a destructive change could resolve; they block.
     pub conflicts: Vec<Conflict>,
+    /// Default/min/max drift (ruling C15): shown, never applied, never blocking.
+    pub warnings: Vec<Conflict>,
     /// Remote items the manifest does not declare: `collections/<id>`,
     /// `collections/<id>/attributes/<key>`, `collections/<id>/indexes/<key>`,
     /// `buckets/<id>`.
@@ -127,33 +173,59 @@ fn strings(v: &Value, k: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn kept(raw: &Value, keys: &[&str]) -> Map<String, Value> {
+    keys.iter().filter_map(|k| raw.get(*k).map(|v| ((*k).to_string(), v.clone()))).collect()
+}
+
+/// `Some(reason)` when an item's `status` is reported and is not `available`.
+fn not_available(v: &Value) -> Option<String> {
+    match v.get("status").and_then(Value::as_str) {
+        None | Some("available") => None,
+        Some(s) => Some(format!("is {s} in the project, not available")),
+    }
+}
+
 fn remote_collection(raw: &Value) -> anyhow::Result<RemoteCollection> {
-    let mut attributes = BTreeMap::new();
-    for a in raw.get("attributes").and_then(Value::as_array).into_iter().flatten() {
-        let attr = remote_attribute(a)?;
-        attributes.insert(attr.key.clone(), attr);
-    }
-    let mut indexes = BTreeMap::new();
-    for i in raw.get("indexes").and_then(Value::as_array).into_iter().flatten() {
-        let ix = remote_index(i)?;
-        indexes.insert(ix.key.clone(), ix);
-    }
-    Ok(RemoteCollection {
+    let mut c = RemoteCollection {
         name: text(raw, "name")?,
         permissions: strings(raw, "$permissions"),
         document_security: flag(raw, "documentSecurity"),
-        attributes,
-        indexes,
-    })
+        kept: kept(raw, &COLLECTION_KEPT),
+        ..RemoteCollection::default()
+    };
+    for a in raw.get("attributes").and_then(Value::as_array).into_iter().flatten() {
+        let key = text(a, "key")?;
+        match remote_attribute(a).and_then(|attr| not_available(a).map_or(Ok(attr), Err)) {
+            Ok(attr) => {
+                c.attributes.insert(key, attr);
+            }
+            Err(reason) => {
+                c.unusable.insert(format!("attributes/{key}"), reason);
+            }
+        }
+    }
+    for i in raw.get("indexes").and_then(Value::as_array).into_iter().flatten() {
+        let key = text(i, "key")?;
+        match remote_index(i).and_then(|ix| not_available(i).map_or(Ok(ix), Err)) {
+            Ok(ix) => {
+                c.indexes.insert(key, ix);
+            }
+            Err(reason) => {
+                c.unusable.insert(format!("indexes/{key}"), reason);
+            }
+        }
+    }
+    Ok(c)
 }
 
 /// The engine reports email/url/ip/enum as `type: "string"` plus `format`,
-/// and float as `double`.
-fn remote_attribute(a: &Value) -> anyhow::Result<Attribute> {
-    let key = text(a, "key")?;
-    let ty = text(a, "type")?;
+/// and float as `double`. A kind `zarpa.json` cannot declare is an `Err`
+/// with the reason, recorded as unusable rather than failing the snapshot.
+fn remote_attribute(a: &Value) -> Result<Attribute, String> {
+    let key = a.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
+    let ty = a.get("type").and_then(Value::as_str).unwrap_or_default();
     let format = a.get("format").and_then(Value::as_str).unwrap_or("");
-    let kind = match (ty.as_str(), format) {
+    let kind = match (ty, format) {
         ("string", "email") => AttrType::Email,
         ("string", "url") => AttrType::Url,
         ("string", "ip") => AttrType::Ip,
@@ -163,7 +235,7 @@ fn remote_attribute(a: &Value) -> anyhow::Result<Attribute> {
         ("double" | "float", _) => AttrType::Float,
         ("boolean", _) => AttrType::Boolean,
         ("datetime", _) => AttrType::Datetime,
-        (other, _) => bail!("attribute {key} has type {other}, which zarpa.json cannot declare"),
+        (other, _) => return Err(format!("has type {other} in the project, which zarpa.json cannot declare")),
     };
     Ok(Attribute {
         key,
@@ -178,13 +250,13 @@ fn remote_attribute(a: &Value) -> anyhow::Result<Attribute> {
     })
 }
 
-fn remote_index(i: &Value) -> anyhow::Result<Index> {
-    let key = text(i, "key")?;
-    let kind = match text(i, "type")?.as_str() {
+fn remote_index(i: &Value) -> Result<Index, String> {
+    let key = i.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
+    let kind = match i.get("type").and_then(Value::as_str).unwrap_or_default() {
         "key" => IndexType::Key,
         "unique" => IndexType::Unique,
         "fulltext" => IndexType::Fulltext,
-        other => bail!("index {key} has type {other}, which zarpa.json cannot declare"),
+        other => return Err(format!("has index type {other} in the project, which zarpa.json cannot declare")),
     };
     let orders = strings(i, "orders")
         .iter()
@@ -200,6 +272,7 @@ fn remote_bucket(raw: &Value) -> anyhow::Result<RemoteBucket> {
         file_security: flag(raw, "fileSecurity"),
         maximum_file_size: raw.get("maximumFileSize").and_then(Value::as_u64).unwrap_or(0),
         allowed_file_extensions: strings(raw, "allowedFileExtensions"),
+        kept: kept(raw, &BUCKET_KEPT),
     })
 }
 
@@ -221,6 +294,14 @@ pub fn permission_set(perms: &[String]) -> BTreeSet<String> {
         }
     }
     out
+}
+
+/// `-removed +added` between the project's permissions and the manifest's.
+pub fn permission_diff(want: &[String], have: &[String]) -> String {
+    let (want, have) = (permission_set(want), permission_set(have));
+    let removed = have.difference(&want).map(|p| format!("-{p}"));
+    let added = want.difference(&have).map(|p| format!("+{p}"));
+    removed.chain(added).collect::<Vec<_>>().join(" ")
 }
 
 /// Why a collection needs an update (empty: it matches).
@@ -290,6 +371,68 @@ fn attribute_conflict(want: &Attribute, have: &Attribute) -> Option<String> {
     None
 }
 
+/// Two defaults are the same value for `kind`: numbers numerically (`5` is
+/// `5.0`), datetimes as instants (`2026-01-01` is `2026-01-01T00:00:00Z`),
+/// `null` as no default.
+fn same_default(kind: AttrType, a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a.filter(|v| !v.is_null()), b.filter(|v| !v.is_null())) {
+        (None, None) => true,
+        (Some(x), Some(y)) => match kind {
+            AttrType::Integer | AttrType::Float => match (x.as_f64(), y.as_f64()) {
+                (Some(p), Some(q)) => p == q,
+                _ => x == y,
+            },
+            AttrType::Datetime => {
+                let t = |v: &Value| v.as_str().and_then(manifest::parse_engine_datetime);
+                match (t(x), t(y)) {
+                    (Some(p), Some(q)) => p == q,
+                    _ => x == y,
+                }
+            }
+            _ => x == y,
+        },
+        _ => false,
+    }
+}
+
+/// A bound as a number, with the engine's type-wide defaults (reported when
+/// none was set) read as "no bound".
+fn bound(kind: AttrType, n: Option<&Number>, is_min: bool) -> Option<f64> {
+    let n = n?;
+    match kind {
+        AttrType::Integer => {
+            let unset = if is_min { i64::MIN } else { i64::MAX };
+            if n.as_i64() == Some(unset) { None } else { n.as_f64() }
+        }
+        AttrType::Float => {
+            let unset = if is_min { -f64::MAX } else { f64::MAX };
+            n.as_f64().filter(|v| *v != unset)
+        }
+        _ => None,
+    }
+}
+
+/// Default/min/max differences (ruling C15), reported, never applied.
+fn attribute_drift(want: &Attribute, have: &Attribute) -> Vec<String> {
+    let mut out = Vec::new();
+    let show = |v: Option<&Value>| v.filter(|v| !v.is_null()).map_or_else(|| "none".to_string(), Value::to_string);
+    if !same_default(want.kind, want.default.as_ref(), have.default.as_ref()) {
+        out.push(format!(
+            "default is {} in the project, {} in zarpa.json",
+            show(have.default.as_ref()),
+            show(want.default.as_ref())
+        ));
+    }
+    for (name, is_min, w, h) in [("min", true, &want.min, &have.min), ("max", false, &want.max, &have.max)] {
+        let (w, h) = (bound(want.kind, w.as_ref(), is_min), bound(want.kind, h.as_ref(), is_min));
+        if w != h {
+            let s = |b: Option<f64>| b.map_or_else(|| "none".to_string(), |v| v.to_string());
+            out.push(format!("{name} is {} in the project, {} in zarpa.json", s(h), s(w)));
+        }
+    }
+    out
+}
+
 /// Orders padded to one per attribute; a missing order is ASC.
 fn full_orders(ix: &Index) -> Vec<Order> {
     (0..ix.attributes.len()).map(|i| ix.orders.get(i).copied().unwrap_or(Order::Asc)).collect()
@@ -332,33 +475,58 @@ pub fn plan(m: &Manifest, remote: &RemoteSchema) -> Plan {
             Some(r) if !collection_changes(c, r).is_empty() => p.ops.push(Op::UpdateCollection(c.id.clone())),
             Some(_) => {}
         }
+        let target = |key: &str| format!("{}.{key}", c.id);
         for a in &c.attributes {
+            if let Some(reason) = r.and_then(|r| r.unusable.get(&format!("attributes/{}", a.key))) {
+                p.conflicts.push(Conflict { target: target(&a.key), reason: reason.clone() });
+                continue;
+            }
             match r.and_then(|r| r.attributes.get(&a.key)) {
                 None => attrs.push(Op::CreateAttribute(c.id.clone(), a.key.clone())),
-                Some(have) => {
-                    if let Some(reason) = attribute_conflict(a, have) {
-                        p.conflicts.push(Conflict { target: format!("{}.{}", c.id, a.key), reason });
-                    }
-                }
+                Some(have) => match attribute_conflict(a, have) {
+                    Some(reason) => p.conflicts.push(Conflict { target: target(&a.key), reason }),
+                    None => p.warnings.extend(
+                        attribute_drift(a, have).into_iter().map(|reason| Conflict { target: target(&a.key), reason }),
+                    ),
+                },
             }
         }
         for ix in &c.indexes {
+            if let Some(reason) = r.and_then(|r| r.unusable.get(&format!("indexes/{}", ix.key))) {
+                p.conflicts.push(Conflict { target: target(&ix.key), reason: reason.clone() });
+                continue;
+            }
             match r.and_then(|r| r.indexes.get(&ix.key)) {
                 None => indexes.push(Op::CreateIndex(c.id.clone(), ix.key.clone())),
                 Some(have) => {
                     if let Some(reason) = index_conflict(ix, have) {
-                        p.conflicts.push(Conflict { target: format!("{}.{}", c.id, ix.key), reason });
+                        p.conflicts.push(Conflict { target: target(&ix.key), reason });
                     }
                 }
             }
         }
         if let Some(r) = r {
-            for key in r.attributes.keys().filter(|k| !c.attributes.iter().any(|a| &&a.key == k)) {
-                p.untouched.push(format!("collections/{}/attributes/{key}", c.id));
-            }
-            for key in r.indexes.keys().filter(|k| !c.indexes.iter().any(|i| &&i.key == k)) {
-                p.untouched.push(format!("collections/{}/indexes/{key}", c.id));
-            }
+            let declared_attr = |k: &str| c.attributes.iter().any(|a| a.key == k);
+            let declared_index = |k: &str| c.indexes.iter().any(|i| i.key == k);
+            let mut extra: Vec<String> = r
+                .attributes
+                .keys()
+                .filter(|k| !declared_attr(k))
+                .map(|k| format!("attributes/{k}"))
+                .chain(r.indexes.keys().filter(|k| !declared_index(k)).map(|k| format!("indexes/{k}")))
+                .chain(
+                    r.unusable
+                        .keys()
+                        .filter(|k| match k.split_once('/') {
+                            Some(("attributes", key)) => !declared_attr(key),
+                            Some(("indexes", key)) => !declared_index(key),
+                            _ => true,
+                        })
+                        .cloned(),
+                )
+                .collect();
+            extra.sort_by_key(|k| (!k.starts_with("attributes/"), k.clone()));
+            p.untouched.extend(extra.into_iter().map(|k| format!("collections/{}/{k}", c.id)));
         }
     }
     p.ops.extend(attrs);
@@ -379,22 +547,33 @@ pub fn plan(m: &Manifest, remote: &RemoteSchema) -> Plan {
     p
 }
 
+/// Change list for an update line; permissions show the roles removed and added.
+fn change_list(changes: &[&str], want: &[String], have: &[String]) -> String {
+    changes
+        .iter()
+        .map(|c| {
+            if *c == "permissions" { format!("permissions {}", permission_diff(want, have)) } else { (*c).to_string() }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The plan as printed by `zarpa deploy`: `+` create, `~` update (with the
-/// fields that change), `!` conflict, `=` untouched.
+/// fields that change), `!` conflict, `?` drift warning, `=` untouched.
 pub fn render(p: &Plan, m: &Manifest, remote: &RemoteSchema) -> Vec<String> {
     let mut out = Vec::new();
     for op in &p.ops {
         let line = match op {
             Op::UpdateCollection(id) => {
                 let why = match (m.collections.iter().find(|c| &c.id == id), remote.collections.get(id)) {
-                    (Some(c), Some(r)) => collection_changes(c, r).join(", "),
+                    (Some(c), Some(r)) => change_list(&collection_changes(c, r), &c.permissions, &r.permissions),
                     _ => String::new(),
                 };
                 format!("~ update collection {id} ({why})")
             }
             Op::UpdateBucket(id) => {
                 let why = match (m.buckets.iter().find(|b| &b.id == id), remote.buckets.get(id)) {
-                    (Some(b), Some(r)) => bucket_changes(b, r).join(", "),
+                    (Some(b), Some(r)) => change_list(&bucket_changes(b, r), &b.permissions, &r.permissions),
                     _ => String::new(),
                 };
                 format!("~ update bucket {id} ({why})")
@@ -407,6 +586,9 @@ pub fn render(p: &Plan, m: &Manifest, remote: &RemoteSchema) -> Vec<String> {
     for c in &p.conflicts {
         out.push(format!("! conflict {}: {}", c.target, c.reason));
     }
+    for w in &p.warnings {
+        out.push(format!("? {}: {} (not applied: additive deploy)", w.target, w.reason));
+    }
     for u in &p.untouched {
         out.push(format!("= untouched {u}"));
     }
@@ -417,8 +599,10 @@ pub fn render(p: &Plan, m: &Manifest, remote: &RemoteSchema) -> Vec<String> {
 
 /// Runs `plan` in order and returns how many steps ran. Refuses a plan with
 /// conflicts. A step the engine reports as already done (`409`, e.g. from a
-/// concurrent run) counts as run.
-pub fn execute(plan: &Plan, m: &Manifest, api: &ProjectApi) -> anyhow::Result<usize> {
+/// concurrent run) counts as run. Updates send back the unmanaged settings
+/// `remote` holds (ruling C14). On failure the error says how many steps
+/// ran; a new run resumes, since the next snapshot sees them.
+pub fn execute(plan: &Plan, m: &Manifest, remote: &RemoteSchema, api: &ProjectApi) -> anyhow::Result<usize> {
     if !plan.conflicts.is_empty() {
         bail!(
             "the plan has {} conflict(s); resolve them in the project or in zarpa.json before applying",
@@ -430,14 +614,16 @@ pub fn execute(plan: &Plan, m: &Manifest, api: &ProjectApi) -> anyhow::Result<us
     let bucket = |id: &str| m.buckets.iter().find(|b| b.id == id);
     let missing =
         |what: &str, id: &str| anyhow::anyhow!("the plan names {what} {id}, which zarpa.json does not declare");
-    for op in &plan.ops {
-        let done: Result<(), ApiError> = match op {
+    let none = Map::new();
+    for (done, op) in plan.ops.iter().enumerate() {
+        let result: Result<(), ApiError> = match op {
             Op::CreateDatabase => api.create_database(&m.database).map(ignore),
             Op::CreateCollection(id) => {
                 api.create_collection(db, collection(id).ok_or_else(|| missing("collection", id))?).map(ignore)
             }
             Op::UpdateCollection(id) => {
-                api.update_collection(db, collection(id).ok_or_else(|| missing("collection", id))?)
+                let kept = remote.collections.get(id).map_or(&none, |r| &r.kept);
+                api.update_collection(db, collection(id).ok_or_else(|| missing("collection", id))?, kept)
             }
             Op::CreateAttribute(cid, key) => {
                 let c = collection(cid).ok_or_else(|| missing("collection", cid))?;
@@ -450,9 +636,18 @@ pub fn execute(plan: &Plan, m: &Manifest, api: &ProjectApi) -> anyhow::Result<us
                 api.create_index(db, cid, ix).map(ignore)
             }
             Op::CreateBucket(id) => api.create_bucket(bucket(id).ok_or_else(|| missing("bucket", id))?).map(ignore),
-            Op::UpdateBucket(id) => api.update_bucket(bucket(id).ok_or_else(|| missing("bucket", id))?),
+            Op::UpdateBucket(id) => {
+                let kept = remote.buckets.get(id).map_or(&none, |r| &r.kept);
+                api.update_bucket(bucket(id).ok_or_else(|| missing("bucket", id))?, kept)
+            }
         };
-        done.with_context(|| format!("{op} failed"))?;
+        result.with_context(|| {
+            format!(
+                "{op} failed after {done} of {} change(s) were applied; run `zarpa deploy --schema` again to resume \
+                 (applied changes are kept)",
+                plan.ops.len()
+            )
+        })?;
     }
     Ok(plan.ops.len())
 }

@@ -7,8 +7,8 @@ use crate::apply;
 use crate::capabilities;
 use crate::commands::doctor;
 use crate::console::ConsoleApi;
-use crate::endpoint::{DEFAULT_ENDPOINT, Endpoint};
-use crate::envfile::ProjectFile;
+use crate::endpoint::TrustedEndpoint;
+use crate::envfile::{ENDPOINT_ENV, ProjectFile, UserConfig};
 use crate::exit;
 use crate::http::Secret;
 use crate::manifest::{self, Manifest};
@@ -22,17 +22,39 @@ pub struct DeployArgs {
     pub schema: bool,
     /// Project folder holding `zarpa.json` and `.zarpa/project.json`.
     pub dir: PathBuf,
-    /// Overrides the endpoint in `.zarpa/project.json`.
+    /// The engine to use; trusted with the token (ruling C16).
     pub endpoint: Option<String>,
     /// Overrides the project id in `.zarpa/project.json`.
     pub project: Option<String>,
 }
 
-/// Runs the command; `token` is the agent token read from `ZARPA_TOKEN`.
-/// Exit codes: 0 ok, 1 runtime error or blocking doctor findings, 2 usage
-/// or invalid manifest, 3 missing capabilities, 4 schema conflicts.
-pub fn run(args: &DeployArgs, token: anyhow::Result<Secret>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    match deploy(args, token, out, err) {
+/// What `zarpa deploy` reads from outside the project: the agent token, and
+/// the endpoints the user trusts with it (ruling C16).
+#[derive(Debug)]
+pub struct DeployEnv {
+    /// `ZARPA_TOKEN`, checked.
+    pub token: anyhow::Result<Secret>,
+    /// `ZARPA_ENDPOINT`.
+    pub endpoint: Option<String>,
+    /// User config folder (`~/.config/zarpa`), outside any project.
+    pub config_dir: Option<PathBuf>,
+}
+
+impl DeployEnv {
+    pub fn from_process() -> DeployEnv {
+        DeployEnv {
+            token: Secret::token_from_env(),
+            endpoint: std::env::var(ENDPOINT_ENV).ok(),
+            config_dir: UserConfig::dir_from_env(),
+        }
+    }
+}
+
+/// Runs the command. Exit codes: 0 ok, 1 runtime error or blocking doctor
+/// findings, 2 usage or invalid manifest (or an untrusted endpoint), 3
+/// missing capabilities, 4 schema conflicts.
+pub fn run(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    match deploy(args, env, out, err) {
         Ok(code) => code,
         Err(Failure(code, message)) => {
             // Nothing left to report to if stderr itself is closed.
@@ -57,30 +79,37 @@ fn runtime_chain(e: &anyhow::Error) -> Failure {
     Failure(exit::RUNTIME, format!("{e:#}"))
 }
 
-fn deploy(
-    args: &DeployArgs,
-    token: anyhow::Result<Secret>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<i32, Failure> {
+fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Failure> {
     if !args.schema {
         return Err(usage("only --schema is supported for now: zarpa deploy --schema"));
     }
     let m = read_manifest(&args.dir.join("zarpa.json"))?;
     let file = ProjectFile::read(&args.dir).map_err(|e| usage(format!("{e:#}")))?;
-    let raw_endpoint = args
-        .endpoint
-        .clone()
-        .or_else(|| file.as_ref().map(|f| f.endpoint.clone()))
-        .unwrap_or_else(|| DEFAULT_ENDPOINT.to_string());
-    let endpoint = Endpoint::parse(&raw_endpoint).map_err(usage)?;
-    let project = args.project.clone().or_else(|| file.as_ref().map(|f| f.project_id.clone())).ok_or_else(|| {
-        usage(format!(
-            "no project: pass --project <id> or run inside a folder with {}",
-            ProjectFile::path(Path::new(".")).display()
-        ))
-    })?;
-    let token = token.map_err(|e| usage(e.to_string()))?;
+    // The token's destination comes only from the user (flag, environment,
+    // user config) or the default, never from a file inside the project:
+    // a cloned repo must not redirect it (ruling C16).
+    let user_config = match &env.config_dir {
+        Some(dir) => UserConfig::read(dir).map_err(|e| usage(format!("{e:#}")))?,
+        None => UserConfig::default(),
+    };
+    let trusted =
+        TrustedEndpoint::resolve(args.endpoint.as_deref(), env.endpoint.as_deref(), user_config.endpoint.as_deref())
+            .map_err(usage)?;
+    let project = match (&args.project, &file) {
+        (Some(p), _) => p.clone(),
+        (None, Some(f)) => {
+            trusted.confirm_project_file(&f.endpoint).map_err(usage)?;
+            f.project_id.clone()
+        }
+        (None, None) => {
+            return Err(usage(format!(
+                "no project: pass --project <id> or run inside a folder with {}",
+                ProjectFile::path(Path::new(".")).display()
+            )));
+        }
+    };
+    let endpoint = trusted.endpoint;
+    let token = env.token.map_err(|e| usage(e.to_string()))?;
 
     let caps = capabilities::fetch_with_warnings(&endpoint, err).map_err(runtime)?;
     let requires: Vec<String> = m.requires.iter().map(|c| c.as_str().to_string()).collect();
@@ -114,7 +143,7 @@ fn deploy(
     if plan.ops.is_empty() {
         writeln!(out, "schema is up to date").map_err(io)?;
     } else {
-        let applied = apply::execute(&plan, &m, &api).map_err(|e| runtime_chain(&e))?;
+        let applied = apply::execute(&plan, &m, &remote, &api).map_err(|e| runtime_chain(&e))?;
         writeln!(out, "applied {applied} change(s)").map_err(io)?;
     }
 

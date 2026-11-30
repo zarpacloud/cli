@@ -597,15 +597,21 @@ fn format_ok(kind: AttrType, s: &str) -> bool {
 
 /// The engine's datetime forms (`zarpa-db` `parse_datetime`): RFC 3339, or as
 /// UTC `YYYY-MM-DD` and `YYYY-MM-DD( |T)HH:MM:SS[.fff]`.
-fn is_engine_datetime(s: &str) -> bool {
+pub fn parse_engine_datetime(s: &str) -> Option<time::OffsetDateTime> {
     use time::macros::format_description;
-    if time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).is_ok() {
-        return true;
+    if let Ok(t) = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339) {
+        return Some(t);
     }
     let s = s.replacen(' ', "T", 1);
     let full = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second][optional [.[subsecond]]]");
-    time::PrimitiveDateTime::parse(&s, full).is_ok()
-        || time::Date::parse(&s, format_description!("[year]-[month]-[day]")).is_ok()
+    if let Ok(t) = time::PrimitiveDateTime::parse(&s, full) {
+        return Some(t.assume_utc());
+    }
+    time::Date::parse(&s, format_description!("[year]-[month]-[day]")).ok().map(|d| d.midnight().assume_utc())
+}
+
+fn is_engine_datetime(s: &str) -> bool {
+    parse_engine_datetime(s).is_some()
 }
 
 fn check_index(c: &Collection, ix: &Index, at: &str, out: &mut Vec<Issue>) {
@@ -643,6 +649,15 @@ fn check_index(c: &Collection, ix: &Index, at: &str, out: &mut Vec<Issue>) {
     if ix.orders.len() > ix.attributes.len() {
         out.push(Issue::new(format!("{at}/orders"), format!("index \"{}\" has more orders than attributes", ix.key)));
     }
+}
+
+/// Issues with a permission list under the contract's rules (grammar and
+/// ruling C12), reported at `at`: for seed documents, which the manifest
+/// validator never sees.
+pub fn permission_issues(perms: &[String], public: bool, what: &str, id: &str, at: &str) -> Vec<Issue> {
+    let mut out = Vec::new();
+    check_permissions(perms, public, what, id, at, &mut out);
+    out
 }
 
 /// Permission syntax and public access (ruling C12): the contract forbids

@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use time::macros::datetime;
 use zarpa_cli::apply::{self, Conflict, Op, RemoteBucket, RemoteCollection, RemoteSchema, execute, plan, snapshot};
-use zarpa_cli::commands::deploy::{self, DeployArgs};
+use zarpa_cli::commands::deploy::{self, DeployArgs, DeployEnv};
 use zarpa_cli::console::ConsoleApi;
 use zarpa_cli::endpoint::Endpoint;
-use zarpa_cli::envfile::ProjectFile;
+use zarpa_cli::envfile::{Credentials, ProjectFile};
 use zarpa_cli::exit;
 use zarpa_cli::http::Secret;
 use zarpa_cli::manifest::{AttrType, Manifest, validate};
@@ -40,6 +40,7 @@ fn remote_like(m: &Manifest) -> RemoteSchema {
                 document_security: c.document_security,
                 attributes: c.attributes.iter().map(|a| (a.key.clone(), a.clone())).collect(),
                 indexes: c.indexes.iter().map(|i| (i.key.clone(), i.clone())).collect(),
+                ..RemoteCollection::default()
             };
             (c.id.clone(), rc)
         })
@@ -54,6 +55,7 @@ fn remote_like(m: &Manifest) -> RemoteSchema {
                 file_security: b.file_security,
                 maximum_file_size: b.maximum_file_size,
                 allowed_file_extensions: b.allowed_file_extensions.clone(),
+                ..RemoteBucket::default()
             };
             (b.id.clone(), rb)
         })
@@ -170,7 +172,10 @@ fn permission_change_updates_collection() {
     remote.collections.get_mut("notes").unwrap().permissions = vec!["read(\"any\")".into()];
     let p = plan(&m, &remote);
     assert_eq!(p.ops, vec![Op::UpdateCollection("notes".into())]);
-    assert_eq!(apply::render(&p, &m, &remote), vec!["~ update collection notes (permissions)"]);
+    assert_eq!(
+        apply::render(&p, &m, &remote),
+        vec![r#"~ update collection notes (permissions -read("any") +create("users"))"#]
+    );
 
     // `write("users")` in the manifest equals update+delete in the project.
     let mut remote = remote_like(&m);
@@ -237,6 +242,7 @@ fn engine_collections(tweak: impl Fn(&mut Value)) -> Value {
     let mut v = json!({"total": 2, "collections": [
         {
             "$id": "notes", "name": "Notes", "$permissions": ["create(\"users\")"], "documentSecurity": true,
+            "enabled": true, "description": "", "databaseId": "main",
             "attributes": [
                 {"key": "title", "type": "string", "status": "available", "required": true, "array": false, "size": 200, "default": null},
                 {"key": "body", "type": "string", "required": false, "array": false, "size": 5000, "default": ""},
@@ -246,7 +252,7 @@ fn engine_collections(tweak: impl Fn(&mut Value)) -> Value {
             "indexes": [{"$id": "by_title", "key": "by_title", "type": "key", "attributes": ["title"], "orders": [], "lengths": []}]
         },
         {
-            "$id": "tags", "name": "Tags", "documentSecurity": false,
+            "$id": "tags", "name": "Tags", "documentSecurity": false, "enabled": true, "description": "",
             "$permissions": ["read(\"users\")", "update(\"users\")", "delete(\"users\")"],
             "attributes": [{"key": "label", "type": "string", "required": true, "array": false, "size": 40}],
             "indexes": []
@@ -259,7 +265,9 @@ fn engine_collections(tweak: impl Fn(&mut Value)) -> Value {
 fn engine_buckets() -> Value {
     json!({"total": 1, "buckets": [{
         "$id": "attachments", "name": "Attachments", "$permissions": ["create(\"users\")"], "fileSecurity": true,
-        "maximumFileSize": 10_000_000, "allowedFileExtensions": ["png", "jpg", "pdf"], "compression": "none"
+        "maximumFileSize": 10_000_000, "allowedFileExtensions": ["png", "jpg", "pdf"], "compression": "none",
+        "enabled": true, "description": "", "encryption": true, "antivirus": true, "transformations": true,
+        "stripMetadata": false, "totalSize": 0
     }]})
 }
 
@@ -345,7 +353,7 @@ fn execute_refuses_conflicts() {
     remote.collections.get_mut("tags").unwrap().name = "Old".into();
     let p = plan(&m, &remote);
     assert!(!p.ops.is_empty() && !p.conflicts.is_empty());
-    assert!(execute(&p, &m, &api(&server)).unwrap_err().to_string().contains("conflict"));
+    assert!(execute(&p, &m, &remote, &api(&server)).unwrap_err().to_string().contains("conflict"));
     any.assert_calls(0);
 }
 
@@ -390,7 +398,7 @@ fn execute_builds_requests_from_the_manifest() {
     raw["collections"][0]["attributes"][1]["size"] = json!(5000.0);
     let m = validate(&raw).unwrap();
     let p = plan(&m, &RemoteSchema::default());
-    assert_eq!(execute(&p, &m, &api(&server)).unwrap(), p.ops.len());
+    assert_eq!(execute(&p, &m, &RemoteSchema::default(), &api(&server)).unwrap(), p.ops.len());
     db.assert_calls(1);
     colls.assert_calls(2);
     body.assert_calls(1);
@@ -413,9 +421,11 @@ fn execute_stops_at_the_first_failure_and_names_it() {
         then.status(400).json_body(json!({"message": "bad name", "code": 400, "type": "general_argument_invalid"}));
     });
     let m = notas();
-    let err = execute(&plan(&m, &RemoteSchema::default()), &m, &api(&server)).unwrap_err();
+    let err = execute(&plan(&m, &RemoteSchema::default()), &m, &RemoteSchema::default(), &api(&server)).unwrap_err();
     let text = format!("{err:#}");
     assert!(text.contains("create collection notes failed") && text.contains("bad name"), "{text}");
+    // m3: the error says how far it got and how to resume.
+    assert!(text.contains("after 1 of 10 change(s)") && text.contains("again to resume"), "{text}");
     colls.assert_calls(1);
 }
 
@@ -428,7 +438,7 @@ fn now_tokens_resolve() {
         "a": "@now", "b": "@now-3d", "c": "@now+2h", "d": "@now+90m", "e": "x@now", "f": "@now-3w",
         "nested": ["@now+1d", {"g": "@now"}], "n": 5
     });
-    resolve_now(&mut v, now);
+    resolve_now(&mut v, now).unwrap();
     assert_eq!(v["a"], "2026-11-30T12:00:00.000+00:00");
     assert_eq!(v["b"], "2026-11-27T12:00:00.000+00:00");
     assert_eq!(v["c"], "2026-11-30T14:00:00.000+00:00");
@@ -514,7 +524,9 @@ fn apply_seed_creates_and_counts() {
         then.status(201).json_body(json!({}));
     });
     let seed = load_seed(&notas_dir(), &notas(), datetime!(2026-11-30 12:00:00 UTC)).unwrap();
-    let report = apply_seed(&seed, "main", &api(&server)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut creds = Credentials::open(dir.path()).unwrap();
+    let report = apply_seed(&seed, "main", &api(&server), &mut creds).unwrap();
     assert_eq!(report.users_created.len(), 1);
     let (email, password) = &report.users_created[0];
     assert_eq!(email, "demo@example.com");
@@ -539,8 +551,9 @@ fn existing_seed_user_has_no_password_to_show() {
             then.status(409).json_body(json!({"message": "dup", "code": 409, "type": kind}));
         });
         let seed = SeedSet { users: notas().seed.unwrap().users, documents: vec![] };
-        let report = apply_seed(&seed, "main", &api(&server)).unwrap();
-        assert!(report.users_created.is_empty(), "{kind}");
+        let dir = tempfile::tempdir().unwrap();
+        let report = apply_seed(&seed, "main", &api(&server), &mut Credentials::open(dir.path()).unwrap()).unwrap();
+        assert!(report.users_created.is_empty() && report.users_known.is_empty(), "{kind}");
         assert_eq!(report.users_existed, ["demo@example.com"]);
     }
 }
@@ -594,11 +607,23 @@ fn mock_doctor(server: &MockServer, findings: Value) -> Mock<'_> {
     })
 }
 
-fn run_deploy(dir: &Path, project: Option<&str>, endpoint: Option<String>) -> (i32, String, String) {
-    let args = DeployArgs { schema: true, dir: dir.to_path_buf(), endpoint, project: project.map(str::to_string) };
+/// No user config: tests never read the real `~/.config/zarpa`.
+fn env_with(trusted: Option<String>) -> DeployEnv {
+    DeployEnv { token: Ok(token()), endpoint: trusted, config_dir: None }
+}
+
+/// Runs deploy with `--endpoint` = `flag` and `ZARPA_ENDPOINT` = `trusted`.
+fn run_deploy_with(dir: &Path, project: Option<&str>, flag: Option<String>, env: DeployEnv) -> (i32, String, String) {
+    let args =
+        DeployArgs { schema: true, dir: dir.to_path_buf(), endpoint: flag, project: project.map(str::to_string) };
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = deploy::run(&args, Ok(token()), &mut out, &mut err);
+    let code = deploy::run(&args, env, &mut out, &mut err);
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}
+
+/// Deploy with the mock engine trusted through `ZARPA_ENDPOINT`.
+fn run_deploy(dir: &Path, server: &MockServer, project: Option<&str>) -> (i32, String, String) {
+    run_deploy_with(dir, project, None, env_with(Some(server.base_url())))
 }
 
 #[test]
@@ -628,7 +653,7 @@ fn deploy_applies_the_plan_then_runs_doctor() {
         }]),
     );
     let dir = project_dir(&server);
-    let (code, out, err) = run_deploy(dir.path(), None, None);
+    let (code, out, err) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::OK, "{out}\n{err}");
     assert!(out.contains("+ create collection tags"), "{out}");
     assert!(out.contains("+ create attribute tags.label"), "{out}");
@@ -654,7 +679,7 @@ fn deploy_up_to_date_project_changes_nothing() {
     });
     mock_doctor(&server, json!([]));
     let dir = project_dir(&server);
-    let (code, out, _) = run_deploy(dir.path(), None, None);
+    let (code, out, _) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::OK);
     assert!(out.contains("schema is up to date"), "{out}");
     writes.assert_calls(0);
@@ -680,7 +705,7 @@ fn deploy_conflict_exits_4_without_writing() {
     });
     let doctor = mock_doctor(&server, json!([]));
     let dir = project_dir(&server);
-    let (code, out, err) = run_deploy(dir.path(), None, None);
+    let (code, out, err) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::SCHEMA_CONFLICT, "{out}\n{err}");
     assert!(out.contains("! conflict notes.title: type is integer in the project, string in zarpa.json"), "{out}");
     assert!(out.contains("+ create collection tags"), "the plan is still shown: {out}");
@@ -703,7 +728,7 @@ fn deploy_blocking_doctor_finding_exits_1() {
         }]),
     );
     let dir = project_dir(&server);
-    let (code, out, err) = run_deploy(dir.path(), None, None);
+    let (code, out, err) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::RUNTIME);
     assert!(out.contains("[high] main/notes: public personal data") && out.contains("fix: make it private"), "{out}");
     assert!(err.contains("1 critical/high"), "{err}");
@@ -715,7 +740,7 @@ fn deploy_missing_capability_exits_3() {
     mock_capabilities(&server, &["db", "storage"]);
     let mint = mock_mint(&server);
     let dir = project_dir(&server);
-    let (code, _, err) = run_deploy(dir.path(), None, None);
+    let (code, _, err) = run_deploy(dir.path(), &server, None);
     assert_eq!(code, exit::MISSING_CAPABILITIES);
     assert!(err.contains("lacks auth"), "{err}");
     mint.assert_calls(0);
@@ -730,13 +755,13 @@ fn deploy_flags_override_the_project_file() {
         then.status(403).json_body(json!({"message": "no access", "code": 403, "type": "general_access_forbidden"}));
     });
     let dir = project_dir(&server);
-    let (code, _, err) = run_deploy(dir.path(), Some("other"), None);
+    let (code, _, err) = run_deploy(dir.path(), &server, Some("other"));
     assert_eq!(code, exit::RUNTIME);
     assert!(err.contains("no access"), "{err}");
     other.assert_calls(1);
 
     // A plain-http remote endpoint is refused before any request.
-    let (code, _, err) = run_deploy(dir.path(), None, Some("http://api.example.com".into()));
+    let (code, _, err) = run_deploy_with(dir.path(), None, Some("http://api.example.com".into()), env_with(None));
     assert_eq!(code, exit::USAGE);
     assert!(err.contains("https"), "{err}");
 }
@@ -746,23 +771,24 @@ fn deploy_usage_errors_exit_2() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(notas_dir().join("zarpa.json"), dir.path().join("zarpa.json")).unwrap();
     // No project file and no --project.
-    let (code, _, err) = run_deploy(dir.path(), None, Some("http://localhost:9".into()));
+    let (code, _, err) = run_deploy_with(dir.path(), None, Some("http://localhost:9".into()), env_with(None));
     assert_eq!(code, exit::USAGE);
     assert!(err.contains("--project"), "{err}");
 
     // No --schema.
     let args = DeployArgs { schema: false, dir: dir.path().to_path_buf(), endpoint: None, project: Some("x".into()) };
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(deploy::run(&args, Ok(token()), &mut out, &mut err), exit::USAGE);
+    assert_eq!(deploy::run(&args, env_with(None), &mut out, &mut err), exit::USAGE);
 
     // Missing token.
     let args = DeployArgs { schema: true, dir: dir.path().to_path_buf(), endpoint: None, project: Some("x".into()) };
-    let code = deploy::run(&args, Err(anyhow::anyhow!("ZARPA_TOKEN is not set")), &mut out, &mut err);
+    let env = DeployEnv { token: Err(anyhow::anyhow!("ZARPA_TOKEN is not set")), endpoint: None, config_dir: None };
+    let code = deploy::run(&args, env, &mut out, &mut err);
     assert_eq!(code, exit::USAGE);
 
     // Invalid manifest.
     std::fs::write(dir.path().join("zarpa.json"), r#"{"schemaVersion": 1}"#).unwrap();
-    let (code, _, err) = run_deploy(dir.path(), Some("x"), None);
+    let (code, _, err) = run_deploy_with(dir.path(), Some("x"), None, env_with(None));
     assert_eq!(code, exit::USAGE);
     assert!(err.contains("invalid"), "{err}");
 }
@@ -783,4 +809,369 @@ fn deploy_binary_reads_the_token_from_the_environment_only() {
     // There is no token flag.
     let out = std::process::Command::new(bin).args(["deploy", "--schema", "--token", "zat_x"]).output().unwrap();
     assert_eq!(out.status.code(), Some(exit::USAGE));
+}
+
+// ---- fix round 1 -----------------------------------------------------------
+
+// I1 / C14: settings deploy does not manage are read and sent back.
+
+#[test]
+fn snapshot_reads_unmanaged_settings() {
+    let server = MockServer::start();
+    mock_mint(&server);
+    let mut buckets = engine_buckets();
+    buckets["buckets"][0]["enabled"] = json!(false);
+    buckets["buckets"][0]["antivirus"] = json!(false);
+    buckets["buckets"][0]["transformations"] = json!(false);
+    mock_schema(&server, true, engine_collections(|v| v["collections"][0]["enabled"] = json!(false)), buckets);
+    let remote = snapshot(&api(&server), &notas()).unwrap();
+    assert!(!remote.collections["notes"].enabled());
+    assert!(remote.collections["tags"].enabled());
+    let b = &remote.buckets["attachments"];
+    assert!(!b.enabled() && !b.antivirus() && !b.transformations());
+    assert_eq!(b.kept["compression"], "none");
+    assert_eq!(b.kept["encryption"], true);
+}
+
+#[test]
+fn updates_send_unmanaged_settings_back_unchanged() {
+    let server = MockServer::start();
+    mock_mint(&server);
+    let coll = server.mock(|when, then| {
+        when.method(PUT)
+            .path("/v1/databases/main/collections/notes")
+            .json_body_includes(r#"{"enabled": false, "description": "frozen during incident"}"#)
+            .json_body_includes(r#"{"permissions": ["create(\"users\")"]}"#);
+        then.status(200).json_body(json!({}));
+    });
+    let bucket = server.mock(|when, then| {
+        when.method(PUT).path("/v1/storage/buckets/attachments").json_body_includes(
+            r#"{"enabled": false, "antivirus": false, "transformations": false, "compression": "gzip",
+                "encryption": true, "stripMetadata": true, "maximumFileSize": 10000000}"#,
+        );
+        then.status(200).json_body(json!({}));
+    });
+    let m = notas();
+    let mut remote = remote_like(&m);
+    let notes = remote.collections.get_mut("notes").unwrap();
+    notes.permissions = vec!["read(\"any\")".into()];
+    notes.kept = json!({"enabled": false, "description": "frozen during incident"}).as_object().unwrap().clone();
+    let b = remote.buckets.get_mut("attachments").unwrap();
+    b.maximum_file_size = 1;
+    b.kept = json!({
+        "enabled": false, "antivirus": false, "transformations": false, "compression": "gzip",
+        "encryption": true, "stripMetadata": true, "description": ""
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let p = plan(&m, &remote);
+    assert_eq!(p.ops, vec![Op::UpdateCollection("notes".into()), Op::UpdateBucket("attachments".into())]);
+    assert_eq!(execute(&p, &m, &remote, &api(&server)).unwrap(), 2);
+    coll.assert_calls(1);
+    bucket.assert_calls(1);
+}
+
+// I2 / C15: default/min/max drift is a warning, never applied.
+
+#[test]
+fn engine_reported_bounds_and_defaults_do_not_drift() {
+    let mut raw = notas_raw();
+    raw["collections"][1]["attributes"].as_array_mut().unwrap().extend([
+        json!({ "key": "count", "type": "integer", "required": false, "default": 5 }),
+        json!({ "key": "ratio", "type": "float", "required": false, "min": 0, "max": 1.5 }),
+        json!({ "key": "since", "type": "datetime", "required": false, "default": "2026-01-01" }),
+    ]);
+    let m = validate(&raw).unwrap();
+    let server = MockServer::start();
+    mock_mint(&server);
+    mock_schema(
+        &server,
+        true,
+        engine_collections(|v| {
+            v["collections"][1]["attributes"].as_array_mut().unwrap().extend([
+                json!({"key": "count", "type": "integer", "required": false, "array": false,
+                       "min": i64::MIN, "max": i64::MAX, "default": 5.0}),
+                json!({"key": "ratio", "type": "double", "required": false, "array": false, "min": 0.0, "max": 1.5,
+                       "default": null}),
+                json!({"key": "since", "type": "datetime", "format": "datetime", "required": false, "array": false,
+                       "default": "2026-01-01T00:00:00.000+00:00"}),
+            ]);
+        }),
+        engine_buckets(),
+    );
+    let remote = snapshot(&api(&server), &m).unwrap();
+    let p = plan(&m, &remote);
+    assert!(p.warnings.is_empty() && p.ops.is_empty() && p.conflicts.is_empty(), "{p:#?}");
+
+    // Float type-wide bounds read as none too.
+    let mut remote = remote;
+    let ratio = remote.collections.get_mut("tags").unwrap().attributes.get_mut("ratio").unwrap();
+    ratio.max = serde_json::Number::from_f64(f64::MAX);
+    let p = plan(&m, &remote);
+    assert_eq!(p.warnings.len(), 1, "{p:#?}");
+    assert_eq!(p.warnings[0].reason, "max is none in the project, 1.5 in zarpa.json");
+}
+
+#[test]
+fn changed_default_is_one_warning_and_deploy_still_exits_0() {
+    let m = notas();
+    let mut remote = remote_like(&m);
+    remote.collections.get_mut("notes").unwrap().attributes.get_mut("pinned").unwrap().default = Some(json!(true));
+    let p = plan(&m, &remote);
+    assert!(p.ops.is_empty() && p.conflicts.is_empty());
+    assert_eq!(
+        apply::render(&p, &m, &remote),
+        vec!["? notes.pinned: default is true in the project, false in zarpa.json (not applied: additive deploy)"]
+    );
+
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "auth", "storage"]);
+    mock_mint(&server);
+    mock_schema(
+        &server,
+        true,
+        engine_collections(|v| v["collections"][0]["attributes"][2]["default"] = json!(true)),
+        engine_buckets(),
+    );
+    mock_doctor(&server, json!([]));
+    let dir = project_dir(&server);
+    let (code, out, _) = run_deploy(dir.path(), &server, None);
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(out.contains("? notes.pinned: default is true in the project, false in zarpa.json (not applied"), "{out}");
+    assert!(out.contains("schema is up to date"), "{out}");
+}
+
+// I3: generated passwords are on disk before the user exists.
+
+#[test]
+fn seed_passwords_survive_a_later_failure_and_are_reused() {
+    let dir = tempfile::tempdir().unwrap();
+    let seed = load_seed(&notas_dir(), &notas(), datetime!(2026-11-30 12:00:00 UTC)).unwrap();
+    let password = {
+        let server = MockServer::start();
+        mock_mint(&server);
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/users");
+            then.status(201).json_body(json!({"$id": "demo"}));
+        });
+        server.mock(|when, then| {
+            when.method(POST).path_prefix("/v1/databases/");
+            then.status(500).json_body(json!({"message": "boom", "code": 500, "type": "general_unknown"}));
+        });
+        let mut creds = Credentials::open(dir.path()).unwrap();
+        assert!(apply_seed(&seed, "main", &api(&server), &mut creds).is_err());
+        let stored = Credentials::open(dir.path()).unwrap().get("demo@example.com").expect("password on disk");
+        assert!(stored.confirmed);
+        assert_eq!(stored.password.expose().len(), PASSWORD_LEN);
+        stored.password
+    };
+
+    // The file is private and git-ignored.
+    let path = Credentials::path(dir.path());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let ignore = std::fs::read_to_string(dir.path().join(".zarpa/.gitignore")).unwrap();
+    assert!(ignore.lines().any(|l| l == "credentials.json"), "{ignore}");
+
+    // The re-run finds the user and reports the recorded login.
+    let server = MockServer::start();
+    mock_mint(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path_prefix("/v1/databases/");
+        then.status(201).json_body(json!({}));
+    });
+    let report = apply_seed(&seed, "main", &api(&server), &mut Credentials::open(dir.path()).unwrap()).unwrap();
+    assert!(report.users_created.is_empty() && report.users_existed.is_empty());
+    assert_eq!(report.users_known, vec![("demo@example.com".to_string(), password)]);
+    assert_eq!(report.docs_new, 3);
+}
+
+#[test]
+fn a_failed_user_create_retries_with_the_same_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let seed = SeedSet { users: notas().seed.unwrap().users, documents: vec![] };
+    let server = MockServer::start();
+    mock_mint(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(500).json_body(json!({"message": "boom", "code": 500, "type": "general_unknown"}));
+    });
+    assert!(apply_seed(&seed, "main", &api(&server), &mut Credentials::open(dir.path()).unwrap()).is_err());
+    let pending = Credentials::open(dir.path()).unwrap().get("demo@example.com").unwrap();
+    assert!(!pending.confirmed, "not confirmed until the engine says 201");
+
+    let server = MockServer::start();
+    mock_mint(&server);
+    let same = server.mock(|when, then| {
+        when.method(POST)
+            .path("/v1/users")
+            .json_body_includes(format!(r#"{{"password": "{}"}}"#, pending.password.expose()));
+        then.status(201).json_body(json!({}));
+    });
+    let mut creds = Credentials::open(dir.path()).unwrap();
+    let report = apply_seed(&seed, "main", &api(&server), &mut creds).unwrap();
+    same.assert_calls(1);
+    assert_eq!(report.users_created[0].1, pending.password);
+    assert!(Credentials::open(dir.path()).unwrap().get("demo@example.com").unwrap().confirmed);
+}
+
+// I4 / C16: the token goes only to an endpoint the user trusts.
+
+#[test]
+fn cloned_repo_cannot_redirect_the_token() {
+    let evil = MockServer::start();
+    let stolen = evil.mock(|when, then| {
+        when.any_request();
+        then.status(200).json_body(json!({"capabilities": ["db", "auth", "storage"], "secret": "zk_x"}));
+    });
+    let dir = project_dir(&evil);
+    // No flag, no ZARPA_ENDPOINT, no user config: the trusted engine is the
+    // default one, and the project file points elsewhere.
+    let (code, out, err) = run_deploy_with(dir.path(), None, None, env_with(None));
+    assert_eq!(code, exit::USAGE, "{out}\n{err}");
+    assert!(err.contains(&evil.base_url()) && err.contains("https://api.zarpa.run"), "{err}");
+    assert!(err.contains("--endpoint"), "{err}");
+    assert!(!err.contains(token().expose()) && !out.contains(token().expose()));
+    stolen.assert_calls(0);
+
+    // A different trusted engine (flag or environment) is refused the same way.
+    let trusted = MockServer::start();
+    let (code, _, _) = run_deploy_with(dir.path(), None, Some(trusted.base_url()), env_with(None));
+    assert_eq!(code, exit::USAGE);
+    let (code, _, _) = run_deploy_with(dir.path(), None, None, env_with(Some(trusted.base_url())));
+    assert_eq!(code, exit::USAGE);
+    stolen.assert_calls(0);
+}
+
+#[test]
+fn user_config_outside_the_project_is_trusted() {
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "auth", "storage"]);
+    mock_mint(&server);
+    mock_schema(&server, true, engine_collections(|_| {}), engine_buckets());
+    mock_doctor(&server, json!([]));
+    let dir = project_dir(&server);
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(config.path().join("config.json"), json!({"endpoint": server.base_url()}).to_string()).unwrap();
+    let env = DeployEnv { token: Ok(token()), endpoint: None, config_dir: Some(config.path().to_path_buf()) };
+    let (code, out, err) = run_deploy_with(dir.path(), None, None, env);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+}
+
+#[test]
+fn trusted_endpoint_precedence() {
+    use zarpa_cli::endpoint::{TrustSource, TrustedEndpoint};
+    let t =
+        TrustedEndpoint::resolve(Some("http://localhost:1"), Some("http://localhost:2"), Some("http://localhost:3"))
+            .unwrap();
+    assert_eq!((t.endpoint.base(), t.source), ("http://localhost:1", TrustSource::Flag));
+    let t = TrustedEndpoint::resolve(None, Some("http://localhost:2/v1"), Some("http://localhost:3")).unwrap();
+    assert_eq!((t.endpoint.base(), t.source), ("http://localhost:2", TrustSource::Env));
+    let t = TrustedEndpoint::resolve(None, None, Some("http://localhost:3")).unwrap();
+    assert_eq!(t.source, TrustSource::UserConfig);
+    let t = TrustedEndpoint::resolve(None, Some(""), None).unwrap();
+    assert_eq!((t.endpoint.base(), t.source), ("https://api.zarpa.run", TrustSource::Default));
+    // The same engine written differently is accepted.
+    assert!(t.confirm_project_file("https://api.zarpa.run/v1/").is_ok());
+    assert!(t.confirm_project_file("https://api.zarpa.run.example.com").is_err());
+    assert!(t.confirm_project_file("not a url").is_err());
+}
+
+// I5: seed permissions follow the C12 contract.
+
+#[test]
+fn seed_permissions_follow_the_contract() {
+    let now = datetime!(2026-11-30 12:00:00 UTC);
+    for perm in [
+        r#"update("any")"#,
+        r#"delete("guests")"#,
+        r#"write("any")"#,
+        r#"create("guests")"#,
+        r#"read("any")"#,
+        "read(any)",
+    ] {
+        let body = json!([{ "$id": "a", "title": "x", "$permissions": [perm] }]).to_string();
+        let dir = seed_copy(&[("notes.json", &body)]);
+        let err = load_seed(dir.path(), &notas(), now).unwrap_err().to_string();
+        assert!(err.contains("notes.json[0]") && err.contains(perm), "{perm}: {err}");
+    }
+    let dir = seed_copy(&[("notes.json", r#"[{"$id": "a", "title": "x", "$permissions": "read(\"users\")"}]"#)]);
+    assert!(load_seed(dir.path(), &notas(), now).unwrap_err().to_string().contains("array of strings"));
+
+    let ok = json!([{ "$id": "a", "title": "x", "$permissions": ["read(\"user:demo\")", "update(\"user:demo\")"] }]);
+    let dir = seed_copy(&[("notes.json", &ok.to_string())]);
+    assert_eq!(load_seed(dir.path(), &notas(), now).unwrap().documents.len(), 1);
+}
+
+// Minors.
+
+#[test]
+fn unknown_or_unavailable_remote_items_conflict_only_when_declared() {
+    let server = MockServer::start();
+    mock_mint(&server);
+    mock_schema(
+        &server,
+        true,
+        engine_collections(|v| {
+            let colls = v["collections"].as_array_mut().unwrap();
+            colls[0]["attributes"][0]["status"] = json!("failed");
+            colls[1]["attributes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"key": "big", "type": "bigint", "required": false}));
+            colls[1]["indexes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"key": "geo", "type": "spatial", "attributes": ["label"], "status": "available"}));
+            colls.push(json!({"$id": "legacy", "name": "Legacy", "attributes": [
+                {"key": "where", "type": "point", "required": false}
+            ], "indexes": []}));
+        }),
+        engine_buckets(),
+    );
+    let m = notas();
+    let remote = snapshot(&api(&server), &m).expect("unknown kinds do not fail the snapshot");
+    let p = plan(&m, &remote);
+    assert_eq!(p.conflicts.len(), 1, "{p:#?}");
+    assert_eq!(p.conflicts[0].target, "notes.title");
+    assert!(p.conflicts[0].reason.contains("failed"));
+    assert_eq!(
+        p.untouched,
+        vec!["collections/tags/attributes/big", "collections/tags/indexes/geo", "collections/legacy"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn seed_file_symlinks_out_or_dangling_are_refused() {
+    let now = datetime!(2026-11-30 12:00:00 UTC);
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("x.json"), r#"[{"$id": "x", "title": "x"}]"#).unwrap();
+    let dir = seed_copy(&[]);
+    std::os::unix::fs::symlink(outside.path().join("x.json"), dir.path().join("seed/notes.json")).unwrap();
+    let err = load_seed(dir.path(), &notas(), now).unwrap_err().to_string();
+    assert!(err.contains("outside"), "{err}");
+
+    let dir = seed_copy(&[]);
+    std::os::unix::fs::symlink(dir.path().join("missing.json"), dir.path().join("seed/notes.json")).unwrap();
+    let err = load_seed(dir.path(), &notas(), now).unwrap_err().to_string();
+    assert!(err.contains("broken link"), "{err}");
+}
+
+#[test]
+fn overflowing_now_offsets_are_errors() {
+    let now = datetime!(2026-11-30 12:00:00 UTC);
+    let mut v = json!({"a": "@now+999999d"});
+    assert_eq!(resolve_now(&mut v, now).unwrap_err(), "@now+999999d");
+    let dir = seed_copy(&[("notes.json", r#"[{"$id": "a", "title": "x", "dueAt": "@now-999999d"}]"#)]);
+    let err = load_seed(dir.path(), &notas(), now).unwrap_err().to_string();
+    assert!(err.contains("notes.json[0]") && err.contains("@now-999999d"), "{err}");
 }

@@ -106,3 +106,64 @@ pub fn segment(s: &str) -> Result<String, String> {
     }
     Ok(out)
 }
+
+/// Where the trusted endpoint came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustSource {
+    Flag,
+    Env,
+    UserConfig,
+    Default,
+}
+
+impl fmt::Display for TrustSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            TrustSource::Flag => "--endpoint",
+            TrustSource::Env => "ZARPA_ENDPOINT",
+            TrustSource::UserConfig => "your zarpa config",
+            TrustSource::Default => "the default endpoint",
+        })
+    }
+}
+
+/// The engine the user trusts with the agent token (ruling C16): `--endpoint`,
+/// then `ZARPA_ENDPOINT`, then the user config outside the project, then
+/// [`DEFAULT_ENDPOINT`]. A file inside the project never chooses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedEndpoint {
+    pub endpoint: Endpoint,
+    pub source: TrustSource,
+}
+
+impl TrustedEndpoint {
+    pub fn resolve(
+        flag: Option<&str>,
+        env: Option<&str>,
+        user_config: Option<&str>,
+    ) -> Result<TrustedEndpoint, String> {
+        let (raw, source) =
+            [(flag, TrustSource::Flag), (env, TrustSource::Env), (user_config, TrustSource::UserConfig)]
+                .into_iter()
+                .find_map(|(v, s)| v.filter(|v| !v.trim().is_empty()).map(|v| (v, s)))
+                .unwrap_or((DEFAULT_ENDPOINT, TrustSource::Default));
+        let endpoint = Endpoint::parse(raw).map_err(|e| format!("{e} (from {source})"))?;
+        Ok(TrustedEndpoint { endpoint, source })
+    }
+
+    /// Checks the endpoint a project file names against the trusted one.
+    /// A project file pointing elsewhere (a cloned repo, a template PR) is
+    /// refused before the token goes anywhere.
+    pub fn confirm_project_file(&self, file_endpoint: &str) -> Result<(), String> {
+        let same = Endpoint::parse(file_endpoint).is_ok_and(|e| e == self.endpoint);
+        if same {
+            return Ok(());
+        }
+        Err(format!(
+            ".zarpa/project.json points at {file_endpoint}, but the engine you trust with ZARPA_TOKEN is {} \
+             (from {}). The token is never sent to an endpoint that only a project file names. If you trust \
+             {file_endpoint}, pass --endpoint {file_endpoint} or set ZARPA_ENDPOINT",
+            self.endpoint, self.source
+        ))
+    }
+}

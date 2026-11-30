@@ -196,9 +196,12 @@ impl ProjectApi {
         self.create(&format!("{}/collections", Self::db_path(db)?), &body)
     }
 
-    /// Sets name, permissions and document security to the manifest's.
-    pub fn update_collection(&self, db: &str, c: &Collection) -> Result<(), ApiError> {
-        self.put(&Self::coll_path(db, &c.id)?, &collection_body(c))
+    /// Sets name, permissions and document security to the manifest's and
+    /// sends `kept` (settings the manifest does not manage, as the project
+    /// reported them) back unchanged: the engine would reset an omitted
+    /// `enabled` to `true` (ruling C14).
+    pub fn update_collection(&self, db: &str, c: &Collection, kept: &Map<String, Value>) -> Result<(), ApiError> {
+        self.put(&Self::coll_path(db, &c.id)?, &with_kept(collection_body(c), kept))
     }
 
     // ----------------------------------------------------------- attributes
@@ -236,9 +239,11 @@ impl ProjectApi {
         self.create("/storage/buckets", &body)
     }
 
-    /// Sets name, permissions, file security, size and extensions to the manifest's.
-    pub fn update_bucket(&self, b: &Bucket) -> Result<(), ApiError> {
-        self.put(&format!("/storage/buckets/{}", seg(&b.id)?), &bucket_body(b))
+    /// Sets name, permissions, file security, size and extensions to the
+    /// manifest's and sends `kept` back unchanged: the engine resets an
+    /// omitted `enabled`, `antivirus` or `transformations` to `true` (ruling C14).
+    pub fn update_bucket(&self, b: &Bucket, kept: &Map<String, Value>) -> Result<(), ApiError> {
+        self.put(&format!("/storage/buckets/{}", seg(&b.id)?), &with_kept(bucket_body(b), kept))
     }
 
     // ---------------------------------------------------------- users, data
@@ -277,6 +282,18 @@ impl ProjectApi {
         }
         self.create(&format!("{}/documents", Self::coll_path(db, coll)?), &body)
     }
+}
+
+/// `body` plus every `kept` setting; the manifest's own fields win.
+fn with_kept(mut body: Value, kept: &Map<String, Value>) -> Value {
+    if let Some(obj) = body.as_object_mut() {
+        for (k, v) in kept {
+            if k == "enabled" || !obj.contains_key(k) {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    body
 }
 
 fn collection_body(c: &Collection) -> Value {

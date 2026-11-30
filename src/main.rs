@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use zarpa_cli::commands::{deploy, validate};
 use zarpa_cli::exit;
-use zarpa_cli::http::Secret;
 
 #[derive(Parser)]
 #[command(name = "zarpa", version, about = "Create and check Zarpa projects from templates")]
@@ -35,7 +34,8 @@ enum Command {
         /// Project folder with zarpa.json and .zarpa/project.json.
         #[arg(long, default_value = ".")]
         dir: PathBuf,
-        /// Engine URL (overrides .zarpa/project.json).
+        /// Engine URL to trust with ZARPA_TOKEN (else ZARPA_ENDPOINT, ~/.config/zarpa/config.json,
+        /// or https://api.zarpa.run). A .zarpa/project.json naming another engine is refused.
         #[arg(long)]
         endpoint: Option<String>,
         /// Project id (overrides .zarpa/project.json).
@@ -57,7 +57,7 @@ fn main() -> ExitCode {
         Command::Init => not_yet("init"),
         Command::Deploy { schema, dir, endpoint, project } => deploy::run(
             &deploy::DeployArgs { schema, dir, endpoint, project },
-            Secret::token_from_env(),
+            deploy::DeployEnv::from_process(),
             &mut std::io::stdout().lock(),
             &mut std::io::stderr().lock(),
         ),
