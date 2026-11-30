@@ -274,7 +274,15 @@ fn permission_grammar_accepts_every_role_form() {
         "create(\"label:vip\")"
     ]);
     assert!(validate(&with_collection(c.clone())).is_ok());
-    for bad in ["read(\"label:no-dash\")", "admin(\"users\")", "read(\"user:\")", "read('users')"] {
+    for bad in [
+        "read(\"label:no-dash\")",
+        "admin(\"users\")",
+        "read(\"user:\")",
+        "read('users')",
+        "read(\"team:.x\")",
+        "read(\"user:-a\")",
+        "read(\"users/unverified\")",
+    ] {
         c["permissions"] = json!([bad]);
         assert_issue(&with_collection(c.clone()), "/collections/0/permissions/0", bad);
     }
@@ -354,6 +362,148 @@ fn template_paths_stay_inside_the_template() {
     assert_issue(&v, "/functions/0/path", "inside");
     assert_issue(&v, "/functions/0/entrypoint", "inside");
     assert_issue(&v, "/seed/documentsDir", "inside");
+}
+
+// ---- fix round 1: ruling C12 and review minors ----------------------------
+
+const PUBLIC_WRITE_NEEDLES: [&str; 3] = ["forbids public writes", "server route", "project key"];
+
+#[test]
+fn public_write_is_refused_even_when_public() {
+    for action in ["create", "update", "delete", "write"] {
+        for role in ["any", "guests"] {
+            let perm = format!("{action}(\"{role}\")");
+            let mut c = links();
+            c["public"] = json!(true);
+            c["permissions"] = json!(["read(\"any\")", perm]);
+            let v = with_collection(c);
+            for needle in PUBLIC_WRITE_NEEDLES {
+                assert_issue(&v, "/collections/0/permissions/1", needle);
+            }
+            assert_issue(&v, "/collections/0/permissions/1", &perm);
+        }
+    }
+}
+
+#[test]
+fn public_write_is_refused_without_public_flag_too() {
+    let mut c = links();
+    c["permissions"] = json!(["create(\"any\")"]);
+    assert_issue(&with_collection(c), "/collections/0/permissions/0", "forbids public writes");
+}
+
+#[test]
+fn bucket_cannot_allow_anonymous_upload() {
+    for perm in ["create(\"any\")", "create(\"guests\")", "write(\"any\")", "update(\"guests\")", "delete(\"any\")"] {
+        let mut v = load("valid_full.json");
+        v["buckets"][0]["public"] = json!(true);
+        v["buckets"][0]["permissions"] = json!(["read(\"any\")", perm]);
+        for needle in PUBLIC_WRITE_NEEDLES {
+            assert_issue(&v, "/buckets/0/permissions/1", needle);
+        }
+    }
+}
+
+#[test]
+fn public_flag_still_unlocks_public_read() {
+    let mut v = load("valid_full.json");
+    v["buckets"][0]["public"] = json!(true);
+    v["buckets"][0]["permissions"] = json!(["read(\"any\")", "create(\"users\")"]);
+    assert!(validate(&v).is_ok(), "{:#?}", validate(&v).err());
+}
+
+#[test]
+fn attribute_default_formats_are_checked() {
+    let mut c = links();
+    c["attributes"] = json!([
+        { "key": "u", "type": "url", "required": false, "default": "nope" },
+        { "key": "d", "type": "datetime", "required": false, "default": "yesterday" },
+        { "key": "i", "type": "ip", "required": false, "default": "1.2.3" },
+        { "key": "e", "type": "email", "required": false, "default": "no-at-sign" },
+        { "key": "j", "type": "url", "required": false, "default": "javascript:alert(1)" }
+    ]);
+    let v = with_collection(c.clone());
+    for (i, kind) in ["url", "datetime", "ip", "email", "url"].iter().enumerate() {
+        assert_issue(&v, &format!("/collections/0/attributes/{i}/default"), kind);
+    }
+    c["attributes"] = json!([
+        { "key": "u", "type": "url", "required": false, "default": "https://example.com/a" },
+        { "key": "d", "type": "datetime", "required": false, "default": "2026-01-01T00:00:00Z" },
+        { "key": "i", "type": "ip", "required": false, "default": "::1" },
+        { "key": "e", "type": "email", "required": false, "default": "a@example.com" }
+    ]);
+    assert!(validate(&with_collection(c)).is_ok());
+}
+
+#[test]
+fn fields_the_engine_would_drop_are_reported() {
+    let mut c = links();
+    c["attributes"] = json!([
+        { "key": "u", "type": "url", "required": false, "size": 9999 },
+        { "key": "s", "type": "string", "required": false, "size": 5, "elements": ["a"] },
+        { "key": "b", "type": "boolean", "required": false, "min": 0, "max": 1 }
+    ]);
+    let v = with_collection(c);
+    assert_issue(&v, "/collections/0/attributes/0/size", "string");
+    assert_issue(&v, "/collections/0/attributes/1/elements", "enum");
+    assert_issue(&v, "/collections/0/attributes/2/min", "integer");
+    assert_issue(&v, "/collections/0/attributes/2/max", "integer");
+}
+
+#[test]
+fn public_function_needs_opt_in() {
+    let mut v = load("valid_full.json");
+    v["functions"][0]["execute"] = json!(["any"]);
+    assert_issue(&v, "/functions/0/execute", "public");
+    v["functions"][0]["public"] = json!(true);
+    assert!(validate(&v).is_ok());
+}
+
+#[test]
+fn secret_looking_env_must_be_secret() {
+    let mut v = load("valid_full.json");
+    v["env"][0] = json!({
+        "name": "STRIPE_SECRET_KEY", "secret": false, "required": false, "default": "sk_live_abc",
+        "description": { "es": "x", "en": "x" }
+    });
+    assert_issue(&v, "/env/0/secret", "STRIPE_SECRET_KEY");
+    assert_issue(&v, "/env/0/default", "key");
+
+    // Browser keys are public by design and keep their NEXT_PUBLIC_ name.
+    v["env"][0] = json!({
+        "name": "NEXT_PUBLIC_MAPS_API_KEY", "secret": false, "required": false,
+        "description": { "es": "x", "en": "x" }
+    });
+    assert!(validate(&v).is_ok());
+}
+
+#[test]
+fn seed_emails_use_reserved_domains() {
+    let mut v = load("valid_full.json");
+    v["seed"]["users"][0]["email"] = json!("someone@gmail.com");
+    assert_issue(&v, "/seed/users/0/email", "example.com");
+    for ok in ["a@example.org", "a@demo.test", "a@x.example"] {
+        v["seed"]["users"][0]["email"] = json!(ok);
+        assert!(validate(&v).is_ok(), "{ok}");
+    }
+}
+
+#[test]
+fn integral_floats_count_as_integers() {
+    let mut v = load("valid_full.json");
+    v["app"]["port"] = json!(3000.0);
+    v["functions"][0]["timeout"] = json!(60.0);
+    let m = validate(&v).expect("integral floats are integers");
+    assert_eq!((m.app.port, m.functions[0].timeout), (3000, Some(60)));
+}
+
+#[test]
+fn template_root_and_nul_paths_are_refused() {
+    let mut v = load("valid_full.json");
+    v["functions"][0]["path"] = json!(".");
+    v["functions"][0]["entrypoint"] = json!("src/ma\u{0}in.js");
+    assert_issue(&v, "/functions/0/path", "inside");
+    assert_issue(&v, "/functions/0/entrypoint", "inside");
 }
 
 // ---- zarpa validate --------------------------------------------------------

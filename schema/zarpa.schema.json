@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/OmeniusCorp/zarpa-cli/schema/zarpa.schema.json",
+  "$id": "https://github.com/OmeniusCorp/zarpa-cli/raw/main/schema/zarpa.schema.json",
   "title": "Zarpa template manifest (zarpa.json)",
   "description": "What a Zarpa template needs: capabilities, database schema, buckets, functions, environment and seed data. Cross-field rules (unique ids, index attributes, public roles, PII, capability requirements) are checked by `zarpa validate`.",
   "type": "object",
@@ -119,7 +119,7 @@
         "id": { "$ref": "#/$defs/customId" },
         "name": { "$ref": "#/$defs/label" },
         "public": {
-          "description": "Set to true only when anyone (role any or guests) may reach this collection on purpose.",
+          "description": "Set to true only when anyone (role any or guests) may READ this collection on purpose. Public writes are never allowed: write through a server route with the project key.",
           "type": "boolean",
           "default": false
         },
@@ -170,7 +170,11 @@
       "properties": {
         "id": { "$ref": "#/$defs/customId" },
         "name": { "$ref": "#/$defs/label" },
-        "public": { "type": "boolean", "default": false },
+        "public": {
+          "description": "Set to true only when anyone may READ (download) these files on purpose. Anonymous upload is never allowed.",
+          "type": "boolean",
+          "default": false
+        },
         "fileSecurity": { "type": "boolean" },
         "permissions": { "$ref": "#/$defs/permissions" },
         "maximumFileSize": { "description": "Bytes, at most 5 GB.", "type": "integer", "minimum": 1, "maximum": 5000000000 },
@@ -196,6 +200,11 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string" }
+        },
+        "public": {
+          "description": "Set to true only when anyone (role any or guests) may run this function on purpose, such as a webhook.",
+          "type": "boolean",
+          "default": false
         },
         "schedule": { "description": "Cron expression (5 fields).", "type": "string", "minLength": 1, "maxLength": 128 },
         "events": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 256 } },

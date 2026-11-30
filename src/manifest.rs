@@ -47,15 +47,27 @@ const PII_FRAGMENTS: [&str; 9] =
 const PII_WORDS: [&str; 2] = ["dni", "ruc"];
 /// Roles that reach anyone, signed in or not.
 const PUBLIC_ROLES: [&str; 2] = ["any", "guests"];
+/// Env name parts that mean the value is a secret.
+const SECRET_NAME_PARTS: [&str; 5] = ["SECRET", "TOKEN", "PASSWORD", "API_KEY", "PRIVATE"];
+/// Prefixes of real provider keys that must never ship in a template.
+const KEY_PREFIXES: [&str; 5] = ["sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_"];
+/// Domains reserved for examples and tests (RFC 2606); seed users use only these.
+const RESERVED_DOMAINS: [&str; 3] = ["example.com", "example.org", "example.net"];
+const RESERVED_TLDS: [&str; 3] = [".test", ".example", ".invalid"];
 /// System attributes an index may use besides the collection's own.
 const SYSTEM_ATTRIBUTES: [&str; 3] = ["$id", "$createdAt", "$updatedAt"];
 
-const ROLE: &str = r#"(any|guests|users(/verified)?|user:[A-Za-z0-9._-]{1,36}(/verified)?|team:[A-Za-z0-9._-]{1,36}(/[A-Za-z0-9._-]{1,32})?|member:[A-Za-z0-9._-]{1,36}|label:[A-Za-z0-9]{1,36})"#;
+/// Role grammar from the contract. `{ID}` is the engine's custom-id rule
+/// (alphanumeric first character). `users/unverified` is deliberately absent:
+/// templates grant to verified or all users, never to unverified only.
+const ROLE_GRAMMAR: &str = r#"(any|guests|users(/verified)?|user:{ID}(/verified)?|team:{ID}(/[A-Za-z0-9._-]{1,32})?|member:{ID}|label:[A-Za-z0-9]{1,36})"#;
 
+const CUSTOM_ID: &str = "[A-Za-z0-9][A-Za-z0-9._-]{0,35}";
+static ROLE: LazyLock<String> = LazyLock::new(|| ROLE_GRAMMAR.replace("{ID}", CUSTOM_ID));
 static PERMISSION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r#"^(read|create|update|delete|write)\("{ROLE}"\)$"#)).expect("permission regex")
+    Regex::new(&format!(r#"^(read|create|update|delete|write)\("{}"\)$"#, *ROLE)).expect("permission regex")
 });
-static ROLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{ROLE}$")).expect("role regex"));
+static ROLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{}$", *ROLE)).expect("role regex"));
 static VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
     let schema: Value = serde_json::from_str(SCHEMA).expect("embedded schema is JSON");
     jsonschema::draft202012::options().should_validate_formats(true).build(&schema).expect("embedded schema compiles")
@@ -297,6 +309,9 @@ pub struct Function {
     pub entrypoint: String,
     /// Roles allowed to run it.
     pub execute: Vec<String>,
+    /// Declares that roles `any`/`guests` may run it on purpose (webhooks).
+    #[serde(default)]
+    pub public: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -402,10 +417,26 @@ pub fn validate(raw: &Value) -> Result<Manifest, Vec<Issue>> {
     }
     // The schema mirrors these types, so this only fails on a contract bug;
     // it is still reported as an issue, never a panic.
-    let manifest: Manifest = serde_json::from_value(raw.clone())
+    let manifest: Manifest = serde_json::from_value(integral_floats_to_ints(raw))
         .map_err(|e| vec![Issue::new("", format!("manifest does not match the contract types: {e}"))])?;
     let issues = semantic_issues(&manifest);
     if issues.is_empty() { Ok(manifest) } else { Err(issues) }
+}
+
+/// JSON Schema counts `3000.0` as an integer but serde does not; rewrite
+/// integral floats as integers so such values deserialize instead of failing
+/// with a root-level type error.
+fn integral_floats_to_ints(v: &Value) -> Value {
+    match v {
+        Value::Number(n) if n.is_f64() => match n.as_f64() {
+            #[allow(clippy::cast_possible_truncation)]
+            Some(f) if f.fract() == 0.0 && f.abs() < 9.0e15 => Value::from(f as i64),
+            _ => v.clone(),
+        },
+        Value::Array(items) => Value::Array(items.iter().map(integral_floats_to_ints).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(k, x)| (k.clone(), integral_floats_to_ints(x))).collect()),
+        _ => v.clone(),
+    }
 }
 
 fn semantic_issues(m: &Manifest) -> Vec<Issue> {
@@ -433,7 +464,7 @@ fn check_collections(m: &Manifest, out: &mut Vec<Issue>) {
     for (ci, c) in m.collections.iter().enumerate() {
         let at = format!("/collections/{ci}");
         unique(&mut ids, "collection id", &c.id, format!("{at}/id"), out);
-        check_permissions(&c.permissions, c.public, "collection", &at, out);
+        check_permissions(&c.permissions, c.public, "collection", &c.id, &at, out);
 
         let mut keys = HashSet::new();
         for (ai, a) in c.attributes.iter().enumerate() {
@@ -491,6 +522,18 @@ fn check_attribute(a: &Attribute, at: &str, out: &mut Vec<Issue>) {
         }
         _ => {}
     }
+    // The engine silently drops these on other kinds; say so instead.
+    let numeric = matches!(a.kind, AttrType::Integer | AttrType::Float);
+    for (field, set, applies, kinds) in [
+        ("size", a.size.is_some(), a.kind == AttrType::String, "string"),
+        ("elements", !a.elements.is_empty(), a.kind == AttrType::Enum, "enum"),
+        ("min", a.min.is_some(), numeric, "integer and float"),
+        ("max", a.max.is_some(), numeric, "integer and float"),
+    ] {
+        if set && !applies {
+            out.push(Issue::new(format!("{at}/{field}"), format!("\"{field}\" only applies to {kinds} attributes")));
+        }
+    }
     let (min, max) = (a.min.as_ref().and_then(Number::as_f64), a.max.as_ref().and_then(Number::as_f64));
     if let (Some(lo), Some(hi)) = (min, max)
         && lo > hi
@@ -525,13 +568,28 @@ fn check_attribute(a: &Attribute, at: &str, out: &mut Vec<Issue>) {
         out.push(Issue::new(&d_at, format!("default {n} is outside min/max")));
     }
     if let Some(s) = default.as_str() {
-        if a.kind == AttrType::Enum && !a.elements.iter().any(|e| e == s) {
+        if !format_ok(a.kind, s) {
+            out.push(Issue::new(d_at, format!("default \"{s}\" is not a valid {}", a.kind.as_str())));
+        } else if a.kind == AttrType::Enum && !a.elements.iter().any(|e| e == s) {
             out.push(Issue::new(d_at, format!("default \"{s}\" is not one of the enum elements")));
         } else if let Some(size) = a.size.filter(|_| a.kind == AttrType::String)
             && i64::try_from(s.chars().count()).unwrap_or(i64::MAX) > size
         {
             out.push(Issue::new(d_at, format!("default is longer than size {size}")));
         }
+    }
+}
+
+/// Value formats the engine enforces on the formatted string kinds.
+fn format_ok(kind: AttrType, s: &str) -> bool {
+    match kind {
+        AttrType::Datetime => time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).is_ok(),
+        AttrType::Ip => s.parse::<std::net::IpAddr>().is_ok(),
+        AttrType::Url => url::Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "http" | "https")),
+        AttrType::Email => s.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && domain.contains('.') && !domain.contains('@') && !s.contains(char::is_whitespace)
+        }),
+        _ => true,
     }
 }
 
@@ -572,8 +630,9 @@ fn check_index(c: &Collection, ix: &Index, at: &str, out: &mut Vec<Issue>) {
     }
 }
 
-/// Permission syntax, and public roles only where `public: true` says so.
-fn check_permissions(perms: &[String], public: bool, what: &str, at: &str, out: &mut Vec<Issue>) {
+/// Permission syntax and public access (ruling C12): the contract forbids
+/// public writes outright; `public: true` only unlocks public reads.
+fn check_permissions(perms: &[String], public: bool, what: &str, id: &str, at: &str, out: &mut Vec<Issue>) {
     let mut public_role = None;
     for (pi, p) in perms.iter().enumerate() {
         let Some(caps) = PERMISSION_RE.captures(p) else {
@@ -583,15 +642,28 @@ fn check_permissions(perms: &[String], public: bool, what: &str, at: &str, out: 
             ));
             continue;
         };
+        let action = caps.get(1).map_or("", |a| a.as_str());
         let role = caps.get(2).map_or("", |r| r.as_str());
-        if PUBLIC_ROLES.contains(&role) {
-            public_role.get_or_insert_with(|| role.to_string());
+        if !PUBLIC_ROLES.contains(&role) {
+            continue;
         }
+        if action != "read" {
+            out.push(Issue::new(
+                format!("{at}/permissions/{pi}"),
+                format!(
+                    "{p}: the contract forbids public writes, so role \"{role}\" cannot {action} in {what} \"{id}\", \
+                     even with \"public\": true (it only unlocks read(\"any\")). Write through a server route \
+                     that uses the project key (ZARPA_API_KEY) and validates the input, or grant {action} to \"users\""
+                ),
+            ));
+            continue;
+        }
+        public_role.get_or_insert_with(|| role.to_string());
     }
     if let Some(role) = public_role.filter(|_| !public) {
         out.push(Issue::new(
             format!("{at}/permissions"),
-            format!("role \"{role}\" lets anyone in without signing in; set \"public\": true on this {what} if that is intended"),
+            format!("role \"{role}\" lets anyone read without signing in; set \"public\": true on this {what} if that is intended"),
         ));
     }
 }
@@ -601,7 +673,7 @@ fn check_buckets(m: &Manifest, out: &mut Vec<Issue>) {
     for (bi, b) in m.buckets.iter().enumerate() {
         let at = format!("/buckets/{bi}");
         unique(&mut ids, "bucket id", &b.id, format!("{at}/id"), out);
-        check_permissions(&b.permissions, b.public, "bucket", &at, out);
+        check_permissions(&b.permissions, b.public, "bucket", &b.id, &at, out);
     }
 }
 
@@ -612,6 +684,14 @@ fn check_functions(m: &Manifest, out: &mut Vec<Issue>) {
         unique(&mut ids, "function id", &f.id, format!("{at}/id"), out);
         check_relative(&f.path, &format!("{at}/path"), out);
         check_relative(&f.entrypoint, &format!("{at}/entrypoint"), out);
+        if let Some(role) = f.execute.iter().find(|r| PUBLIC_ROLES.contains(&r.as_str()))
+            && !f.public
+        {
+            out.push(Issue::new(
+                format!("{at}/execute"),
+                format!("role \"{role}\" lets anyone run this function without signing in; set \"public\": true on it if that is intended"),
+            ));
+        }
         for (ri, role) in f.execute.iter().enumerate() {
             if !ROLE_RE.is_match(role) {
                 out.push(Issue::new(
@@ -667,6 +747,22 @@ fn check_env(m: &Manifest, out: &mut Vec<Issue>) {
                 ),
             ));
         }
+        // NEXT_PUBLIC_ values reach the browser by design (e.g. a maps key), so the name rule skips them.
+        if !e.secret
+            && !e.name.starts_with("NEXT_PUBLIC_")
+            && SECRET_NAME_PARTS.iter().any(|part| e.name.contains(part))
+        {
+            out.push(Issue::new(
+                format!("{at}/secret"),
+                format!("{} looks like a secret; set \"secret\": true", e.name),
+            ));
+        }
+        if !e.secret && e.default.as_deref().is_some_and(|d| KEY_PREFIXES.iter().any(|k| d.starts_with(k))) {
+            out.push(Issue::new(
+                format!("{at}/default"),
+                format!("the default of {} looks like a real key; never ship keys in a template", e.name),
+            ));
+        }
         // A default in a public template repo is a published secret.
         if e.secret && e.default.is_some() {
             out.push(Issue::new(
@@ -696,6 +792,16 @@ fn check_seed(m: &Manifest, out: &mut Vec<Issue>) {
         let at = format!("/seed/users/{ui}");
         unique(&mut ids, "seed user id", &u.id, format!("{at}/id"), out);
         unique(&mut emails, "seed user email", &u.email, format!("{at}/email"), out);
+        let domain = u.email.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
+        if !RESERVED_DOMAINS.contains(&domain.as_str()) && !RESERVED_TLDS.iter().any(|t| domain.ends_with(t)) {
+            out.push(Issue::new(
+                format!("{at}/email"),
+                format!(
+                    "seed email {} must use a reserved domain such as example.com; templates never ship real addresses",
+                    u.email
+                ),
+            ));
+        }
     }
     if let Some(dir) = &seed.documents_dir {
         check_relative(dir, "/seed/documentsDir", out);
@@ -703,11 +809,13 @@ fn check_seed(m: &Manifest, out: &mut Vec<Issue>) {
 }
 
 /// Template paths must stay inside the template folder: relative, no `..`,
-/// no Windows separators or drive prefixes.
+/// no Windows separators, drive prefixes or NUL, and never the folder itself
+/// (`.` would make a function's deploy root the whole template).
 fn check_relative(p: &str, at: &str, out: &mut Vec<Issue>) {
-    let escapes = p.contains('\\')
-        || p.contains(':')
-        || Path::new(p).components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
+    let components: Vec<Component> = Path::new(p).components().collect();
+    let escapes = p.contains(['\\', ':', '\0'])
+        || components.iter().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        || !components.iter().any(|c| matches!(c, Component::Normal(_)));
     if escapes {
         out.push(Issue::new(at, format!("path \"{p}\" must be relative and stay inside the template folder")));
     }

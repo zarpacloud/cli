@@ -1,5 +1,5 @@
 {
-  "$schema": "https://github.com/OmeniusCorp/zarpa-cli/schema/zarpa.schema.json",
+  "$schema": "https://github.com/OmeniusCorp/zarpa-cli/raw/main/schema/zarpa.schema.json",
   "schemaVersion": 1,
   "id": "acortador",
   "name": {
