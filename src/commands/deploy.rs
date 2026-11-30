@@ -84,7 +84,8 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
         writeln!(out, "applied {applied} change(s)").map_err(io)?;
     }
 
-    let report = console.doctor(&project).map_err(runtime)?;
+    // Engine findings plus the local key scan, as `zarpa doctor` reports them.
+    let report = doctor::collect(&console, &project, &args.dir)?;
     let blocking = doctor::render(&report, env_locale, out).map_err(io)?;
     if blocking > 0 {
         return Err(Failure(

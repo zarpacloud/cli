@@ -1350,3 +1350,17 @@ fn manifest_issue_lines_cannot_forge_terminal_lines() {
     assert!(!err.lines().any(|l| l.starts_with("zarpa deploy: all good")), "{err}");
     assert!(err.contains("\\u{a}zarpa deploy: all good"), "{err}");
 }
+
+#[test]
+fn deploy_doctor_includes_the_local_key_scan() {
+    let server = MockServer::start();
+    mock_capabilities(&server, &["db", "auth", "storage"]);
+    mock_mint(&server);
+    mock_schema(&server, true, engine_collections(|_| {}), engine_buckets());
+    mock_doctor(&server, json!([]));
+    let dir = project_dir(&server);
+    std::fs::write(dir.path().join("leak.ts"), format!("const k = \"zk_{}\";\n", "z1".repeat(24))).unwrap();
+    let (code, out, _) = run_deploy(dir.path(), &server, None);
+    assert_eq!(code, exit::RUNTIME, "{out}");
+    assert!(out.contains("[critical] leak.ts:1"), "{out}");
+}
