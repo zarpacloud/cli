@@ -436,6 +436,26 @@ fn attribute_default_formats_are_checked() {
 }
 
 #[test]
+fn datetime_defaults_accept_the_engine_forms() {
+    for ok in [
+        "2026-01-01",
+        "2026-01-01 08:30:00",
+        "2026-01-01T08:30:00",
+        "2026-01-01 08:30:00.250",
+        "2026-01-01T08:30:00+05:00",
+    ] {
+        let mut c = links();
+        c["attributes"] = json!([{ "key": "d", "type": "datetime", "required": false, "default": ok }]);
+        assert!(validate(&with_collection(c)).is_ok(), "{ok} should be accepted");
+    }
+    for bad in ["2026-13-01", "2026-01-01 25:00:00", "01/02/2026", "2026-01-01T08:30"] {
+        let mut c = links();
+        c["attributes"] = json!([{ "key": "d", "type": "datetime", "required": false, "default": bad }]);
+        assert_issue(&with_collection(c), "/collections/0/attributes/0/default", "datetime");
+    }
+}
+
+#[test]
 fn fields_the_engine_would_drop_are_reported() {
     let mut c = links();
     c["attributes"] = json!([
@@ -475,6 +495,31 @@ fn secret_looking_env_must_be_secret() {
         "description": { "es": "x", "en": "x" }
     });
     assert!(validate(&v).is_ok());
+}
+
+#[test]
+fn next_public_secret_names_are_refused() {
+    let mut v = load("valid_full.json");
+    for name in ["NEXT_PUBLIC_STRIPE_SECRET_KEY", "NEXT_PUBLIC_DB_PASSWORD", "NEXT_PUBLIC_PRIVATE_KEY"] {
+        v["env"][0] = json!({
+            "name": name, "secret": false, "required": false,
+            "description": { "es": "x", "en": "x" }
+        });
+        assert_issue(&v, "/env/0/name", "drop the NEXT_PUBLIC_ prefix");
+    }
+    // Clearly public names, and browser keys and tokens, stay allowed.
+    for name in [
+        "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
+        "NEXT_PUBLIC_VAPID_PUBLIC_KEY",
+        "NEXT_PUBLIC_MAPS_API_KEY",
+        "NEXT_PUBLIC_MAPBOX_TOKEN",
+    ] {
+        v["env"][0] = json!({
+            "name": name, "secret": false, "required": false,
+            "description": { "es": "x", "en": "x" }
+        });
+        assert!(validate(&v).is_ok(), "{name}: {:#?}", validate(&v).err());
+    }
 }
 
 #[test]

@@ -49,6 +49,8 @@ const PII_WORDS: [&str; 2] = ["dni", "ruc"];
 const PUBLIC_ROLES: [&str; 2] = ["any", "guests"];
 /// Env name parts that mean the value is a secret.
 const SECRET_NAME_PARTS: [&str; 5] = ["SECRET", "TOKEN", "PASSWORD", "API_KEY", "PRIVATE"];
+/// Env name parts that are never legitimate in a `NEXT_PUBLIC_` variable.
+const PUBLIC_NEVER_PARTS: [&str; 3] = ["SECRET", "PASSWORD", "PRIVATE"];
 /// Prefixes of real provider keys that must never ship in a template.
 const KEY_PREFIXES: [&str; 5] = ["sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_"];
 /// Domains reserved for examples and tests (RFC 2606); seed users use only these.
@@ -583,7 +585,7 @@ fn check_attribute(a: &Attribute, at: &str, out: &mut Vec<Issue>) {
 /// Value formats the engine enforces on the formatted string kinds.
 fn format_ok(kind: AttrType, s: &str) -> bool {
     match kind {
-        AttrType::Datetime => time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).is_ok(),
+        AttrType::Datetime => is_engine_datetime(s),
         AttrType::Ip => s.parse::<std::net::IpAddr>().is_ok(),
         AttrType::Url => url::Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "http" | "https")),
         AttrType::Email => s.split_once('@').is_some_and(|(local, domain)| {
@@ -591,6 +593,19 @@ fn format_ok(kind: AttrType, s: &str) -> bool {
         }),
         _ => true,
     }
+}
+
+/// The engine's datetime forms (`zarpa-db` `parse_datetime`): RFC 3339, or as
+/// UTC `YYYY-MM-DD` and `YYYY-MM-DD( |T)HH:MM:SS[.fff]`.
+fn is_engine_datetime(s: &str) -> bool {
+    use time::macros::format_description;
+    if time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).is_ok() {
+        return true;
+    }
+    let s = s.replacen(' ', "T", 1);
+    let full = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second][optional [.[subsecond]]]");
+    time::PrimitiveDateTime::parse(&s, full).is_ok()
+        || time::Date::parse(&s, format_description!("[year]-[month]-[day]")).is_ok()
 }
 
 fn check_index(c: &Collection, ix: &Index, at: &str, out: &mut Vec<Issue>) {
@@ -747,7 +762,19 @@ fn check_env(m: &Manifest, out: &mut Vec<Issue>) {
                 ),
             ));
         }
-        // NEXT_PUBLIC_ values reach the browser by design (e.g. a maps key), so the name rule skips them.
+        // NEXT_PUBLIC_ values reach the browser by design (a maps key, a
+        // publishable token), so only names that can never be public there
+        // are refused; the generic name rule below skips them.
+        if !e.secret && is_public_secret_name(&e.name) {
+            out.push(Issue::new(
+                format!("{at}/name"),
+                format!(
+                    "{} looks like a secret, but Next.js sends every NEXT_PUBLIC_ value to the browser; \
+                     drop the NEXT_PUBLIC_ prefix and set \"secret\": true",
+                    e.name
+                ),
+            ));
+        }
         if !e.secret
             && !e.name.starts_with("NEXT_PUBLIC_")
             && SECRET_NAME_PARTS.iter().any(|part| e.name.contains(part))
@@ -771,6 +798,16 @@ fn check_env(m: &Manifest, out: &mut Vec<Issue>) {
             ));
         }
     }
+}
+
+/// A `NEXT_PUBLIC_` name with a part that is never legitimate in the browser
+/// (`SECRET`, `PASSWORD`, `PRIVATE`), unless it says it is public on purpose
+/// (`PUBLISHABLE`, `..._PUBLIC_KEY`). `TOKEN` and `API_KEY` stay allowed:
+/// browser maps keys and publishable tokens use them.
+fn is_public_secret_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("NEXT_PUBLIC_") else { return false };
+    let clearly_public = rest.contains("PUBLISHABLE") || rest.ends_with("PUBLIC_KEY");
+    !clearly_public && PUBLIC_NEVER_PARTS.iter().any(|part| rest.contains(part))
 }
 
 fn check_server_key(m: &Manifest, out: &mut Vec<Issue>) {
