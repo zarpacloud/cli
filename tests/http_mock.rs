@@ -164,18 +164,39 @@ fn http_gives_up_after_max_attempts() {
 }
 
 #[test]
-fn http_does_not_retry_a_hard_429() {
-    // The engine's key limit has no Retry-After: waiting would not help.
+fn http_never_retries_the_agent_key_limit() {
+    // 20 live runtime keys per agent token: waiting never frees one, so even
+    // a Retry-After (the engine sends none) does not cause a retry.
     let server = MockServer::start();
     let limited = server.mock(|when, then| {
         when.path("/thing");
-        then.status(429).json_body(json!({"message": "20 keys", "code": 429, "type": "agent_key_limit_exceeded"}));
+        then.status(429)
+            .header("Retry-After", "0")
+            .json_body(json!({"message": "20 keys", "code": 429, "type": "agent_key_limit_exceeded"}));
     });
     let http = Http::new();
     let err = http.send(http.client().get(server.url("/thing"))).unwrap_err();
-    assert_eq!(err.kind, "agent_key_limit_exceeded");
-    assert_eq!(err.message, "20 keys");
+    assert_eq!((err.status, err.kind.as_str()), (429, "agent_key_limit_exceeded"));
+    assert!(err.message.contains("revoke old keys in the Zarpa console"), "{err}");
+    assert!(err.message.contains("20 keys"), "engine message kept: {err}");
     limited.assert_calls(1);
+}
+
+#[test]
+fn http_retries_other_429s_without_retry_after() {
+    let server = MockServer::start();
+    let limited = server.mock(|when, then| {
+        when.path("/thing").is_true(first_call_to("/thing"));
+        then.status(429).json_body(json!({"message": "busy", "code": 429, "type": "general_rate_limit_exceeded"}));
+    });
+    let ok = server.mock(|when, then| {
+        when.path("/thing");
+        then.status(200).json_body(json!({"ok": true}));
+    });
+    let http = Http::new();
+    assert!(http.send(http.client().get(server.url("/thing"))).is_ok());
+    limited.assert_calls(1);
+    ok.assert_calls(1);
 }
 
 #[test]
@@ -315,6 +336,7 @@ fn console_runtime_key_limit_is_reported() {
     });
     let err = console(&server).create_runtime_key("shop", "x", &["rows.read".into()], 30).unwrap_err();
     assert_eq!((err.status, err.kind.as_str()), (429, "agent_key_limit_exceeded"));
+    assert!(err.to_string().contains("revoke old keys"), "{err}");
     mint.assert_calls(1);
 }
 

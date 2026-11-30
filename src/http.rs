@@ -12,6 +12,11 @@ use std::time::Duration;
 pub const MAX_ATTEMPTS: u32 = 3;
 /// Longest `Retry-After` honored between attempts.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
+/// Wait before retrying a `429` that has no `Retry-After`.
+pub const DEFAULT_RETRY_WAIT: Duration = Duration::from_secs(1);
+/// Engine error type of the per-token runtime key limit (ruling C4): a `429`
+/// that waiting never clears.
+pub const AGENT_KEY_LIMIT: &str = "agent_key_limit_exceeded";
 /// Whole-request timeout.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// `User-Agent` of every request.
@@ -116,7 +121,17 @@ impl ApiError {
             let snippet: String = text.chars().take(200).collect();
             if snippet.trim().is_empty() { status.canonical_reason().unwrap_or("error").to_string() } else { snippet }
         });
-        ApiError { status: status.as_u16(), kind: field("type").unwrap_or_else(|| "unknown".into()), message }
+        let kind = field("type").unwrap_or_else(|| "unknown".into());
+        let message = if kind == AGENT_KEY_LIMIT {
+            format!(
+                "this agent token already holds the maximum of 20 live runtime keys, and waiting will not free one: \
+                 revoke old keys in the Zarpa console (the project's Keys page) or let them expire, then run again \
+                 (engine: {message})"
+            )
+        } else {
+            message
+        };
+        ApiError { status: status.as_u16(), kind, message }
     }
 
     /// A `409 *_already_exists`: the resource is there from an earlier run.
@@ -167,11 +182,11 @@ impl Http {
         &self.client
     }
 
-    /// Sends `rb`. A `429` with `Retry-After` is retried after
-    /// `min(Retry-After, 10 s)`, for at most [`MAX_ATTEMPTS`] attempts in all.
-    /// A `429` without `Retry-After` is a hard limit (such as
-    /// `agent_key_limit_exceeded`) and is returned at once, like every other
-    /// non-2xx answer, as an [`ApiError`].
+    /// Sends `rb`. A `429` is retried after `min(Retry-After, 10 s)` (1 s
+    /// without the header), for at most [`MAX_ATTEMPTS`] attempts in all,
+    /// unless it is `agent_key_limit_exceeded`: that limit never clears by
+    /// waiting, so it is returned at once. Every other non-2xx answer is
+    /// returned as an [`ApiError`].
     pub fn send(&self, rb: RequestBuilder) -> Result<Response, ApiError> {
         let mut next = rb;
         let mut attempt = 1;
@@ -182,25 +197,30 @@ impl Http {
             if resp.status().is_success() {
                 return Ok(resp);
             }
-            match (resp.status(), retry_after(&resp), spare) {
-                (StatusCode::TOO_MANY_REQUESTS, Some(wait), Some(again)) => {
-                    drop(resp);
+            if resp.status() != StatusCode::TOO_MANY_REQUESTS {
+                return Err(ApiError::from_response(resp));
+            }
+            let wait = retry_after(&resp);
+            let err = ApiError::from_response(resp);
+            match spare {
+                Some(again) if err.kind != AGENT_KEY_LIMIT => {
                     std::thread::sleep(wait);
                     next = again;
                     attempt += 1;
                 }
-                _ => return Err(ApiError::from_response(resp)),
+                _ => return Err(err),
             }
         }
     }
 }
 
-/// `Retry-After` in seconds, capped. A date form (allowed by HTTP, never
-/// sent by the engine) waits the cap.
-fn retry_after(resp: &Response) -> Option<Duration> {
-    let raw = resp.headers().get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
-    let wait = raw.parse::<u64>().map(Duration::from_secs).unwrap_or(MAX_RETRY_AFTER);
-    Some(wait.min(MAX_RETRY_AFTER))
+/// How long a `429` asks to wait: `Retry-After` seconds, capped; 1 s
+/// without the header; the cap for the date form (never sent by the engine).
+fn retry_after(resp: &Response) -> Duration {
+    let Some(raw) = resp.headers().get(reqwest::header::RETRY_AFTER) else { return DEFAULT_RETRY_WAIT };
+    let wait =
+        raw.to_str().ok().and_then(|s| s.trim().parse::<u64>().ok()).map_or(MAX_RETRY_AFTER, Duration::from_secs);
+    wait.min(MAX_RETRY_AFTER)
 }
 
 /// Reads a JSON answer.
