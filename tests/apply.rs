@@ -696,21 +696,78 @@ fn seed_labels_are_set_on_vouched_users_only() {
     demo.assert_calls(1);
     any_labels.assert_calls(0);
 
-    // Resume: demo is known (confirmed in credentials), so its labels are set again.
-    let again = MockServer::start();
-    mock_mint(&again);
-    again.mock(|when, then| {
+    assert_eq!(creds.applied_labels("demo@example.com"), Some(vec!["admin".to_string()]));
+
+    // Resume (re-review m2): the same seed labels were already set, so they
+    // are left alone; the owner may have removed them in the console since.
+    let resume = |seed: &SeedSet, creds: &mut Credentials, want: Option<Value>| {
+        let server = MockServer::start();
+        mock_mint(&server);
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/users");
+            then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+        });
+        let labels = server.mock(|when, then| {
+            when.method(PUT).path("/v1/users/demo/labels");
+            then.status(200).json_body(json!({}));
+        });
+        let exact = want.map(|body| {
+            server.mock(move |when, then| {
+                when.method(PUT).path("/v1/users/demo/labels").json_body(body);
+                then.status(200).json_body(json!({}));
+            })
+        });
+        let report = apply_seed(seed, "main", &api(&server), creds).unwrap();
+        let calls = exact.as_ref().map_or(0, |m| m.calls()) + labels.calls();
+        (report, calls)
+    };
+    let (report, calls) = resume(&seed, &mut creds, None);
+    assert_eq!((report.labels_set, report.labels_unchanged, calls), (0, 1, 0));
+    assert_eq!(report.labels_skipped, ["other"]);
+
+    // The seed's labels changed since: set again (the new set), and recorded.
+    let mut changed = seed.clone();
+    changed.users[0].labels = vec!["admin".into(), "editor".into()];
+    let (report, calls) = resume(&changed, &mut creds, Some(json!({"labels": ["admin", "editor"]})));
+    assert_eq!((report.labels_set, report.labels_unchanged, calls), (1, 0, 1));
+    assert_eq!(creds.applied_labels("demo@example.com"), Some(vec!["admin".to_string(), "editor".to_string()]));
+    // Same set in another order: unchanged.
+    changed.users[0].labels = vec!["editor".into(), "admin".into()];
+    let (report, calls) = resume(&changed, &mut creds, None);
+    assert_eq!((report.labels_set, calls), (0, 0));
+    // The recorded labels survive the password record being rewritten.
+    let p = Secret::new("abcdefghijABCDEFGHIJ");
+    creds.set("demo@example.com", &p, true).unwrap();
+    assert!(creds.applied_labels("demo@example.com").is_some());
+    let reopened = Credentials::open(tmp.path()).unwrap();
+    assert_eq!(reopened.applied_labels("demo@example.com"), Some(vec!["admin".to_string(), "editor".to_string()]));
+}
+
+/// A user created but never labelled (a run that failed in between) gets its
+/// labels on resume: nothing was recorded for it.
+#[test]
+fn seed_labels_missing_from_the_record_are_set_on_resume() {
+    let mut raw = notas_raw();
+    raw["seed"]["users"][0]["labels"] = json!(["admin"]);
+    let m = validate(&raw).unwrap();
+    let seed = load_seed(&notas_dir(), &m, datetime!(2026-11-30 12:00:00 UTC)).unwrap();
+    let seed = SeedSet { documents: vec![], ..seed };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut creds = Credentials::open(tmp.path()).unwrap();
+    creds.set("demo@example.com", &Secret::new("abcdefghijABCDEFGHIJ"), true).unwrap();
+    let server = MockServer::start();
+    mock_mint(&server);
+    server.mock(|when, then| {
         when.method(POST).path("/v1/users");
         then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
     });
-    let demo = again.mock(|when, then| {
+    let labels = server.mock(|when, then| {
         when.method(PUT).path("/v1/users/demo/labels").json_body(json!({"labels": ["admin"]}));
         then.status(200).json_body(json!({}));
     });
-    let report = apply_seed(&seed, "main", &api(&again), &mut creds).unwrap();
+    let report = apply_seed(&seed, "main", &api(&server), &mut creds).unwrap();
     assert_eq!(report.labels_set, 1);
-    assert_eq!(report.labels_skipped, ["other"]);
-    demo.assert_calls(1);
+    labels.assert_calls(1);
 }
 
 #[test]

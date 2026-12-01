@@ -69,7 +69,10 @@ Run `zarpa <command> --help` for every flag.
    did not create, is not added to its seed teams and does not get its seed
    `labels` (a warning says so). Seed users may declare `labels` (at most
    20, each 1-36 letters or digits, e.g. `admin`), set with the project
-   key; users can never set their own labels.
+   key; users can never set their own labels. They are set when the user is
+   created, and again on `--resume` only if the seed's labels changed since
+   zarpa last set them (recorded in `.zarpa/credentials.json`), so labels
+   you removed in the console are not put back.
 7. Mints the app's server key.
 8. Writes `.env.local`.
 9. Runs `npm install`, with every `ZARPA_*` variable removed from its

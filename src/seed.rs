@@ -73,6 +73,9 @@ pub struct SeedReport {
     pub memberships_skipped: Vec<(String, String)>,
     /// Seed users whose labels were set (replaced) this run.
     pub labels_set: usize,
+    /// Seed users whose labels were left alone: an earlier run already set
+    /// these same seed labels, and the owner may have changed them since.
+    pub labels_unchanged: usize,
     /// Ids of seed users with labels that were **not** set, for the same
     /// reason as `memberships_skipped`: a label such as `admin` must never go
     /// to an account this folder did not create.
@@ -314,14 +317,27 @@ pub fn apply_seed(seed: &SeedSet, db: &str, api: &ProjectApi, creds: &mut Creden
             },
         }
     }
-    // Labels replace the user's whole set, so a resume sets the same ones again.
+    // Labels replace the user's whole set. They are set when the user is new
+    // or the seed's labels differ from the ones zarpa last recorded setting;
+    // otherwise a resume would put back labels the owner removed.
     for u in seed.users.iter().filter(|u| !u.labels.is_empty()) {
         if !vouched.contains(&u.id.as_str()) {
             report.labels_skipped.push(u.id.clone());
             continue;
         }
+        let sorted = |l: &[String]| {
+            let mut v = l.to_vec();
+            v.sort();
+            v
+        };
+        let created_now = report.users_created.iter().any(|(email, _)| *email == u.email);
+        if !created_now && creds.applied_labels(&u.email).is_some_and(|done| sorted(&done) == sorted(&u.labels)) {
+            report.labels_unchanged += 1;
+            continue;
+        }
         api.set_user_labels(&u.id, &u.labels)
             .with_context(|| format!("setting the labels of seed user {}", u.email))?;
+        creds.set_applied_labels(&u.email, &u.labels)?;
         report.labels_set += 1;
     }
     for t in &seed.teams {

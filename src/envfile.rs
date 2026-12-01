@@ -167,6 +167,11 @@ struct StoredUser {
     /// `true` once the engine answered that it created the user with this
     /// password; `false` while the create is pending or its answer was lost.
     confirmed: bool,
+    /// The seed labels zarpa last set on this user. A resume sets labels
+    /// again only when the seed's differ from these, so labels the owner
+    /// removed in the console are not put back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    labels: Option<Vec<String>>,
 }
 
 fn ser_secret<S: Serializer>(s: &Secret, ser: S) -> Result<S::Ok, S::Error> {
@@ -298,13 +303,38 @@ impl Credentials {
         self.save()
     }
 
-    /// Records a login and writes the file at once.
+    /// Records a login and writes the file at once (recorded labels stay).
     pub fn set(&mut self, email: &str, password: &Secret, confirmed: bool) -> anyhow::Result<()> {
-        let entry = StoredUser { email: email.to_string(), password: password.clone(), confirmed };
         match self.doc.users.iter_mut().find(|u| u.email == email) {
-            Some(u) => *u = entry,
-            None => self.doc.users.push(entry),
+            Some(u) => {
+                u.password = password.clone();
+                u.confirmed = confirmed;
+            }
+            None => self.doc.users.push(StoredUser {
+                email: email.to_string(),
+                password: password.clone(),
+                confirmed,
+                labels: None,
+            }),
         }
+        self.save()
+    }
+
+    /// The labels zarpa last set on the seed user `email`, if any.
+    pub fn applied_labels(&self, email: &str) -> Option<Vec<String>> {
+        self.doc.users.iter().find(|u| u.email == email).and_then(|u| u.labels.clone())
+    }
+
+    /// Records that `labels` were set on the seed user `email` (already
+    /// recorded as a login) and writes the file at once.
+    pub fn set_applied_labels(&mut self, email: &str, labels: &[String]) -> anyhow::Result<()> {
+        let u = self
+            .doc
+            .users
+            .iter_mut()
+            .find(|u| u.email == email)
+            .ok_or_else(|| anyhow::anyhow!("no recorded login for {email}"))?;
+        u.labels = Some(labels.to_vec());
         self.save()
     }
 
