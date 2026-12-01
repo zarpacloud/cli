@@ -63,7 +63,10 @@ Run `zarpa <command> --help` for every flag.
 6. Loads the demo data: seed users, then seed teams and their memberships,
    then documents. In documents, `@now[±<n>(d|h|m)]` and
    `@today[±<n>d][@HH:MM]` (UTC day grid) become dates at load time, and
-   `$createdAt`/`$updatedAt` are kept as given.
+   `$createdAt`/`$updatedAt` are kept as given. Any string that starts with
+   `@today` must be a valid token, so literal text such as "@today's menu"
+   cannot be seeded. A seed user that already existed, and that this folder
+   did not create, is not added to its seed teams (a warning says so).
 7. Mints the app's server key.
 8. Writes `.env.local`.
 9. Runs `npm install`, with every `ZARPA_*` variable removed from its
@@ -118,7 +121,8 @@ commit either of them.
 `init` mints `ZARPA_API_KEY` with exactly the scopes the template's
 `serverKey.scopes` lists: data (`documents.*`, `rows.*`, `files.*`) and,
 only when the template asks for them, `teams.*`. Never schema, users,
-sessions or buckets. The key is minted through your agent token, within
+sessions or buckets. A teams key adds only existing project users to a
+team (it cannot create users), and it shows members' names and emails. The key is minted through your agent token, within
 your role, and **the key is bound to that token**. Revoking the token (routine
 rotation: tokens last at most 90 days), removing its member, or demoting
 that member below developer deletes the key, and an app that uses it stops working. For

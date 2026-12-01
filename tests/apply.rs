@@ -620,6 +620,41 @@ fn seed_creates_teams_then_memberships_idempotently() {
     assert_eq!(report.memberships_existed, 1);
 }
 
+/// Review m1: a seed user whose account this folder did not create (409 with
+/// no confirmed password on record) is never given its seed team roles.
+#[test]
+fn seed_memberships_skip_users_this_folder_did_not_create() {
+    let m = notas_with_team();
+    let seed = load_seed(&notas_dir(), &m, datetime!(2026-11-30 12:00:00 UTC)).unwrap();
+    let seed = SeedSet { documents: vec![], ..seed };
+    for confirmed_before in [None, Some(false)] {
+        let server = MockServer::start();
+        mock_mint(&server);
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/users");
+            then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+        });
+        let team = server.mock(|when, then| {
+            when.method(POST).path("/v1/teams");
+            then.status(201).json_body(json!({}));
+        });
+        let member = server.mock(|when, then| {
+            when.method(POST).path("/v1/teams/acme/memberships");
+            then.status(201).json_body(json!({}));
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let mut creds = Credentials::open(tmp.path()).unwrap();
+        if let Some(confirmed) = confirmed_before {
+            creds.set("demo@example.com", &Secret::new("recordedPassword1234"), confirmed).unwrap();
+        }
+        let report = apply_seed(&seed, "main", &api(&server), &mut creds).unwrap();
+        assert_eq!(report.memberships_skipped, [("acme".to_string(), "demo".to_string())], "{confirmed_before:?}");
+        assert_eq!((report.memberships_new, report.memberships_existed), (0, 0));
+        team.assert_calls(1);
+        member.assert_calls(0);
+    }
+}
+
 #[test]
 fn seed_team_errors_stop_the_load() {
     let m = notas_with_team();

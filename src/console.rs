@@ -131,7 +131,8 @@ impl ConsoleApi {
     }
 
     /// `POST /projects/{id}/keys`: a runtime key for the app's server
-    /// (scopes within documents/rows/files read/write, 1-365 days). The
+    /// (scopes within documents/rows/files read/write, plus teams read/write
+    /// only when the manifest's `serverKey.scopes` declares them; 1-365 days). The
     /// engine binds it to this token: revoking the token deletes it, and a
     /// token holds at most 20 live runtime keys (`429 agent_key_limit_exceeded`).
     pub fn create_runtime_key(

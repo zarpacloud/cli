@@ -413,6 +413,16 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
         )
     }
     .map_err(io)?;
+    for (team, user) in &report.memberships_skipped {
+        writeln!(
+            err,
+            "warning: seed user {} was not added to team {}: that user already existed and this folder \
+             did not create it, so it may belong to someone else",
+            term::line(user),
+            term::line(team)
+        )
+        .map_err(io)?;
+    }
 
     // 8. The app's server key (the manifest's data/teams scopes, bound to this agent token).
     // A key an earlier run already wrote to .env.local is kept, not minted

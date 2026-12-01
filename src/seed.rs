@@ -65,6 +65,12 @@ pub struct SeedReport {
     pub memberships_new: usize,
     /// Memberships that were already there; their roles were not changed.
     pub memberships_existed: usize,
+    /// `(team id, user id)` memberships **not** added: the user already
+    /// existed and this folder cannot vouch that it created that account
+    /// (`users_existed` / `users_unconfirmed`). User ids are chosen at
+    /// sign-up, so someone else may hold that id; seed roles such as
+    /// `owner` must never go to them.
+    pub memberships_skipped: Vec<(String, String)>,
     pub docs_new: usize,
     pub docs_existed: usize,
 }
@@ -273,6 +279,8 @@ pub fn generate_password() -> Secret {
 /// failed halfway resumes with the same logins.
 pub fn apply_seed(seed: &SeedSet, db: &str, api: &ProjectApi, creds: &mut Credentials) -> anyhow::Result<SeedReport> {
     let mut report = SeedReport::default();
+    // Seed user ids whose account this folder created (now or in an earlier run).
+    let mut vouched: Vec<&str> = Vec::new();
     for u in &seed.users {
         let stored = creds.get(&u.email);
         let password = match &stored {
@@ -287,9 +295,13 @@ pub fn apply_seed(seed: &SeedSet, db: &str, api: &ProjectApi, creds: &mut Creden
             Created::New => {
                 creds.set(&u.email, &password, true)?;
                 report.users_created.push((u.email.clone(), password));
+                vouched.push(&u.id);
             }
             Created::Existed => match stored {
-                Some(s) if s.confirmed => report.users_known.push((u.email.clone(), password)),
+                Some(s) if s.confirmed => {
+                    report.users_known.push((u.email.clone(), password));
+                    vouched.push(&u.id);
+                }
                 Some(_) => report.users_unconfirmed.push(u.email.clone()),
                 None => report.users_existed.push(u.email.clone()),
             },
@@ -301,6 +313,10 @@ pub fn apply_seed(seed: &SeedSet, db: &str, api: &ProjectApi, creds: &mut Creden
             Created::Existed => report.teams_existed += 1,
         }
         for m in &t.members {
+            if !vouched.contains(&m.user_id.as_str()) {
+                report.memberships_skipped.push((t.id.clone(), m.user_id.clone()));
+                continue;
+            }
             let what = || format!("adding seed user {} to team {}", m.user_id, t.id);
             match api.create_membership(&t.id, m).with_context(what)? {
                 Created::New => report.memberships_new += 1,
