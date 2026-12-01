@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/OmeniusCorp/zarpa-cli/raw/main/schema/zarpa.schema.json",
+  "$id": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
   "title": "Zarpa template manifest (zarpa.json)",
   "description": "What a Zarpa template needs: capabilities, database schema, buckets, functions, environment and seed data. Cross-field rules (unique ids, index attributes, public roles, PII, capability requirements) are checked by `zarpa validate`.",
   "type": "object",

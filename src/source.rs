@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 /// The public template collection.
-pub const DEFAULT_SOURCE: &str = "https://codeload.github.com/OmeniusCorp/zarpa-templates/tar.gz/refs/heads/main";
+pub const DEFAULT_SOURCE: &str = "https://codeload.github.com/zarpacloud/templates/tar.gz/refs/heads/main";
 /// Environment variable overriding [`DEFAULT_SOURCE`].
 pub const SOURCE_ENV: &str = "ZARPA_TEMPLATES_SOURCE";
 /// Largest archive download.

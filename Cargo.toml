@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.94"
 license = "MIT"
 description = "Command-line tool for Zarpa templates and projects"
-repository = "https://github.com/OmeniusCorp/zarpa-cli"
+repository = "https://github.com/zarpacloud/cli"
 publish = false
 
 [lib]
