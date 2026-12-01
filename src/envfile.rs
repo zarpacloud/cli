@@ -440,6 +440,26 @@ pub fn write_env_local(dir: &Path, vars: &[EnvEntry]) -> anyhow::Result<()> {
     replace_file(dir, ENV_LOCAL, text.as_bytes(), 0o600)
 }
 
+/// Name prefixes that frameworks ship to every browser (Next.js, Vite,
+/// SvelteKit/Astro, Expo).
+pub const PUBLIC_PREFIXES: [&str; 4] = ["NEXT_PUBLIC_", "VITE_", "PUBLIC_", "EXPO_PUBLIC_"];
+
+/// Whether a `.env.local` line `name=value` puts a secret key (`zk_`) or an
+/// agent token (`zat_`) into a variable that reaches the browser. Reads the
+/// line the way dotenv tools do: a leading `export `, surrounding single or
+/// double quotes and spaces do not hide it, and the key may sit anywhere in
+/// the value (a publishable `zpk_` key never matches).
+pub fn public_secret(name: &str, value: &str) -> bool {
+    let name = name.trim();
+    let name = name.strip_prefix("export").filter(|r| r.starts_with([' ', '\t'])).map(str::trim_start).unwrap_or(name);
+    if !PUBLIC_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        return false;
+    }
+    let v = value.trim();
+    let v = ['"', '\''].iter().find_map(|q| v.strip_prefix(*q).and_then(|x| x.strip_suffix(*q))).unwrap_or(v);
+    v.contains("zk_") || v.contains("zat_")
+}
+
 /// Reads `NAME=value` pairs back from a `.env.local` zarpa wrote.
 pub fn read_env_local(dir: &Path) -> anyhow::Result<Vec<(String, String)>> {
     let path = dir.join(ENV_LOCAL);

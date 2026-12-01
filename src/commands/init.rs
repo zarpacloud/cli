@@ -459,10 +459,10 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
 
     // 9. .env.local (0600, git-ignored).
     let vars = env_entries(c, server_key.as_ref(), client_key.as_deref(), &report, &existing, err).map_err(io)?;
-    if let Some(bad) = vars.iter().find(|v| v.name.starts_with("NEXT_PUBLIC_") && v.value.trim().starts_with("zk_")) {
+    if let Some(bad) = vars.iter().find(|v| crate::envfile::public_secret(&v.name, &v.value)) {
         return Err(runtime(format!(
-            "{} holds a secret key (zk_…), and NEXT_PUBLIC_ variables ship to every browser. \
-             Move it to a server-only variable (no NEXT_PUBLIC_ prefix) in .env.local, then run zarpa init --resume",
+            "{} holds a secret key (zk_…) or agent token (zat_…), and public variables (NEXT_PUBLIC_, VITE_, PUBLIC_, \
+             EXPO_PUBLIC_) ship to every browser. Move it to a server-only variable in .env.local, then run zarpa init --resume",
             term::line(&bad.name)
         )));
     }

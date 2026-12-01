@@ -629,6 +629,31 @@ fn capabilities_missing_lists_unknown() {
     assert!(caps.missing(&["auth".into(), "storage".into()]).is_empty());
 }
 
+#[test]
+fn public_secret_reads_lines_like_dotenv() {
+    use zarpa_cli::envfile::public_secret;
+    let k = format!("zk_{}", "a1".repeat(24));
+    for (name, value) in [
+        ("NEXT_PUBLIC_A", k.clone()),
+        ("export NEXT_PUBLIC_A", k.clone()),
+        ("NEXT_PUBLIC_A", format!("\"{k}\"")),
+        ("NEXT_PUBLIC_A", format!(" '{k}' ")),
+        ("VITE_A", k.clone()),
+        ("PUBLIC_A", format!("prefix-{k}")),
+        ("EXPO_PUBLIC_A", format!("zat_{}", "b2".repeat(24))),
+    ] {
+        assert!(public_secret(name, &value), "{name}={value}");
+    }
+    for (name, value) in [
+        ("ZARPA_API_KEY", k.clone()),
+        ("NEXT_PUBLIC_ZARPA_CLIENT_KEY", "zpk_abcdefghij0123456789klmnopqrst0123456789".to_string()),
+        ("exportNEXT_PUBLIC_A", k.clone()),
+        ("NEXT_PUBLIC_A", "plain".to_string()),
+    ] {
+        assert!(!public_secret(name, &value), "{name}={value}");
+    }
+}
+
 // ---- zarpa init --------------------------------------------------------------
 
 mod init_cmd {
@@ -1118,6 +1143,44 @@ mod init_cmd {
             !dir.join(".env.local").exists()
                 || read_env_local(&dir).unwrap().iter().all(|(n, _)| n != "NEXT_PUBLIC_ZARPA_CLIENT_KEY")
         );
+    }
+
+    /// Review M5: a secret the user kept in a public variable stops
+    /// `--resume`, however the line is written.
+    #[test]
+    fn resume_refuses_a_kept_secret_in_a_public_variable() {
+        let server = MockServer::start();
+        mock_caps(&server);
+        mock_console(&server);
+        mock_rest(&server);
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123/client-keys");
+            then.status(200).json_body(json!([key_json("notas-web", CLIENT_KEY, false)]));
+        });
+        // The resume looks the project up first.
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123");
+            then.status(200).json_body(json!({"id": "notas-abc123", "orgId": "org-1", "name": "Notes"}));
+        });
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, out, err) = run_init(&args(&dir, &fixtures()), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        let leaked = format!("zk_{}", "q9w8e7r6t5y4u3i2o1p0a9s8d7f6g5h4j3k2l1z0x9c8v7b6");
+        let path = dir.join(".env.local");
+        let original = std::fs::read_to_string(&path).unwrap();
+        for line in [
+            format!("export NEXT_PUBLIC_ADMIN=\"{leaked}\""),
+            format!("VITE_ADMIN='{leaked}'"),
+            format!("NEXT_PUBLIC_URL=https://x.example/?k={leaked}"),
+        ] {
+            std::fs::write(&path, format!("{original}{line}\n")).unwrap();
+            let resume = InitArgs { resume: true, source: None, ..args(&dir, &fixtures()) };
+            let (code, out, err) = run_init(&resume, env(&server));
+            assert_eq!(code, exit::RUNTIME, "{line}: {out}\n{err}");
+            assert!(err.contains("server-only variable"), "{err}");
+            assert!(!err.contains(&leaked) && !out.contains(&leaked), "never printed");
+        }
     }
 }
 
