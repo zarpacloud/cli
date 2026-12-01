@@ -454,12 +454,37 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
         (None, _) => None,
     };
 
+    // 8b. The app's publishable key (engine gap 8, task C5).
+    let client_key = publishable_key(c, err)?;
+
     // 9. .env.local (0600, git-ignored).
-    let vars = env_entries(c, server_key.as_ref(), &report, &existing, err).map_err(io)?;
+    let vars = env_entries(c, server_key.as_ref(), client_key.as_deref(), &report, &existing, err).map_err(io)?;
+    if let Some(bad) = vars.iter().find(|v| v.name.starts_with("NEXT_PUBLIC_") && v.value.trim().starts_with("zk_")) {
+        return Err(runtime(format!(
+            "{} holds a secret key (zk_…), and NEXT_PUBLIC_ variables ship to every browser. \
+             Move it to a server-only variable (no NEXT_PUBLIC_ prefix) in .env.local, then run zarpa init --resume",
+            term::line(&bad.name)
+        )));
+    }
     write_env_local(c.dest, &vars).map_err(|e| runtime_chain(&e))?;
     writeln!(out, "wrote .env.local (keys and the demo login stay there; never commit it)").map_err(io)?;
     if server_key.is_some() {
         writeln!(out, "{SERVER_KEY_NOTE}").map_err(io)?;
+    }
+    // 9b. The template wants the key required: only now that the app has it.
+    if m.client_key.as_ref().is_some_and(|k| k.required) {
+        if client_key.is_some() {
+            c.console.require_client_key(c.project, true).map_err(runtime)?;
+            writeln!(out, "requireClientKey on: requests without NEXT_PUBLIC_ZARPA_CLIENT_KEY are refused")
+                .map_err(io)?;
+        } else {
+            writeln!(
+                err,
+                "warning: this template asks for a required publishable key, but the engine has none; \
+                 the project accepts requests without one"
+            )
+            .map_err(io)?;
+        }
     }
 
     // 10. Dependencies.
@@ -481,10 +506,31 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     Ok(exit::OK)
 }
 
+/// The app's publishable key: the live one an earlier run of this init
+/// made (same name), else a new one. `None`, with a warning, on an engine
+/// without publishable keys (before gap 8): the app then works as before.
+fn publishable_key(c: &Ctx<'_>, err: &mut dyn Write) -> Result<Option<String>, Failure> {
+    let name = format!("{}-web", c.m.id);
+    let Some(keys) = c.console.client_keys(c.project).map_err(runtime)? else {
+        writeln!(
+            err,
+            "warning: this engine has no publishable keys (zpk_) yet, so NEXT_PUBLIC_ZARPA_CLIENT_KEY is not written; \
+             after the engine is updated, run zarpa init --resume to add it"
+        )
+        .map_err(runtime)?;
+        return Ok(None);
+    };
+    if let Some(k) = keys.iter().find(|k| k.name == name && k.enabled && !k.replaced) {
+        return Ok(Some(k.key.clone()));
+    }
+    Ok(Some(c.console.create_client_key(c.project, &name).map_err(runtime)?.key))
+}
+
 /// The `.env.local` lines, in the documented order.
 fn env_entries(
     c: &Ctx<'_>,
     server_key: Option<&Secret>,
+    client_key: Option<&str>,
     report: &SeedReport,
     existing: &[(String, String)],
     err: &mut dyn Write,
@@ -497,6 +543,10 @@ fn env_entries(
         plain("NEXT_PUBLIC_ZARPA_PROJECT", c.project.to_string()),
         plain("NEXT_PUBLIC_ZARPA_DATABASE", m.database.id.clone()),
     ];
+    // Public by design: a publishable key only identifies the app.
+    if let Some(k) = client_key {
+        vars.push(plain("NEXT_PUBLIC_ZARPA_CLIENT_KEY", k.to_string()));
+    }
     if let Some(k) = server_key {
         vars.push(secret("ZARPA_API_KEY", k.expose().to_string()));
     }

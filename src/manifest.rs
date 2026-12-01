@@ -36,10 +36,11 @@ pub const RUNTIME_SCOPES: [&str; 8] = [
 ];
 
 /// Variables `zarpa init` writes itself; a template cannot redefine them.
-pub const BUILTIN_ENV: [&str; 6] = [
+pub const BUILTIN_ENV: [&str; 7] = [
     "NEXT_PUBLIC_ZARPA_ENDPOINT",
     "NEXT_PUBLIC_ZARPA_PROJECT",
     "NEXT_PUBLIC_ZARPA_DATABASE",
+    "NEXT_PUBLIC_ZARPA_CLIENT_KEY",
     "ZARPA_API_KEY",
     "ZARPA_DEMO_EMAIL",
     "ZARPA_DEMO_PASSWORD",
@@ -340,6 +341,16 @@ pub struct ServerKey {
     pub scopes: Vec<String>,
 }
 
+/// The app's publishable key (engine gap 8). `zarpa init` always makes one
+/// when the engine offers them; `required` also turns the project's
+/// `requireClientKey` on, once the app has its key.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientKeyDecl {
+    #[serde(default)]
+    pub required: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnvVar {
@@ -432,6 +443,8 @@ pub struct Manifest {
     pub functions: Vec<Function>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_key: Option<ServerKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_key: Option<ClientKeyDecl>,
     #[serde(default)]
     pub env: Vec<EnvVar>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

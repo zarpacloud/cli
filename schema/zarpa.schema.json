@@ -47,6 +47,14 @@
         "scopes": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
       }
     },
+    "clientKey": {
+      "description": "The app's publishable key (zpk_, public: it only identifies the app). zarpa init writes it to NEXT_PUBLIC_ZARPA_CLIENT_KEY; with required, the project then refuses guest and user requests without it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": { "type": "boolean", "default": false }
+      }
+    },
     "env": { "type": "array", "default": [], "items": { "$ref": "#/$defs/envVar" } },
     "seed": {
       "type": "object",

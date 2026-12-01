@@ -48,6 +48,18 @@ pub struct Finding {
     pub fix: Text,
 }
 
+/// A publishable key (`zpk_`, engine gap 8). Public by design: it ships
+/// in the app and only identifies it; it never authenticates anybody.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientKey {
+    pub id: String,
+    pub name: String,
+    pub key: String,
+    pub enabled: bool,
+    /// Set when the key was rotated (it dies after its grace window).
+    pub replaced: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DoctorReport {
     pub findings: Vec<Finding>,
@@ -154,11 +166,52 @@ impl ConsoleApi {
         Ok(Secret::new(http::str_field(&v, "/secret")?))
     }
 
+    /// `GET /projects/{id}/client-keys`: the project's publishable keys, or
+    /// `None` when the engine has no such route (`404`, an engine from
+    /// before gap 8; the project itself was just reached).
+    pub fn client_keys(&self, project: &str) -> Result<Option<Vec<ClientKey>>, ApiError> {
+        let v = match self.call(Method::GET, &format!("/projects/{}/client-keys", seg(project)?), None) {
+            Ok(v) => v,
+            Err(e) if e.status == 404 => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let items = v.as_array().ok_or_else(|| ApiError::unexpected("client-keys answer is not a list"))?;
+        items.iter().map(client_key_of).collect::<Result<Vec<_>, _>>().map(Some)
+    }
+
+    /// `POST /projects/{id}/client-keys {name}` (developer+, scope `write`).
+    pub fn create_client_key(&self, project: &str, name: &str) -> Result<ClientKey, ApiError> {
+        let path = format!("/projects/{}/client-keys", seg(project)?);
+        client_key_of(&self.call(Method::POST, &path, Some(&json!({"name": name})))?)
+    }
+
+    /// `PATCH /projects/{id} {requireClientKey}` (admin+): guest and user
+    /// requests then need a publishable key.
+    pub fn require_client_key(&self, project: &str, on: bool) -> Result<(), ApiError> {
+        self.call(Method::PATCH, &format!("/projects/{}", seg(project)?), Some(&json!({"requireClientKey": on})))
+            .map(|_| ())
+    }
+
     /// `GET /projects/{id}/doctor`: every finding for the project.
     pub fn doctor(&self, project: &str) -> Result<DoctorReport, ApiError> {
         let v = self.call(Method::GET, &format!("/projects/{}/doctor", seg(project)?), None)?;
         serde_json::from_value(v).map_err(|e| ApiError::unexpected(format!("doctor answer: {e}")))
     }
+}
+
+fn client_key_of(v: &Value) -> Result<ClientKey, ApiError> {
+    let key = http::str_field(v, "/key")?;
+    // Only a publishable key may ever land in a public variable.
+    if !key.starts_with("zpk_") {
+        return Err(ApiError::unexpected("the engine answered a client key that is not a publishable (zpk_) key"));
+    }
+    Ok(ClientKey {
+        id: http::str_field(v, "/id")?,
+        name: http::str_field(v, "/name")?,
+        key,
+        enabled: v["enabled"].as_bool().unwrap_or(false),
+        replaced: v.get("replacedBy").is_some_and(|r| !r.is_null()),
+    })
 }
 
 pub(crate) fn seg(s: &str) -> Result<String, ApiError> {

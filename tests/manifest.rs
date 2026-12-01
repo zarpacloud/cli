@@ -84,6 +84,7 @@ fn constants_match_the_contract() {
             "NEXT_PUBLIC_ZARPA_ENDPOINT",
             "NEXT_PUBLIC_ZARPA_PROJECT",
             "NEXT_PUBLIC_ZARPA_DATABASE",
+            "NEXT_PUBLIC_ZARPA_CLIENT_KEY",
             "ZARPA_API_KEY",
             "ZARPA_DEMO_EMAIL",
             "ZARPA_DEMO_PASSWORD"
