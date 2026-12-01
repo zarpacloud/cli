@@ -6,9 +6,11 @@
 //! on the server; the bridge adds two that need the local disk:
 //!
 //! - `deploy_dir`: deploys a function from a folder under the directory the
-//!   bridge started in (no `..`, no absolute path, no symlink leading out),
-//!   after the key scan of `doctor` finds no key there; it becomes the
-//!   server's `fn op=deploy` with the files inline.
+//!   bridge started in (no `..`, no absolute path, no symlink leading out).
+//!   It never takes `.zarpa/` (credentials, state), `.env*`, `.git` or
+//!   `node_modules`, and the key scan reads exactly the files it uploads:
+//!   one key in any of them blocks the upload. The files become the
+//!   server's `fn op=deploy`, inline.
 //! - `doctor_local`: that key scan alone.
 //!
 //! Rules: the token comes only from `ZARPA_TOKEN` and is never written to
@@ -255,13 +257,13 @@ impl Bridge<'_> {
                 );
             }
         };
-        let scan = localscan::scan(&dir, localscan::MAX_SCANNED_FILES);
-        let findings: Vec<Value> = scan
-            .findings
-            .iter()
-            .map(|f| json!({"path": f.path.display().to_string(), "line": f.line, "publicEnv": f.public_env}))
-            .collect();
         if name == DOCTOR_LOCAL {
+            let scan = localscan::scan(&dir, localscan::MAX_SCANNED_FILES);
+            let findings: Vec<Value> = scan
+                .findings
+                .iter()
+                .map(|f| json!({"path": f.path.display().to_string(), "line": f.line, "publicEnv": f.public_env}))
+                .collect();
             let text = json!({"n": findings.len(), "f": findings, "truncated": scan.truncated}).to_string();
             let mut result = json!({"content": [{"type": "text", "text": text}]});
             if modern {
@@ -269,23 +271,28 @@ impl Bridge<'_> {
             }
             return json!({"jsonrpc": "2.0", "id": id, "result": result});
         }
-        if !findings.is_empty() || scan.truncated {
-            let first = findings
-                .first()
-                .map(|f| format!(" ({}:{})", f["path"].as_str().unwrap_or(""), f["line"]))
-                .unwrap_or_default();
-            return tool_error(
-                id,
-                modern,
-                "key_in_files",
-                &format!("Upload blocked: {} Zarpa key(s) in the folder{first}.", findings.len()),
-                "Remove the key from the files (keep it in .env.local or a function variable), then deploy again.",
-            );
-        }
         let files = match read_files(&dir) {
             Ok(f) => f,
             Err(m) => return tool_error(id, modern, "invalid_arg", &m, "Deploy a smaller folder of text files."),
         };
+        // The scan reads exactly the files about to be uploaded, so the
+        // two can never disagree on what leaves this machine.
+        let found: Vec<String> = files
+            .iter()
+            .flat_map(|(path, text)| {
+                let lines = localscan::key_lines(text.as_str().unwrap_or_default().as_bytes());
+                lines.into_iter().map(move |l| format!("{path}:{l}"))
+            })
+            .collect();
+        if !found.is_empty() {
+            return tool_error(
+                id,
+                modern,
+                "key_in_files",
+                &format!("Upload blocked: {} Zarpa key(s) in the files ({}).", found.len(), found[0]),
+                "Remove the key from the files (keep it in .env.local or a function variable), then deploy again.",
+            );
+        }
         let mut a = Map::new();
         a.insert("op".into(), json!("deploy"));
         for k in ["project", "id", "runtime", "entry", "commands"] {
@@ -321,8 +328,9 @@ impl Bridge<'_> {
     }
 }
 
-/// The folder's files as `{path: text}`: no `.git`, `node_modules` or
-/// `.env*` files, no symlinks; text only; at most 50 files and 256 KiB.
+/// The folder's files as `{path: text}`: never `.zarpa/` (credentials and
+/// project state), `.env*`, `.git` or `node_modules`; no symlinks; text
+/// only; at most 50 files and 256 KiB.
 fn read_files(dir: &Path) -> Result<Map<String, Value>, String> {
     let mut out = Map::new();
     let mut total = 0u64;
@@ -332,7 +340,7 @@ fn read_files(dir: &Path) -> Result<Map<String, Value>, String> {
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let name = e.file_name().to_string_lossy().to_string();
-            if name == ".git" || name == "node_modules" || name.starts_with(".env") {
+            if name == ".git" || name == "node_modules" || name == ".zarpa" || name.starts_with(".env") {
                 continue;
             }
             let meta = std::fs::symlink_metadata(e.path()).map_err(|e| e.to_string())?;

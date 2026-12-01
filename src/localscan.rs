@@ -67,6 +67,19 @@ fn private_zarpa_file(rel: &Path, path: &Path) -> bool {
     named && crate::envfile::Credentials::is_private_file(path)
 }
 
+/// The 1-based lines of `bytes` that hold a real key or token, wherever
+/// they are (no `.env*.local` exception): what `zarpa mcp`'s `deploy_dir`
+/// checks in every file it is about to upload.
+pub fn key_lines(bytes: &[u8]) -> Vec<usize> {
+    KEY_RE
+        .captures_iter(bytes)
+        .filter_map(|caps| {
+            let (m, body) = (caps.get(0)?, caps.get(2)?);
+            real_key(body.as_bytes()).then(|| bytes[..m.start()].iter().filter(|b| **b == b'\n').count() + 1)
+        })
+        .collect()
+}
+
 fn real_key(body: &[u8]) -> bool {
     body.iter().collect::<BTreeSet<_>>().len() >= MIN_DISTINCT
 }

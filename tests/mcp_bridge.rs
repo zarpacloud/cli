@@ -296,3 +296,64 @@ fn stdout_carries_only_json_rpc() {
     assert_eq!((v["id"].as_i64(), v["error"]["code"].as_i64()), (Some(9), Some(-32603)));
     assert!(String::from_utf8(err).unwrap().contains("cannot reach"));
 }
+
+/// Review B1: `.zarpa/` (the server key and seed logins of
+/// `credentials.json`, the project state) and `.env*` never leave with
+/// `deploy_dir`, and the scan reads exactly what is uploaded.
+#[test]
+fn deploy_dir_never_uploads_credentials() {
+    let server = MockServer::start();
+    let dir = tempfile::tempdir().unwrap();
+    let key = format!("zk_{}", "m3n4b5v6c7x8".repeat(4));
+    std::fs::create_dir_all(dir.path().join(".zarpa")).unwrap();
+    let creds = dir.path().join(".zarpa/credentials.json");
+    std::fs::write(
+        &creds,
+        json!({"serverKey": key, "seed": [{"email": "a@b.c", "password": "seed-pass-123"}]}).to_string(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&creds, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    std::fs::write(dir.path().join(".zarpa/project.json"), "{}").unwrap();
+    std::fs::write(dir.path().join(".env.local"), format!("ZARPA_KEY={key}\n")).unwrap();
+    std::fs::write(dir.path().join("index.js"), "export default () => 'ok';\n").unwrap();
+    let clean = server.mock(|when, then| {
+        when.method(POST)
+            .path("/v1/zarpa/mcp")
+            .header("mcp-name", "fn")
+            .body_includes("index.js")
+            .body_excludes(".zarpa")
+            .body_excludes("credentials")
+            .body_excludes(".env")
+            .body_excludes(key.as_str())
+            .body_excludes("seed-pass-123");
+        then.status(200).json_body(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "{\"id\":\"f\"}"}]}}),
+        );
+    });
+    let calls = [
+        modern_call(1, "deploy_dir", json!({"project": "p", "id": "f", "dir": "."})),
+        modern_call(2, "doctor_local", json!({})),
+    ];
+    let (out, err) = bridge(Some(&server), true, dir.path(), &calls);
+    clean.assert_calls(1);
+    let (deployed, failed) = tool_text(&out[0]);
+    assert!(!failed && deployed["id"] == "f", "{deployed}");
+    // doctor_local agrees: the private credentials file is where the key belongs.
+    assert_eq!(tool_text(&out[1]).0["n"], 0, "{}", out[1]);
+    assert!(!out.join("").contains(&key) && !err.contains(&key));
+
+    // A key in a file that is uploaded: both block it, and nothing is sent.
+    std::fs::write(dir.path().join("config.js"), format!("export const k = '{key}';\n")).unwrap();
+    let (out, _) = bridge(Some(&server), true, dir.path(), &calls);
+    clean.assert_calls(1);
+    let (blocked, failed) = tool_text(&out[0]);
+    assert!(
+        failed && blocked["err"] == "key_in_files" && blocked["msg"].as_str().unwrap().contains("config.js:1"),
+        "{blocked}"
+    );
+    assert_eq!(tool_text(&out[1]).0["n"], 1, "{}", out[1]);
+}
