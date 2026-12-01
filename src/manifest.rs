@@ -20,9 +20,20 @@ use std::sync::LazyLock;
 /// The manifest JSON Schema, also published for editors.
 pub const SCHEMA: &str = include_str!("../schema/zarpa.schema.json");
 
-/// Scopes a template's server key may hold: data only, never schema or admin.
-pub const RUNTIME_SCOPES: [&str; 6] =
-    ["documents.read", "documents.write", "rows.read", "rows.write", "files.read", "files.write"];
+/// Scopes a template's server key may hold: data and teams, never schema,
+/// users, sessions or buckets. The engine grants an agent-minted key the
+/// teams scopes only when asked (ruling P2-C2), and `zarpa init` asks only
+/// for the scopes the manifest lists here.
+pub const RUNTIME_SCOPES: [&str; 8] = [
+    "documents.read",
+    "documents.write",
+    "rows.read",
+    "rows.write",
+    "files.read",
+    "files.write",
+    "teams.read",
+    "teams.write",
+];
 
 /// Variables `zarpa init` writes itself; a template cannot redefine them.
 pub const BUILTIN_ENV: [&str; 6] = [
@@ -348,11 +359,32 @@ pub struct SeedUser {
     pub email: String,
 }
 
+/// A seed user's place in a seed team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SeedMember {
+    /// One of `seed.users[].id`.
+    pub user_id: String,
+    pub roles: Vec<String>,
+}
+
+/// A team `zarpa init` creates after the seed users, with their memberships
+/// (confirmed at once: they are created with the project key).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeedTeam {
+    pub id: String,
+    pub name: String,
+    pub members: Vec<SeedMember>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Seed {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub users: Vec<SeedUser>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teams: Vec<SeedTeam>,
     /// Folder inside the template with the documents to load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub documents_dir: Option<String>,
@@ -749,6 +781,12 @@ fn check_requires(m: &Manifest, out: &mut Vec<Issue>) {
         (!m.functions.is_empty(), Capability::Functions, "functions are declared"),
         (m.functions.iter().any(|f| f.schedule.is_some()), Capability::Cron, "a function has a schedule"),
         (m.seed.as_ref().is_some_and(|s| !s.users.is_empty()), Capability::Auth, "seed users are declared"),
+        (m.seed.as_ref().is_some_and(|s| !s.teams.is_empty()), Capability::Auth, "seed teams are declared"),
+        (
+            m.server_key.as_ref().is_some_and(|k| k.scopes.iter().any(|s| s.starts_with("teams."))),
+            Capability::Auth,
+            "the server key asks for teams scopes",
+        ),
     ];
     for (declared, cap, why) in needs {
         if declared && !m.requires(cap) {
@@ -869,6 +907,30 @@ fn check_seed(m: &Manifest, out: &mut Vec<Issue>) {
                     u.email
                 ),
             ));
+        }
+    }
+    let mut team_ids = HashSet::new();
+    for (ti, t) in seed.teams.iter().enumerate() {
+        let at = format!("/seed/teams/{ti}");
+        unique(&mut team_ids, "seed team id", &t.id, format!("{at}/id"), out);
+        let mut members = HashSet::new();
+        for (mi, member) in t.members.iter().enumerate() {
+            let m_at = format!("{at}/members/{mi}/userId");
+            // Case-sensitive, like the engine's user ids.
+            if !seed.users.iter().any(|u| u.id == member.user_id) {
+                out.push(Issue::new(
+                    m_at.clone(),
+                    format!(
+                        "team \"{}\" member \"{}\" is not one of seed.users; teams can only hold seed users",
+                        t.id, member.user_id
+                    ),
+                ));
+            }
+            // A second entry would be skipped as "already a member" and its
+            // roles silently lost.
+            if !members.insert(member.user_id.as_str()) {
+                out.push(Issue::new(m_at, format!("user \"{}\" is listed twice in team \"{}\"", member.user_id, t.id)));
+            }
         }
     }
     if let Some(dir) = &seed.documents_dir {

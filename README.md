@@ -60,7 +60,10 @@ Run `zarpa <command> --help` for every flag.
 3. Creates the project.
 4. Registers `localhost` as a web platform.
 5. Applies the schema.
-6. Loads the demo data.
+6. Loads the demo data: seed users, then seed teams and their memberships,
+   then documents. In documents, `@now[±<n>(d|h|m)]` and
+   `@today[±<n>d][@HH:MM]` (UTC day grid) become dates at load time, and
+   `$createdAt`/`$updatedAt` are kept as given.
 7. Mints the app's server key.
 8. Writes `.env.local`.
 9. Runs `npm install`, with every `ZARPA_*` variable removed from its
@@ -112,8 +115,11 @@ commit either of them.
 
 ## The app's server key
 
-`init` mints `ZARPA_API_KEY` with data scopes only, through your agent
-token, and **the key is bound to that token**. Revoking the token (routine
+`init` mints `ZARPA_API_KEY` with exactly the scopes the template's
+`serverKey.scopes` lists: data (`documents.*`, `rows.*`, `files.*`) and,
+only when the template asks for them, `teams.*`. Never schema, users,
+sessions or buckets. The key is minted through your agent token, within
+your role, and **the key is bound to that token**. Revoking the token (routine
 rotation: tokens last at most 90 days), removing its member, or demoting
 that member below developer deletes the key, and an app that uses it stops working. For
 production, create a key in the console and put it in your host's

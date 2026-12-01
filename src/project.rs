@@ -1,5 +1,5 @@
 //! The Appwrite-compatible project routes (`/v1/databases`, `/v1/storage`,
-//! `/v1/users`) with a project key in `X-Appwrite-Key`.
+//! `/v1/users`, `/v1/teams`) with a project key in `X-Appwrite-Key`.
 //!
 //! With [`KeySource::Session`] the key is a 15-minute session key minted
 //! through the console on first use. When the engine answers `401
@@ -10,7 +10,9 @@
 use crate::console::{ConsoleApi, seg};
 use crate::endpoint::Endpoint;
 use crate::http::{self, ApiError, Http, Secret};
-use crate::manifest::{AttrType, Attribute, Bucket, Collection, Database, Index, IndexType, Order, SeedUser};
+use crate::manifest::{
+    AttrType, Attribute, Bucket, Collection, Database, Index, IndexType, Order, SeedMember, SeedTeam, SeedUser,
+};
 use reqwest::Method;
 use reqwest::blocking::Response;
 use serde_json::{Map, Value, json};
@@ -257,9 +259,33 @@ impl ProjectApi {
         self.create("/users", &body)
     }
 
+    /// A seed team. `Existed` (`409 team_already_exists`): the team was there
+    /// before; its name is left as it is.
+    pub fn create_team(&self, t: &SeedTeam) -> Result<Created, ApiError> {
+        self.create("/teams", &json!({"teamId": t.id, "name": t.name}))
+    }
+
+    /// A membership of seed user `m.user_id` in team `team`. With a project
+    /// key the engine confirms it at once and sends no invitation. `Existed`
+    /// (`409 membership_already_confirmed`, or `membership_already_exists`
+    /// when a concurrent run won): the user is already a member and its
+    /// roles were **not** changed.
+    pub fn create_membership(&self, team: &str, m: &SeedMember) -> Result<Created, ApiError> {
+        let body = json!({"userId": m.user_id, "roles": m.roles});
+        match self.send(Method::POST, &format!("/teams/{}/memberships", seg(team)?), &[], Some(&body)) {
+            Ok(_) => Ok(Created::New),
+            Err(e) if e.status == 409 && (e.already_exists() || e.kind == "membership_already_confirmed") => {
+                Ok(Created::Existed)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// A seed document: `$id` (a string; default `unique()`) and
-    /// `$permissions` (an array) are taken from the object; every other `$`
-    /// key is dropped; the rest is data. A `$id` of another type is an error,
+    /// `$permissions` (an array) are taken from the object; `$createdAt` and
+    /// `$updatedAt` go into the data, where the engine lets a project key set
+    /// them (demo data that looks its age); every other `$` key is dropped;
+    /// the rest is data. A `$id` of another type is an error,
     /// never `unique()`: re-running the seed would duplicate the document.
     pub fn create_document(&self, db: &str, coll: &str, doc: &Value) -> Result<Created, ApiError> {
         let obj = doc
@@ -274,8 +300,11 @@ impl ProjectApi {
         if obj.get("$permissions").is_some_and(|p| !p.is_array()) {
             return Err(invalid("a seed document's \"$permissions\" must be an array of strings"));
         }
-        let data: Map<String, Value> =
-            obj.iter().filter(|(k, _)| !k.starts_with('$')).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let data: Map<String, Value> = obj
+            .iter()
+            .filter(|(k, _)| !k.starts_with('$') || SEED_DATES.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let mut body = json!({"documentId": id, "data": data});
         if let Some(p) = obj.get("$permissions") {
             body["permissions"] = p.clone();
@@ -283,6 +312,9 @@ impl ProjectApi {
         self.create(&format!("{}/documents", Self::coll_path(db, coll)?), &body)
     }
 }
+
+/// System dates a seed document may carry (a project key may set them).
+pub const SEED_DATES: [&str; 2] = ["$createdAt", "$updatedAt"];
 
 /// `body` plus every `kept` setting; the manifest's own fields win.
 fn with_kept(mut body: Value, kept: &Map<String, Value>) -> Value {

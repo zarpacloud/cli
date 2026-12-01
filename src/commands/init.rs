@@ -389,16 +389,32 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     let seed_set = seed::load_seed(c.dest, m, OffsetDateTime::now_utc()).map_err(|e| runtime_chain(&e))?;
     let mut creds = Credentials::open(c.dest).map_err(|e| runtime_chain(&e))?;
     let report = seed::apply_seed(&seed_set, &m.database.id, &api, &mut creds).map_err(|e| runtime_chain(&e))?;
-    writeln!(
-        out,
-        "seed: {} user(s), {} document(s) created, {} already there",
-        report.users_created.len(),
-        report.docs_new,
-        report.docs_existed + report.users_known.len() + report.users_existed.len() + report.users_unconfirmed.len()
-    )
+    let already = report.docs_existed
+        + report.users_known.len()
+        + report.users_existed.len()
+        + report.users_unconfirmed.len()
+        + report.teams_existed
+        + report.memberships_existed;
+    if seed_set.teams.is_empty() {
+        writeln!(
+            out,
+            "seed: {} user(s), {} document(s) created, {already} already there",
+            report.users_created.len(),
+            report.docs_new,
+        )
+    } else {
+        writeln!(
+            out,
+            "seed: {} user(s), {} team(s), {} membership(s), {} document(s) created, {already} already there",
+            report.users_created.len(),
+            report.teams_new,
+            report.memberships_new,
+            report.docs_new,
+        )
+    }
     .map_err(io)?;
 
-    // 8. The app's server key (data scopes only, bound to this agent token).
+    // 8. The app's server key (the manifest's data/teams scopes, bound to this agent token).
     // A key an earlier run already wrote to .env.local is kept, not minted
     // again: each mint counts toward the token's 20 live keys.
     // The key is recorded in .zarpa/credentials.json, bound to its project,

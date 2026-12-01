@@ -39,7 +39,7 @@
     "buckets": { "type": "array", "default": [], "items": { "$ref": "#/$defs/bucket" } },
     "functions": { "type": "array", "default": [], "items": { "$ref": "#/$defs/function" } },
     "serverKey": {
-      "description": "Runtime key the app's server code uses. Only data scopes are allowed.",
+      "description": "Runtime key the app's server code uses. Only data (documents, rows, files) and teams scopes are allowed.",
       "type": "object",
       "additionalProperties": false,
       "required": ["scopes"],
@@ -53,6 +53,12 @@
       "additionalProperties": false,
       "properties": {
         "users": { "type": "array", "items": { "$ref": "#/$defs/seedUser" } },
+        "teams": {
+          "description": "Teams created after the seed users, each with seed users as confirmed members. Needs \"auth\" in requires.",
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/seedTeam" }
+        },
         "documentsDir": { "$ref": "#/$defs/relativePath" }
       }
     },
@@ -239,6 +245,35 @@
         "id": { "$ref": "#/$defs/customId" },
         "name": { "$ref": "#/$defs/label" },
         "email": { "type": "string", "format": "email", "maxLength": 254 }
+      }
+    },
+    "seedTeam": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "members"],
+      "properties": {
+        "id": { "$ref": "#/$defs/customId" },
+        "name": { "$ref": "#/$defs/label" },
+        "members": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["userId", "roles"],
+            "properties": {
+              "userId": { "$ref": "#/$defs/customId" },
+              "roles": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 10,
+                "uniqueItems": true,
+                "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,32}$" }
+              }
+            }
+          }
+        }
       }
     }
   }

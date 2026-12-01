@@ -67,7 +67,16 @@ fn valid_min_fixture_passes_with_defaults() {
 fn constants_match_the_contract() {
     assert_eq!(
         RUNTIME_SCOPES,
-        ["documents.read", "documents.write", "rows.read", "rows.write", "files.read", "files.write"]
+        [
+            "documents.read",
+            "documents.write",
+            "rows.read",
+            "rows.write",
+            "files.read",
+            "files.write",
+            "teams.read",
+            "teams.write"
+        ]
     );
     assert_eq!(
         BUILTIN_ENV,
@@ -370,6 +379,97 @@ fn server_key_scopes_are_runtime_only() {
     let mut v = load("valid_full.json");
     v["serverKey"] = json!({ "scopes": ["collections.write"] });
     assert_issue(&v, "/serverKey/scopes/0", "collections.write");
+}
+
+#[test]
+fn server_key_accepts_teams_scopes() {
+    let mut v = load("valid_full.json");
+    v["serverKey"] = json!({ "scopes": ["documents.read", "teams.write"] });
+    assert!(validate(&v).is_ok(), "{:?}", validate(&v).err());
+    for bad in ["users.read", "sessions.write", "buckets.read", "teams.delete"] {
+        v["serverKey"] = json!({ "scopes": ["documents.read", bad] });
+        assert_issue(&v, "/serverKey/scopes/1", bad);
+    }
+    // Teams are served by the auth capability.
+    let mut no_auth = load("valid_min.json");
+    no_auth["serverKey"] = json!({ "scopes": ["teams.read"] });
+    assert_issue(&no_auth, "/requires", "teams scopes");
+    no_auth["requires"] = json!(["auth"]);
+    assert!(validate(&no_auth).is_ok(), "{:?}", validate(&no_auth).err());
+}
+
+/// `valid_full.json` with one seed team holding the seed user.
+fn with_team() -> Value {
+    let mut v = load("valid_full.json");
+    let user = v["seed"]["users"][0]["id"].clone();
+    v["seed"]["teams"] = json!([{ "id": "acme", "name": "Acme", "members": [{ "userId": user, "roles": ["owner"] }] }]);
+    v
+}
+
+#[test]
+fn seed_teams_need_auth_and_known_users() {
+    let v = with_team();
+    let m = validate(&v).expect("a team of seed users is valid");
+    let t = &m.seed.as_ref().unwrap().teams[0];
+    assert_eq!((t.id.as_str(), t.members[0].roles.as_slice()), ("acme", &["owner".to_string()][..]));
+
+    let mut no_auth = v.clone();
+    let requires: Vec<Value> =
+        no_auth["requires"].as_array().unwrap().iter().filter(|c| *c != "auth").cloned().collect();
+    no_auth["requires"] = json!(requires);
+    no_auth["seed"]["users"] = json!([]);
+    assert_issue(&no_auth, "/requires", "seed teams are declared");
+
+    let mut ghost = v.clone();
+    ghost["seed"]["teams"][0]["members"][0]["userId"] = json!("ghost");
+    assert_issue(&ghost, "/seed/teams/0/members/0/userId", "ghost");
+
+    let mut twice = v.clone();
+    let member = twice["seed"]["teams"][0]["members"][0].clone();
+    twice["seed"]["teams"][0]["members"].as_array_mut().unwrap().push(member);
+    assert_issue(&twice, "/seed/teams/0/members/1/userId", "twice");
+
+    let mut dup = v.clone();
+    let team = dup["seed"]["teams"][0].clone();
+    let mut other = team.clone();
+    other["id"] = json!("ACME");
+    dup["seed"]["teams"] = json!([team, other]);
+    assert_issue(&dup, "/seed/teams/1/id", "duplicate seed team id");
+}
+
+#[test]
+fn seed_team_shapes_are_bounded() {
+    let cases: [(&str, Value); 7] = [
+        ("/seed/teams/0/id", json!("-bad")),
+        ("/seed/teams/0/name", json!("")),
+        ("/seed/teams/0/members", json!([])),
+        ("/seed/teams/0/members/0/roles", json!([])),
+        ("/seed/teams/0/members/0/roles/0", json!("has space")),
+        ("/seed/teams/0/members/0/roles/0", json!("r".repeat(33))),
+        ("/seed/teams/0/members/0/userId", json!("x".repeat(37))),
+    ];
+    for (path, bad) in cases {
+        let mut v = with_team();
+        let mut target = &mut v;
+        for part in path.trim_start_matches('/').split('/') {
+            target = match part.parse::<usize>() {
+                Ok(i) => &mut target[i],
+                Err(_) => &mut target[part],
+            };
+        }
+        *target = bad.clone();
+        let all = issues(&v);
+        assert!(all.iter().any(|i| i.path.starts_with(path)), "{path} = {bad}: {all:#?}");
+    }
+    let mut many = with_team();
+    let member = many["seed"]["teams"][0]["members"][0].clone();
+    many["seed"]["teams"][0]["members"][0]["roles"] = json!((0..11).map(|i| format!("r{i}")).collect::<Vec<_>>());
+    assert!(!issues(&many).is_empty(), "11 roles");
+    many["seed"]["teams"][0]["members"] = json!(vec![member; 51]);
+    assert!(issues(&many).iter().any(|i| i.path == "/seed/teams/0/members"), "51 members");
+    let mut extra = with_team();
+    extra["seed"]["teams"][0]["members"][0]["email"] = json!("a@example.com");
+    assert!(!issues(&extra).is_empty(), "unknown member field");
 }
 
 #[test]

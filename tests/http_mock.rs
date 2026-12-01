@@ -400,7 +400,8 @@ fn project_api_remints_session_key_once_on_401() {
         then.status(201).json_body(json!({"$id": "d1"}));
     });
     let p = session_project(&server);
-    let doc = json!({"$id": "d1", "$permissions": ["read(\"any\")"], "$createdAt": "x", "slug": "a"});
+    let doc =
+        json!({"$id": "d1", "$permissions": ["read(\"any\")"], "$sequence": "x", "$collectionId": "y", "slug": "a"});
     assert_eq!(p.create_document("main", "links", &doc).unwrap(), Created::New);
     first_mint.assert_calls(1);
     later_mint.assert_calls(1);
