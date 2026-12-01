@@ -18,6 +18,8 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+# The `=?base64?…?=` form of the MCP `Mcp-Name` header (zarpa mcp).
+base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
 # No remote `$ref` resolution: the schema is embedded and self-contained.

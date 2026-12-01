@@ -4,6 +4,7 @@
 pub mod deploy;
 pub mod doctor;
 pub mod init;
+pub mod mcp;
 pub mod templates;
 pub mod validate;
 

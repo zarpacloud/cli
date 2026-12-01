@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use zarpa_cli::commands::{CliEnv, deploy, doctor, init, templates, validate};
+use zarpa_cli::commands::{CliEnv, deploy, doctor, init, mcp, templates, validate};
 use zarpa_cli::locale::Locale;
 
 #[derive(Parser)]
@@ -93,6 +93,16 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// MCP server over stdio for AI agents (Claude Code, Codex, Cursor): forwards every
+    /// message to the engine's MCP endpoint with ZARPA_TOKEN and adds two local tools,
+    /// deploy_dir and doctor_local, that read only below the directory it starts in.
+    Mcp {
+        #[arg(long, help = ENDPOINT_HELP)]
+        endpoint: Option<String>,
+        /// Start directory (default: the current one).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -116,6 +126,11 @@ fn main() -> ExitCode {
             &mut out,
             &mut err,
         ),
+        Command::Mcp { endpoint, dir } => {
+            let stdin = std::io::stdin();
+            let mut input = stdin.lock();
+            mcp::run(&mcp::McpArgs { endpoint, dir }, CliEnv::from_process(), &mut input, &mut out, &mut err)
+        }
         Command::Doctor { dir, project, endpoint, json } => doctor::run(
             &doctor::DoctorArgs { dir, project, endpoint, json },
             CliEnv::from_process(),
