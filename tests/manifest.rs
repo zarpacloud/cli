@@ -438,6 +438,29 @@ fn seed_teams_need_auth_and_known_users() {
 }
 
 #[test]
+fn seed_user_labels_follow_the_engine_rule() {
+    let mut v = load("valid_full.json");
+    v["seed"]["users"][0]["labels"] = json!(["admin", "vip2"]);
+    let m = validate(&v).expect("labels are valid");
+    assert_eq!(m.seed.unwrap().users[0].labels, ["admin", "vip2"]);
+    for (bad, path) in [
+        (json!(["has space"]), "/seed/users/0/labels/0"),
+        (json!(["a-b"]), "/seed/users/0/labels/0"),
+        (json!([""]), "/seed/users/0/labels/0"),
+        (json!(["x".repeat(37)]), "/seed/users/0/labels/0"),
+        (json!(["admin", "admin"]), "/seed/users/0/labels"),
+        (json!((0..21).map(|i| format!("l{i}")).collect::<Vec<_>>()), "/seed/users/0/labels"),
+        (json!("admin"), "/seed/users/0/labels"),
+    ] {
+        v["seed"]["users"][0]["labels"] = bad.clone();
+        let all = issues(&v);
+        assert!(all.iter().any(|i| i.path == path), "{bad}: {all:#?}");
+    }
+    v["seed"]["users"][0]["labels"] = json!((0..20).map(|i| format!("l{i}")).collect::<Vec<_>>());
+    assert!(validate(&v).is_ok(), "20 labels");
+}
+
+#[test]
 fn seed_team_shapes_are_bounded() {
     let cases: [(&str, Value); 7] = [
         ("/seed/teams/0/id", json!("-bad")),

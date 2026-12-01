@@ -71,6 +71,12 @@ pub struct SeedReport {
     /// sign-up, so someone else may hold that id; seed roles such as
     /// `owner` must never go to them.
     pub memberships_skipped: Vec<(String, String)>,
+    /// Seed users whose labels were set (replaced) this run.
+    pub labels_set: usize,
+    /// Ids of seed users with labels that were **not** set, for the same
+    /// reason as `memberships_skipped`: a label such as `admin` must never go
+    /// to an account this folder did not create.
+    pub labels_skipped: Vec<String>,
     pub docs_new: usize,
     pub docs_existed: usize,
 }
@@ -269,8 +275,9 @@ pub fn generate_password() -> Secret {
     Secret::new(s)
 }
 
-/// Creates the seed users, then the teams and their memberships, then the
-/// documents. Items that already exist are counted, never changed.
+/// Creates the seed users, sets their labels, then creates the teams and
+/// their memberships, then the documents. Items that already exist are
+/// counted, never changed (labels are set again: the same set).
 ///
 /// Passwords survive any failure: each one is written to `creds`
 /// (`.zarpa/credentials.json`, 0600, git-ignored) **before** its user is
@@ -306,6 +313,16 @@ pub fn apply_seed(seed: &SeedSet, db: &str, api: &ProjectApi, creds: &mut Creden
                 None => report.users_existed.push(u.email.clone()),
             },
         }
+    }
+    // Labels replace the user's whole set, so a resume sets the same ones again.
+    for u in seed.users.iter().filter(|u| !u.labels.is_empty()) {
+        if !vouched.contains(&u.id.as_str()) {
+            report.labels_skipped.push(u.id.clone());
+            continue;
+        }
+        api.set_user_labels(&u.id, &u.labels)
+            .with_context(|| format!("setting the labels of seed user {}", u.email))?;
+        report.labels_set += 1;
     }
     for t in &seed.teams {
         match api.create_team(t).with_context(|| format!("creating seed team {}", t.id))? {

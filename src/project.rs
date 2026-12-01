@@ -259,6 +259,11 @@ impl ProjectApi {
         self.create("/users", &body)
     }
 
+    /// `PUT /users/{id}/labels`: replaces the user's labels (idempotent).
+    pub fn set_user_labels(&self, user_id: &str, labels: &[String]) -> Result<(), ApiError> {
+        self.put(&format!("/users/{}/labels", seg(user_id)?), &json!({"labels": labels}))
+    }
+
     /// A seed team. `Existed` (`409 team_already_exists`): the team was there
     /// before; its name is left as it is.
     pub fn create_team(&self, t: &SeedTeam) -> Result<Created, ApiError> {

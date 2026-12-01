@@ -413,6 +413,15 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
         )
     }
     .map_err(io)?;
+    for user in &report.labels_skipped {
+        writeln!(
+            err,
+            "warning: the labels of seed user {} were not set: that user already existed and this folder \
+             did not create it, so it may belong to someone else",
+            term::line(user)
+        )
+        .map_err(io)?;
+    }
     for (team, user) in &report.memberships_skipped {
         writeln!(
             err,

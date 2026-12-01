@@ -234,6 +234,7 @@ fn live_init_seeds_teams_and_dates() {
     let mut m: Value =
         serde_json::from_str(&std::fs::read_to_string(fixtures().join("templates/notas/zarpa.json")).unwrap()).unwrap();
     m["serverKey"]["scopes"] = serde_json::json!(["documents.read", "documents.write", "teams.read"]);
+    m["seed"]["users"][0]["labels"] = serde_json::json!(["admin"]);
     m["seed"]["users"]
         .as_array_mut()
         .unwrap()
@@ -280,6 +281,36 @@ fn live_init_seeds_teams_and_dates() {
     let got = (doc["dueAt"].as_str().unwrap().to_string(), doc["$createdAt"].as_str().unwrap().to_string());
     let after = time::OffsetDateTime::now_utc().date();
     assert!(got == expected(before) || got == expected(after), "{doc}");
+
+    // The demo user carries the label in its own session (P2-C11); signing
+    // in as a browser would: project header only, session cookie back.
+    let project = ProjectFile::read(&dir).unwrap().unwrap().project_id;
+    let http = reqwest::blocking::Client::new();
+    let v1 = format!("{}/v1", l.endpoint.trim_end_matches('/'));
+    let login = serde_json::json!({"email": "demo@example.com", "password": env_value(&dir, "ZARPA_DEMO_PASSWORD")});
+    let resp = http
+        .post(format!("{v1}/account/sessions/email"))
+        .header("X-Appwrite-Project", &project)
+        .json(&login)
+        .send()
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 201);
+    let cookies: Vec<String> = resp
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|c| c.to_str().ok()?.split(';').next().map(str::to_string))
+        .collect();
+    assert!(!cookies.is_empty(), "a browser sign-in sets the session cookie");
+    let me: Value = http
+        .get(format!("{v1}/account"))
+        .header("X-Appwrite-Project", &project)
+        .header(reqwest::header::COOKIE, cookies.join("; "))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(me["labels"], serde_json::json!(["admin"]), "{me}");
 
     // A resume finds everything there and creates nothing.
     let again = l.zarpa(&["init", "--resume", "--dir", dir.to_str().unwrap(), "--no-install"]);

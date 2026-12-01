@@ -244,7 +244,14 @@
       "properties": {
         "id": { "$ref": "#/$defs/customId" },
         "name": { "$ref": "#/$defs/label" },
-        "email": { "type": "string", "format": "email", "maxLength": 254 }
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "labels": {
+          "description": "Engine labels set on the user with the project key (e.g. admin). Each is also the role label:<name>.",
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9]{1,36}$" }
+        }
       }
     },
     "seedTeam": {

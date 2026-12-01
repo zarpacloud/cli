@@ -655,6 +655,64 @@ fn seed_memberships_skip_users_this_folder_did_not_create() {
     }
 }
 
+/// Ruling P2-C11: seed labels are set with the project key on users this
+/// folder created (again on resume, same set), never on an account it did
+/// not create.
+#[test]
+fn seed_labels_are_set_on_vouched_users_only() {
+    let mut raw = notas_raw();
+    raw["seed"]["users"] = json!([
+        { "id": "demo", "name": "Demo", "email": "demo@example.com", "labels": ["admin"] },
+        { "id": "other", "name": "Other", "email": "other@example.com", "labels": ["vip"] },
+        { "id": "plain", "name": "Plain", "email": "plain@example.com" }
+    ]);
+    let m = validate(&raw).unwrap();
+    let seed = load_seed(&notas_dir(), &m, datetime!(2026-11-30 12:00:00 UTC)).unwrap();
+    let seed = SeedSet { documents: vec![], ..seed };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut creds = Credentials::open(tmp.path()).unwrap();
+
+    // First run: demo is new, other already existed (not ours).
+    let server = MockServer::start();
+    mock_mint(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/users").json_body_includes(r#"{"userId": "other"}"#);
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(201).json_body(json!({}));
+    });
+    let demo = server.mock(|when, then| {
+        when.method(PUT).path("/v1/users/demo/labels").json_body(json!({"labels": ["admin"]}));
+        then.status(200).json_body(json!({"$id": "demo", "labels": ["admin"]}));
+    });
+    let any_labels = server.mock(|when, then| {
+        when.method(PUT).path_includes("/labels");
+        then.status(200).json_body(json!({}));
+    });
+    let report = apply_seed(&seed, "main", &api(&server), &mut creds).unwrap();
+    assert_eq!((report.labels_set, report.labels_skipped.as_slice()), (1, &["other".to_string()][..]));
+    demo.assert_calls(1);
+    any_labels.assert_calls(0);
+
+    // Resume: demo is known (confirmed in credentials), so its labels are set again.
+    let again = MockServer::start();
+    mock_mint(&again);
+    again.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+    });
+    let demo = again.mock(|when, then| {
+        when.method(PUT).path("/v1/users/demo/labels").json_body(json!({"labels": ["admin"]}));
+        then.status(200).json_body(json!({}));
+    });
+    let report = apply_seed(&seed, "main", &api(&again), &mut creds).unwrap();
+    assert_eq!(report.labels_set, 1);
+    assert_eq!(report.labels_skipped, ["other"]);
+    demo.assert_calls(1);
+}
+
 #[test]
 fn seed_team_errors_stop_the_load() {
     let m = notas_with_team();

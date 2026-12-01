@@ -66,7 +66,10 @@ Run `zarpa <command> --help` for every flag.
    `$createdAt`/`$updatedAt` are kept as given. Any string that starts with
    `@today` must be a valid token, so literal text such as "@today's menu"
    cannot be seeded. A seed user that already existed, and that this folder
-   did not create, is not added to its seed teams (a warning says so).
+   did not create, is not added to its seed teams and does not get its seed
+   `labels` (a warning says so). Seed users may declare `labels` (at most
+   20, each 1-36 letters or digits, e.g. `admin`), set with the project
+   key; users can never set their own labels.
 7. Mints the app's server key.
 8. Writes `.env.local`.
 9. Runs `npm install`, with every `ZARPA_*` variable removed from its

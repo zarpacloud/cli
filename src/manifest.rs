@@ -357,6 +357,10 @@ pub struct SeedUser {
     pub id: String,
     pub name: String,
     pub email: String,
+    /// Engine labels (`label:<name>` roles) `zarpa init` sets with the
+    /// project key; users can never set their own (ruling P2-C11).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 /// A seed user's place in a seed team.

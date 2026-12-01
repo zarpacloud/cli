@@ -507,7 +507,7 @@ fn other_conflicts_and_errors_are_errors() {
     let p = session_project(&server);
     let db = Database::default();
     assert_eq!(p.create_database(&db).unwrap_err().kind, "document_update_conflict");
-    let u = SeedUser { id: "demo".into(), name: "Demo".into(), email: "demo@example.com".into() };
+    let u = SeedUser { id: "demo".into(), name: "Demo".into(), email: "demo@example.com".into(), labels: vec![] };
     assert_eq!(p.create_user(&u, &Secret::new("pw-123456789")).unwrap_err().status, 400);
 }
 
@@ -540,7 +540,7 @@ fn create_calls_send_the_engine_shapes() {
         elements: vec!["on".into(), "off".into()],
     };
     assert_eq!(p.create_attribute("main", "links", &a).unwrap(), Created::New);
-    let u = SeedUser { id: "demo".into(), name: "Demo".into(), email: "demo@example.com".into() };
+    let u = SeedUser { id: "demo".into(), name: "Demo".into(), email: "demo@example.com".into(), labels: vec![] };
     assert_eq!(p.create_user(&u, &Secret::new("pw-123456789")).unwrap(), Created::New);
     attr.assert_calls(1);
     user.assert_calls(1);
