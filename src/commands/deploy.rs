@@ -86,7 +86,9 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     if args.schema {
         needs.extend(m.requires.iter().map(|c| c.as_str().to_string()));
     }
-    for (on, cap) in [(args.functions, "functions"), (args.site, "sites")] {
+    // An app with a server (adapter ssr) needs an engine that runs them.
+    let ssr = args.site && m.site.as_ref().is_some_and(crate::manifest::Site::is_ssr);
+    for (on, cap) in [(args.functions, "functions"), (args.site, "sites"), (ssr, "site-apps")] {
         if on && !needs.iter().any(|n| n == cap) {
             needs.push(cap.into());
         }

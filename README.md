@@ -61,8 +61,8 @@ zarpa init --template <id>        # a new app folder and project from a template
 zarpa init --resume               # finish an init that stopped (run inside its folder)
 zarpa deploy --schema             # apply zarpa.json's schema to the project, then run the doctor
 zarpa deploy --functions          # create/update zarpa.json's functions, upload their code, wait for the build
-zarpa deploy --site               # publish zarpa.json's static site (built by the engine)
-zarpa deploy --site --prebuilt dist [--preview]   # upload a finished build; --preview keeps the live one
+zarpa deploy --site               # publish zarpa.json's site, static or with a server (built by the engine)
+zarpa deploy --site --prebuilt dist [--preview]   # upload a finished static build; --preview keeps the live one
 zarpa site list | rollback [--to <id>] | open [--deployment <id>] [--no-browser]
 zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle
 ```
@@ -176,6 +176,35 @@ prints the site's default address and the deployment's own preview address.
 `zarpa site list` shows the deployments, `zarpa site rollback` activates
 the previous ready one (only a pointer moves), and `zarpa site open` prints
 the address and opens it.
+
+A site can also be an app with a server: set `"adapter": "ssr"` with the
+framework `nextjs` (Next.js `output: 'standalone'`), `sveltekit`
+(`@sveltejs/adapter-node`) or `node` (any server listening on `$PORT`):
+
+```json
+"site": { "id": "web", "name": "Web", "framework": "nextjs", "adapter": "ssr" }
+```
+
+`adapter` defaults to `static`. `node` exists only with `ssr` and needs a
+`startCommand` (for example `"node server.js"`). The defaults are:
+
+| Framework | `startCommand` | `outputDirectory` (the server bundle) |
+|---|---|---|
+| `nextjs` | `node server.js` | `./.next/standalone` |
+| `sveltekit` | `node build/index.js` | `./` |
+| `node` | required | `./` |
+
+Install and build commands default to `npm install` and the framework's
+build (`node` builds nothing). A `startCommand` with the `static` adapter
+is refused, and so is `ssr` with a static-only framework. The engine must
+have the `site-apps` capability, and the project's plan must include
+functions, because the app runs like a function. An app with a server is
+always built by the engine, so `--prebuilt` is refused for it. Its output
+folder is the server bundle, which is never served as files; only the
+framework's static folders are public (`.next/static` and `public` for
+Next.js, `build/client` for SvelteKit). The output can therefore be the
+project folder (`./`), and the upload rules below still leave out
+`.zarpa/`, `.env*` and the other secret files.
 
 What is uploaded is read once. The key scan reads those same bytes, and the
 archive is built from them. Upload rules:

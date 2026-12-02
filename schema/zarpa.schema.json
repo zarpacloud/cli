@@ -228,7 +228,7 @@
       }
     },
     "site": {
-      "description": "The static site zarpa deploy --site publishes. Omitted commands and folders take the framework's defaults; an empty string means none. Needs \"sites\" in requires.",
+      "description": "The site zarpa deploy --site publishes: static files, or with adapter ssr an app with a server (nextjs, sveltekit, node; the plan must include functions). Omitted commands and folders take the framework's defaults; an empty string means none. Needs \"sites\" in requires.",
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "name", "framework"],
@@ -236,12 +236,14 @@
         "id": { "$ref": "#/$defs/customId" },
         "name": { "$ref": "#/$defs/label" },
         "framework": {
-          "enum": ["other", "vite", "react", "vue", "astro", "sveltekit", "angular", "nuxt", "nextjs", "analog", "remix", "tanstack-start", "react-native"]
+          "enum": ["other", "vite", "react", "vue", "astro", "sveltekit", "angular", "nuxt", "nextjs", "analog", "remix", "tanstack-start", "react-native", "node"]
         },
+        "adapter": { "description": "static (default): the build output is served as files. ssr: an app with a server, for nextjs, sveltekit and node (node needs it).", "enum": ["static", "ssr"] },
         "installCommand": { "type": "string", "maxLength": 8192 },
         "buildCommand": { "type": "string", "maxLength": 8192 },
-        "outputDirectory": { "description": "Folder that is served, relative to the uploaded files (./ = all of them).", "type": "string", "maxLength": 255 },
-        "fallbackFile": { "description": "File served for unknown paths (single-page apps), e.g. index.html.", "type": "string", "maxLength": 255 }
+        "outputDirectory": { "description": "Folder that is served, relative to the uploaded files (./ = all of them); with adapter ssr, the server bundle.", "type": "string", "maxLength": 255 },
+        "fallbackFile": { "description": "File served for unknown paths (single-page apps), e.g. index.html.", "type": "string", "maxLength": 255 },
+        "startCommand": { "description": "adapter ssr only: the command that starts the server on $PORT, run in the server bundle. Defaults: nextjs node server.js, sveltekit node build/index.js; node needs one.", "type": "string", "minLength": 1, "maxLength": 4096 }
       }
     },
     "envVar": {

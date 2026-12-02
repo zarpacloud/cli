@@ -348,8 +348,21 @@ pub struct Function {
     pub commands: Option<String>,
 }
 
-/// Static defaults of a site framework (mirror of the engine's
-/// `zarpa_sites::frameworks`): install, build, output folder, SPA fallback.
+/// Defaults of a framework's `ssr` adapter (an app with a server), mirror
+/// of the engine's `zarpa_sites::frameworks::Ssr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SiteSsr {
+    pub install_command: &'static str,
+    pub build_command: &'static str,
+    /// The server bundle the engine runs (never served as files).
+    pub output_directory: &'static str,
+    /// Empty: the site must give one (`node`).
+    pub start_command: &'static str,
+}
+
+/// Defaults of a site framework (mirror of the engine's
+/// `zarpa_sites::frameworks`): install, build, output folder, SPA fallback,
+/// and the adapters it supports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SiteFramework {
     pub key: &'static str,
@@ -357,68 +370,155 @@ pub struct SiteFramework {
     pub build_command: &'static str,
     pub output_directory: &'static str,
     pub fallback_file: &'static str,
+    /// Whether the `static` adapter applies (every framework but `node`).
+    pub static_adapter: bool,
+    /// The `ssr` adapter, for the frameworks that run a server.
+    pub ssr: Option<SiteSsr>,
 }
 
 const fn fw(key: &'static str, i: &'static str, b: &'static str, o: &'static str, f: &'static str) -> SiteFramework {
-    SiteFramework { key, install_command: i, build_command: b, output_directory: o, fallback_file: f }
+    SiteFramework {
+        key,
+        install_command: i,
+        build_command: b,
+        output_directory: o,
+        fallback_file: f,
+        static_adapter: true,
+        ssr: None,
+    }
 }
 
+/// Next.js `output: 'standalone'`: the build copies `.next/static` and
+/// `public` into the bundle, as Next's deployment guide does.
+const NEXT_SSR: SiteSsr = SiteSsr {
+    install_command: "npm install",
+    build_command: "npm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ \
+                    && if [ -d public ]; then cp -r public .next/standalone/; fi",
+    output_directory: "./.next/standalone",
+    start_command: "node server.js",
+};
+
+/// SvelteKit with `@sveltejs/adapter-node`: dev dependencies pruned.
+const SVELTEKIT_SSR: SiteSsr = SiteSsr {
+    install_command: "npm install",
+    build_command: "npm run build && npm prune --omit=dev",
+    output_directory: "./",
+    start_command: "node build/index.js",
+};
+
+/// Any Node server listening on `PORT`; its start command is its own.
+const NODE_SSR: SiteSsr =
+    SiteSsr { install_command: "npm install", build_command: "", output_directory: "./", start_command: "" };
+
 /// Every framework a site may declare (the schema's enum), with the
-/// engine's static defaults. `other` builds nothing: its upload is served.
-pub const SITE_FRAMEWORKS: [SiteFramework; 13] = [
+/// engine's defaults. `other` builds nothing: its upload is served.
+pub const SITE_FRAMEWORKS: [SiteFramework; 14] = [
     fw("other", "", "", "./", ""),
     fw("vite", "npm install", "npm run build", "./dist", "index.html"),
     fw("react", "npm install", "npm run build", "./dist", "index.html"),
     fw("vue", "npm install", "npm run build", "./dist", "index.html"),
     fw("astro", "npm install", "npm run build", "./dist", ""),
-    fw("sveltekit", "npm install", "npm run build", "./build", ""),
+    SiteFramework { ssr: Some(SVELTEKIT_SSR), ..fw("sveltekit", "npm install", "npm run build", "./build", "") },
     fw("angular", "npm install", "npm run build", "./dist/angular/browser", "index.html"),
     fw("nuxt", "npm install", "npm run generate", "./.output/public", ""),
-    fw("nextjs", "npm install", "npm run build", "./out", ""),
+    SiteFramework { ssr: Some(NEXT_SSR), ..fw("nextjs", "npm install", "npm run build", "./out", "") },
     fw("analog", "npm install", "npm run build", "./dist/analog/public", ""),
     fw("remix", "npm install", "npm run build", "./build/client", ""),
     fw("tanstack-start", "npm install", "npm run build", "./dist/client", ""),
     fw("react-native", "npm install", "npx expo export --platform web", "./dist", "index.html"),
+    SiteFramework { static_adapter: false, ssr: Some(NODE_SSR), ..fw("node", "", "", "./", "") },
 ];
 
-/// The static site the project publishes (`zarpa deploy --site`). Omitted
-/// commands and folders take the framework's defaults; `""` means none.
+/// Longest start command, in bytes (the engine's runner limit).
+pub const START_COMMAND_MAX: usize = 4096;
+
+/// How a site is served: `static` files (the default), or `ssr`, an app
+/// whose server the engine runs (`nextjs`, `sveltekit`, `node`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SiteAdapter {
+    #[default]
+    Static,
+    Ssr,
+}
+
+impl SiteAdapter {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SiteAdapter::Static => "static",
+            SiteAdapter::Ssr => "ssr",
+        }
+    }
+}
+
+/// The site the project publishes (`zarpa deploy --site`): static files,
+/// or an app with a server (`adapter: ssr`). Omitted commands and folders
+/// take the framework's defaults; `""` means none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Site {
     pub id: String,
     pub name: String,
     pub framework: String,
+    /// `static` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<SiteAdapter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_command: Option<String>,
-    /// Folder of the build (or of a prebuilt upload) that is served.
+    /// Folder of the build (or of a prebuilt upload) that is served; with
+    /// `ssr`, the server bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_directory: Option<String>,
     /// File served for unknown paths (single-page apps), e.g. `index.html`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_file: Option<String>,
+    /// `ssr` only: the command that starts the server on `$PORT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_command: Option<String>,
 }
 
 /// A site's settings with the framework defaults applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SiteSettings {
+    pub adapter: SiteAdapter,
     pub install_command: String,
     pub build_command: String,
     pub output_directory: String,
     pub fallback_file: String,
+    /// Empty for a static site.
+    pub start_command: String,
 }
 
 impl Site {
+    pub fn is_ssr(&self) -> bool {
+        self.adapter == Some(SiteAdapter::Ssr)
+    }
+
+    /// The framework's entry (`other` for an unknown key; the schema
+    /// refuses those).
+    fn framework_entry(&self) -> SiteFramework {
+        SITE_FRAMEWORKS.iter().find(|f| f.key == self.framework).copied().unwrap_or(SITE_FRAMEWORKS[0])
+    }
+
     pub fn settings(&self) -> SiteSettings {
-        let d = SITE_FRAMEWORKS.iter().find(|f| f.key == self.framework).copied().unwrap_or(SITE_FRAMEWORKS[0]);
+        let d = self.framework_entry();
         let pick = |v: &Option<String>, def: &str| v.clone().unwrap_or_else(|| def.to_string());
+        // An ssr site takes its adapter's defaults; validation guarantees
+        // the framework has one.
+        let (install, build, output, start) = match d.ssr.filter(|_| self.is_ssr()) {
+            Some(s) => (s.install_command, s.build_command, s.output_directory, s.start_command),
+            None => (d.install_command, d.build_command, d.output_directory, ""),
+        };
+        let start_command = if self.is_ssr() { pick(&self.start_command, start) } else { String::new() };
         SiteSettings {
-            install_command: pick(&self.install_command, d.install_command),
-            build_command: pick(&self.build_command, d.build_command),
-            output_directory: pick(&self.output_directory, d.output_directory),
+            adapter: self.adapter.unwrap_or_default(),
+            install_command: pick(&self.install_command, install),
+            build_command: pick(&self.build_command, build),
+            output_directory: pick(&self.output_directory, output),
             fallback_file: pick(&self.fallback_file, d.fallback_file),
+            start_command,
         }
     }
 }
@@ -889,6 +989,7 @@ fn check_functions(m: &Manifest, out: &mut Vec<Issue>) {
 
 fn check_site(m: &Manifest, out: &mut Vec<Issue>) {
     let Some(s) = &m.site else { return };
+    check_site_adapter(s, out);
     for (field, v) in [("outputDirectory", &s.output_directory), ("fallbackFile", &s.fallback_file)] {
         if let Some(p) = v
             && !inside_or_root(p)
@@ -898,6 +999,47 @@ fn check_site(m: &Manifest, out: &mut Vec<Issue>) {
                 format!("path \"{p}\" must be relative and stay inside the site's files"),
             ));
         }
+    }
+}
+
+/// The adapter rules of the engine: `ssr` only for the frameworks with a
+/// server, `node` only with `ssr`, a start command only with `ssr` and
+/// required when the framework has no default one.
+fn check_site_adapter(s: &Site, out: &mut Vec<Issue>) {
+    let d = s.framework_entry();
+    if s.is_ssr() {
+        if d.ssr.is_none() {
+            let with: Vec<&str> = SITE_FRAMEWORKS.iter().filter(|f| f.ssr.is_some()).map(|f| f.key).collect();
+            out.push(Issue::new(
+                "/site/adapter",
+                format!("adapter \"ssr\" (an app with a server) is for the {} frameworks", with.join(", ")),
+            ));
+            return;
+        }
+    } else {
+        if !d.static_adapter {
+            out.push(Issue::new(
+                "/site/adapter",
+                format!("framework {} runs a server: set \"adapter\": \"ssr\" and a startCommand", d.key),
+            ));
+        }
+        if s.start_command.is_some() {
+            out.push(Issue::new("/site/startCommand", "a startCommand needs \"adapter\": \"ssr\""));
+        }
+        return;
+    }
+    let start = s.settings().start_command;
+    if s.start_command.is_none() && start.is_empty() {
+        out.push(Issue::new(
+            "/site/startCommand",
+            format!("framework {} needs a startCommand (the command that starts your server on $PORT)", d.key),
+        ));
+    } else if start.trim().is_empty() || start.len() > START_COMMAND_MAX || start.bytes().any(|b| b.is_ascii_control())
+    {
+        out.push(Issue::new(
+            "/site/startCommand",
+            format!("startCommand must be 1-{START_COMMAND_MAX} bytes on one line without control characters"),
+        ));
     }
 }
 

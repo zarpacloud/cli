@@ -1,11 +1,18 @@
-//! Static sites: `zarpa deploy --site` (prebuilt folder, or source built in
-//! the engine's runner) and `zarpa site list|rollback|open`.
+//! Sites: `zarpa deploy --site` (prebuilt folder, or source built in the
+//! engine's runner) and `zarpa site list|rollback|open`.
 //!
 //! What is uploaded is read once, scanned for keys and packed from the
 //! same bytes (`crate::pack`): `.zarpa/`, `.env*`, `.git` and
 //! `node_modules` never leave, and a key anywhere blocks the upload. A
-//! source upload with nothing to build is refused, so a project folder is
-//! never published as it is.
+//! static source upload with nothing to build is refused, so a project
+//! folder is never published as it is.
+//!
+//! An app with a server (`adapter: ssr`) is always built by the engine:
+//! its output folder is the server bundle, which the engine runs and never
+//! serves as files (only the framework's static folders, such as
+//! `build/client`, are public). Its output may therefore be the built
+//! project folder (`./` for sveltekit and node); the same exclusions keep
+//! secret files out of the upload.
 use super::hosting::{self, Packed, Wait, s};
 use super::{CliEnv, Failure, finish, project_target, read_manifest, runtime, usage, vouch_explicit};
 use crate::capabilities;
@@ -44,6 +51,16 @@ pub(crate) fn prepare(
         .ok_or_else(|| usage("zarpa.json declares no site: add \"site\": {\"id\", \"name\", \"framework\"}"))?;
     let what = format!("site {}", site.id);
     let set = site.settings();
+    let ssr = site.is_ssr();
+    if ssr && prebuilt.is_some() {
+        // The packer never takes node_modules, which a server bundle needs
+        // (Next's standalone output holds its own): the engine installs
+        // and builds it instead.
+        return Err(usage(format!(
+            "{what}: --prebuilt is for static sites; an app with a server (adapter ssr) is built by the engine, \
+             which installs its dependencies: run zarpa deploy --site without --prebuilt"
+        )));
+    }
     let (root, fields) = match prebuilt {
         Some(p) => {
             let root = crate::pack::under(dir, p).map_err(|m| usage(format!("{what}: --prebuilt {m}")))?;
@@ -67,7 +84,9 @@ pub(crate) fn prepare(
             )
         }
         None => {
-            if set.install_command.trim().is_empty() && set.build_command.trim().is_empty() {
+            // Static only: an ssr output is the server bundle, never
+            // published as files (see the module comment).
+            if !ssr && set.install_command.trim().is_empty() && set.build_command.trim().is_empty() {
                 return Err(usage(format!(
                     "{what}: framework {} has nothing to build, so the whole project folder would be published; pass \
                      --prebuilt <folder> with the files to serve (your build output, e.g. dist/), or set \
@@ -75,7 +94,7 @@ pub(crate) fn prepare(
                     site.framework
                 )));
             }
-            if crate::pack::is_root(&set.output_directory) {
+            if !ssr && crate::pack::is_root(&set.output_directory) {
                 return Err(usage(format!(
                     "{what}: outputDirectory {:?} would publish the whole built project folder: point \
                      outputDirectory in zarpa.json at your build output (e.g. ./dist)",
@@ -108,7 +127,10 @@ fn managed(site: &Site) -> Map<String, Value> {
     m.insert("buildCommand".into(), json!(set.build_command));
     m.insert("outputDirectory".into(), json!(set.output_directory));
     m.insert("fallbackFile".into(), json!(set.fallback_file));
-    m.insert("adapter".into(), json!("static"));
+    m.insert("adapter".into(), json!(set.adapter.as_str()));
+    if site.is_ssr() {
+        m.insert("startCommand".into(), json!(set.start_command));
+    }
     m
 }
 

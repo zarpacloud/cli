@@ -781,8 +781,8 @@ fn manifest_schema_accepts_site() {
 
     let mut v = with_site(json!({"id": "web", "name": "Web", "framework": "gatsby"}));
     assert_issue(&v, "/site/framework", "");
-    v["site"] = json!({"id": "web", "name": "Web", "framework": "vite", "adapter": "ssr"});
-    assert_issue(&v, "/site", "adapter");
+    v["site"] = json!({"id": "web", "name": "Web", "framework": "vite", "server": true});
+    assert_issue(&v, "/site", "server");
     for bad in ["../dist", "/srv/www", "dist/../../x", "C:\\dist"] {
         let v = with_site(json!({"id": "web", "name": "Web", "framework": "vite", "outputDirectory": bad}));
         assert_issue(&v, "/site/outputDirectory", "inside");
@@ -790,6 +790,70 @@ fn manifest_schema_accepts_site() {
     let mut v = with_site(json!({"id": "web", "name": "Web", "framework": "vite"}));
     v["requires"] = json!([]);
     assert_issue(&v, "/requires", "\"sites\"");
+}
+
+/// H8: an app with a server (`adapter: ssr`) follows the engine's rules
+/// and takes its adapter's defaults.
+#[test]
+fn site_server_apps() {
+    use zarpa_cli::manifest::SiteAdapter;
+    let site = |extra: Value| {
+        let mut s = json!({"id": "web", "name": "Web"});
+        for (k, x) in extra.as_object().unwrap() {
+            s[k] = x.clone();
+        }
+        with_site(s)
+    };
+    let set =
+        validate(&site(json!({"framework": "nextjs", "adapter": "ssr"}))).expect("nextjs ssr").site.unwrap().settings();
+    assert_eq!(set.adapter, SiteAdapter::Ssr);
+    assert_eq!((set.start_command.as_str(), set.output_directory.as_str()), ("node server.js", "./.next/standalone"));
+    assert_eq!(set.install_command, "npm install");
+    assert!(set.build_command.starts_with("npm run build && mkdir -p .next/standalone/.next"), "{}", set.build_command);
+    assert!(set.build_command.contains(".next/standalone/.next/ && if [ -d public ]"), "{}", set.build_command);
+
+    let set = validate(&site(json!({"framework": "sveltekit", "adapter": "ssr"}))).unwrap().site.unwrap().settings();
+    assert_eq!(
+        (set.start_command.as_str(), set.output_directory.as_str(), set.build_command.as_str()),
+        ("node build/index.js", "./", "npm run build && npm prune --omit=dev")
+    );
+    let set = validate(&site(json!({"framework": "node", "adapter": "ssr", "startCommand": "node app.js"})))
+        .expect("node with a start command")
+        .site
+        .unwrap()
+        .settings();
+    assert_eq!(
+        (set.install_command.as_str(), set.build_command.as_str(), set.output_directory.as_str()),
+        ("npm install", "", "./")
+    );
+    assert_eq!(set.start_command, "node app.js");
+
+    // Without an adapter, a site behaves exactly as before.
+    let set = validate(&site(json!({"framework": "sveltekit"}))).unwrap().site.unwrap().settings();
+    assert_eq!(
+        (set.adapter, set.output_directory.as_str(), set.start_command.as_str()),
+        (SiteAdapter::Static, "./build", "")
+    );
+    validate(&site(json!({"framework": "vite", "adapter": "static"}))).expect("explicit static");
+
+    assert_issue(&site(json!({"framework": "node", "adapter": "ssr"})), "/site/startCommand", "needs a startCommand");
+    assert_issue(&site(json!({"framework": "node"})), "/site/adapter", "runs a server");
+    assert_issue(&site(json!({"framework": "node", "startCommand": "node app.js"})), "/site/adapter", "runs a server");
+    assert_issue(
+        &site(json!({"framework": "nextjs", "adapter": "static", "startCommand": "node server.js"})),
+        "/site/startCommand",
+        "needs \"adapter\": \"ssr\"",
+    );
+    assert_issue(&site(json!({"framework": "nextjs", "startCommand": "node server.js"})), "/site/startCommand", "ssr");
+    assert_issue(&site(json!({"framework": "vite", "adapter": "ssr"})), "/site/adapter", "sveltekit, nextjs, node");
+    assert_issue(&site(json!({"framework": "nextjs", "adapter": "edge"})), "/site/adapter", "");
+    assert_issue(&site(json!({"framework": "node", "adapter": "ssr", "startCommand": ""})), "/site/startCommand", "");
+    for bad in ["   ", "node a.js\nrm -rf /"] {
+        let v = site(json!({"framework": "node", "adapter": "ssr", "startCommand": bad}));
+        assert_issue(&v, "/site/startCommand", "one line");
+    }
+    let long = "x".repeat(4097);
+    assert_issue(&site(json!({"framework": "node", "adapter": "ssr", "startCommand": long})), "/site/startCommand", "");
 }
 
 #[test]

@@ -65,7 +65,7 @@ enum Command {
         no_install: bool,
     },
     /// Deploy to the project: the schema (additive only, then the doctor), the functions
-    /// and/or the static site of zarpa.json. Needs a token with the deploy scope for code.
+    /// and/or the site (static or with a server) of zarpa.json. Needs a token with the deploy scope for code.
     Deploy {
         /// Apply the collections, attributes, indexes and buckets of zarpa.json.
         #[arg(long)]
@@ -76,7 +76,7 @@ enum Command {
         /// Publish the site of zarpa.json: the source, built by the engine, or --prebuilt.
         #[arg(long)]
         site: bool,
-        /// With --site: a finished build (inside the project folder) to upload as it is.
+        /// With --site (static only): a finished build (inside the project folder) to upload as it is.
         #[arg(long, value_name = "DIR", requires = "site")]
         prebuilt: Option<PathBuf>,
         /// With --site: upload and build, but keep the active deployment (prints the preview host).
@@ -107,7 +107,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Static sites: list deployments, roll back, open the site.
+    /// Sites: list deployments, roll back, open the site.
     Site {
         #[command(subcommand)]
         action: SiteCommand,

@@ -619,7 +619,9 @@ fn prebuilt_upload_prints_url() {
     let create = server.mock(|when, then| {
         when.method(POST).path("/v1/sites").json_body_includes(
             r#"{"siteId": "web", "framework": "vite", "buildRuntime": "node-22", "adapter": "static", "installCommand": "npm install", "outputDirectory": "./dist", "fallbackFile": "index.html"}"#,
-        );
+        )
+        // A static site never sends a start command (H8).
+        .is_true(|req| !String::from_utf8_lossy(&req.body_vec()).contains("startCommand"));
         then.status(201).json_body(site_json(""));
     });
     let bodies = Arc::new(Mutex::new(Vec::new()));
@@ -1009,4 +1011,138 @@ fn exclusions_ignore_case() {
     let files = uploaded_files(&bodies.lock().unwrap()[0]);
     let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(paths, ["index.html"]);
+}
+
+// ---- H8: apps with a server (adapter ssr) ------------------------------------
+
+fn ssr_site(framework: &str, start: Option<&str>) -> Value {
+    let mut v = web_site(framework);
+    v["site"]["adapter"] = json!("ssr");
+    if let Some(s) = start {
+        v["site"]["startCommand"] = json!(s);
+    }
+    v
+}
+
+fn ssr_server(scopes: &[&str]) -> MockServer {
+    let server = MockServer::start();
+    mock_caps(&server, &["sites", "site-apps"]);
+    mock_mint(&server, scopes);
+    server
+}
+
+/// The site is created with its adapter and start command; a sveltekit
+/// app whose output is `./` (the built project folder) is uploaded, and
+/// the packer still leaves every secret file out of it.
+#[test]
+fn ssr_site_sends_adapter_and_keeps_secrets_out() {
+    let server = ssr_server(&DEPLOY_SCOPES);
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web").is_true(first_call_to("/v1/sites/web"));
+        then.status(404).json_body(json!({"type": "site_not_found"}));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web");
+        then.status(200).json_body(site_json("d1"));
+    });
+    let create = server.mock(|when, then| {
+        when.method(POST).path("/v1/sites").json_body_includes(
+            r#"{"siteId": "web", "framework": "sveltekit", "adapter": "ssr", "startCommand": "node build/index.js",
+                "installCommand": "npm install", "buildCommand": "npm run build && npm prune --omit=dev",
+                "outputDirectory": "./", "fallbackFile": ""}"#,
+        );
+        then.status(201).json_body(site_json(""));
+    });
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let upload = server.mock(|when, then| {
+        when.method(POST)
+            .path("/v1/sites/web/deployments")
+            .body_includes("name=\"outputDirectory\"\r\n\r\n./\r\n")
+            .body_includes("name=\"buildCommand\"\r\n\r\nnpm run build && npm prune --omit=dev\r\n")
+            .is_true(recorder(&bodies));
+        then.status(202).json_body(json!({"$id": "d1", "status": "ready", "previewUrl": PREVIEW_URL}));
+    });
+    let dir = project_dir(&server, &manifest(ssr_site("sveltekit", None)));
+    let d = dir.path();
+    write(d, "package.json", "{\"scripts\": {\"build\": \"vite build\"}}");
+    write(d, "src/routes/+page.svelte", "<h1>hi</h1>");
+    let key = leaked_key();
+    for secret in [
+        ".zarpa/credentials.json",
+        ".env",
+        ".env.local",
+        ".env.production",
+        "src/.env",
+        ".npmrc",
+        "node_modules/kit/index.js",
+        ".git/config",
+        "certs/server.pem",
+    ] {
+        write(d, secret, &format!("ZARPA_API_KEY={key}\n"));
+    }
+    let (code, out, err) = deploy_run(d, Some(&server), site_deploy(None, false));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    create.assert_calls(1);
+    upload.assert_calls(1);
+    let body = bodies.lock().unwrap()[0].clone();
+    let files = uploaded_files(&body);
+    let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["package.json", "src/routes/+page.svelte", "zarpa.json"]);
+    assert!(!String::from_utf8_lossy(&body).contains(&key), "a secret left the machine");
+}
+
+/// A node app sends its own start command on update.
+#[test]
+fn ssr_update_sends_start_command() {
+    let server = ssr_server(&DEPLOY_SCOPES);
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web");
+        then.status(200).json_body(site_json("d0"));
+    });
+    let put = server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web").json_body_includes(
+            r#"{"framework": "node", "adapter": "ssr", "startCommand": "node app.js", "installCommand": "npm install",
+                "buildCommand": "", "outputDirectory": "./", "enabled": true, "timeout": 30}"#,
+        );
+        then.status(200).json_body(site_json("d0"));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/web/deployments");
+        then.status(202).json_body(json!({"$id": "d1", "status": "ready", "previewUrl": PREVIEW_URL}));
+    });
+    server.mock(|when, then| {
+        when.method(PATCH).path("/v1/sites/web/deployment");
+        then.status(200).json_body(site_json("d1"));
+    });
+    let dir = project_dir(&server, &manifest(ssr_site("node", Some("node app.js"))));
+    write(dir.path(), "app.js", "require('http').createServer().listen(process.env.PORT)");
+    let (code, out, err) = deploy_run(dir.path(), Some(&server), site_deploy(None, false));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("site web: updated"), "{out}");
+    put.assert_calls(1);
+}
+
+/// An app with a server is built by the engine (its node_modules are
+/// installed there): `--prebuilt` is refused, and an engine without
+/// `site-apps` is exit 3; nothing is written either way.
+#[test]
+fn ssr_refuses_prebuilt_and_old_engines() {
+    let server = ssr_server(&DEPLOY_SCOPES);
+    let writes = mock_any_write(&server);
+    let dir = project_dir(&server, &manifest(ssr_site("nextjs", None)));
+    write(dir.path(), ".next/standalone/server.js", "x");
+    let prebuilt = Some(dir.path().join(".next/standalone"));
+    let (code, _, err) = deploy_run(dir.path(), Some(&server), site_deploy(prebuilt, false));
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("--prebuilt is for static sites"), "{err}");
+    writes.assert_calls(0);
+
+    let old = site_server(&DEPLOY_SCOPES);
+    let writes = mock_any_write(&old);
+    let dir = project_dir(&old, &manifest(ssr_site("nextjs", None)));
+    write(dir.path(), "package.json", "{}");
+    let (code, _, err) = deploy_run(dir.path(), Some(&old), site_deploy(None, false));
+    assert_eq!(code, exit::MISSING_CAPABILITIES, "{err}");
+    assert!(err.contains("lacks site-apps"), "{err}");
+    writes.assert_calls(0);
 }
