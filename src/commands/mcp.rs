@@ -23,6 +23,7 @@ use crate::endpoint::Endpoint;
 use crate::exit;
 use crate::http::{Http, Secret};
 use crate::localscan;
+use crate::pack;
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
@@ -39,9 +40,9 @@ pub struct McpArgs {
 /// Names of the local tools.
 pub const DEPLOY_DIR: &str = "deploy_dir";
 pub const DOCTOR_LOCAL: &str = "doctor_local";
-/// Inline code the server takes (larger folders: a later `zarpa deploy`).
-const MAX_FILES: usize = 50;
-const MAX_BYTES: u64 = 256 * 1024;
+/// Inline code the server takes (larger folders: `zarpa deploy --functions`).
+const INLINE_LIMITS: pack::Limits =
+    pack::Limits { max_files: 50, max_bytes: 256 * 1024, describe: "50 files or 256 KiB" };
 
 /// The two local tools, as `tools/list` shows them.
 pub fn local_tools() -> Vec<Value> {
@@ -328,40 +329,18 @@ impl Bridge<'_> {
     }
 }
 
-/// The folder's files as `{path: text}`: never `.zarpa/` (credentials and
-/// project state), `.env*`, `.git` or `node_modules`; no symlinks; text
-/// only; at most 50 files and 256 KiB.
+/// The folder's files as `{path: text}`, read by [`pack::collect`] (so
+/// never `.zarpa/`, `.env*`, `.git` or `node_modules`, no symlinks): text
+/// only, at most 50 files and 256 KiB.
 fn read_files(dir: &Path) -> Result<Map<String, Value>, String> {
-    let mut out = Map::new();
-    let mut total = 0u64;
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let mut entries: Vec<_> = std::fs::read_dir(&d).map_err(|e| e.to_string())?.flatten().collect();
-        entries.sort_by_key(|e| e.file_name());
-        for e in entries {
-            let name = e.file_name().to_string_lossy().to_string();
-            if name == ".git" || name == "node_modules" || name == ".zarpa" || name.starts_with(".env") {
-                continue;
-            }
-            let meta = std::fs::symlink_metadata(e.path()).map_err(|e| e.to_string())?;
-            if meta.file_type().is_symlink() {
-                return Err(format!("{name} is a symbolic link: deploy_dir uploads plain files only"));
-            }
-            if meta.is_dir() {
-                stack.push(e.path());
-                continue;
-            }
-            total += meta.len();
-            if out.len() >= MAX_FILES || total > MAX_BYTES {
-                return Err("The folder holds more than 50 files or 256 KiB.".into());
-            }
-            let rel = e.path().strip_prefix(dir).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
-            let text = std::fs::read_to_string(e.path()).map_err(|_| format!("{rel} is not a text file"))?;
-            out.insert(rel, json!(text));
-        }
-    }
-    if out.is_empty() {
+    let files = pack::collect(dir, INLINE_LIMITS)?;
+    if files.is_empty() {
         return Err("The folder has no files to deploy.".into());
+    }
+    let mut out = Map::new();
+    for f in files {
+        let text = String::from_utf8(f.bytes).map_err(|_| format!("{} is not a text file", f.path))?;
+        out.insert(f.path, json!(text));
     }
     Ok(out)
 }

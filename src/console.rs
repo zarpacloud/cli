@@ -138,8 +138,20 @@ impl ConsoleApi {
     /// `POST /projects/{id}/session-key`: a project key valid 15 minutes with
     /// the scopes of the token's role.
     pub fn session_key(&self, project: &str) -> Result<Secret, ApiError> {
+        self.session_key_with_scopes(project).map(|(k, _)| k)
+    }
+
+    /// [`ConsoleApi::session_key`] and the scopes the engine gave it
+    /// (`None` when the answer does not list them). An agent token's
+    /// session key holds `functions.write` and `sites.write` only when the
+    /// token has the `deploy` scope (ruling G-R7).
+    pub fn session_key_with_scopes(&self, project: &str) -> Result<(Secret, Option<Vec<String>>), ApiError> {
         let v = self.call(Method::POST, &format!("/projects/{}/session-key", seg(project)?), None)?;
-        Ok(Secret::new(http::str_field(&v, "/secret")?))
+        let scopes = v
+            .get("scopes")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect());
+        Ok((Secret::new(http::str_field(&v, "/secret")?), scopes))
     }
 
     /// `POST /projects/{id}/keys`: a runtime key for the app's server

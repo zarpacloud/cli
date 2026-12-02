@@ -47,6 +47,10 @@ zarpa templates [--json]          # list the available templates
 zarpa init --template <id>        # a new app folder and project from a template
 zarpa init --resume               # finish an init that stopped (run inside its folder)
 zarpa deploy --schema             # apply zarpa.json's schema to the project, then run the doctor
+zarpa deploy --functions          # create/update zarpa.json's functions, upload their code, wait for the build
+zarpa deploy --site               # publish zarpa.json's static site (built by the engine)
+zarpa deploy --site --prebuilt dist [--preview]   # upload a finished build; --preview keeps the live one
+zarpa site list | rollback [--to <id>] | open [--deployment <id>] [--no-browser]
 zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle
 ```
 
@@ -122,6 +126,54 @@ folder you created yourself.
 `init` adds `.env*.local` and `.zarpa/` to the project's `.gitignore`. Never
 commit either of them.
 
+## Deploying code (functions and sites)
+
+`deploy --functions` and `deploy --site` need an agent token with the
+`deploy` scope, for a member who is a developer or above. Without it the
+command stops before writing anything and says so (exit 2).
+
+`deploy --functions` handles each entry of `functions` in `zarpa.json`:
+
+1. checks the runtime against the ones the engine serves (`node-22`,
+   `bun-1.3`); an unknown one is exit 2 with the list;
+2. creates the function, or updates it when `name`, `runtime`, `execute`,
+   `events`, `schedule`, `timeout`, `entrypoint` or `commands` differ. The
+   settings `zarpa.json` does not manage (enabled, logging, scopes,
+   retention) are kept;
+3. packs its `path` folder and uploads it in 5 MiB chunks;
+4. waits for the build, prints the log tail if it fails (exit 1), and makes
+   the build the active deployment;
+5. prints the function's URL.
+
+`deploy --site` publishes the `site` entry of `zarpa.json`:
+
+```json
+"site": { "id": "web", "name": "Web", "framework": "vite" }
+```
+
+Optional fields are `installCommand`, `buildCommand`, `outputDirectory` and
+`fallbackFile`. Any field you leave out takes the framework's default, and
+`""` means none. Without `--prebuilt`, the project folder is uploaded as the
+source and the engine builds it. A framework with nothing to build (`other`)
+needs `--prebuilt <folder>`, so that a project folder is never published
+as it is. `--prebuilt` uploads a finished build. It must be inside the
+project folder, and it is published as soon as the upload completes.
+`--preview` builds the deployment without activating it. The command
+prints the site's default address and the deployment's own preview address.
+`zarpa site list` shows the deployments, `zarpa site rollback` activates
+the previous ready one (only a pointer moves), and `zarpa site open` prints
+the address and opens it.
+
+What is uploaded is read once. The key scan reads those same bytes, and the
+archive is built from them. Upload rules:
+
+- `.zarpa/`, `.env*`, `.git` and `node_modules` are never uploaded, at any
+  depth;
+- a symbolic link stops the upload, and so does a function `path` or
+  `--prebuilt` folder that leads outside the project;
+- a Zarpa key or agent token in any file to upload blocks the upload
+  (exit 1). The engine scans the published files again.
+
 ## The app's server key
 
 `init` mints `ZARPA_API_KEY` with exactly the scopes the template's
@@ -140,8 +192,8 @@ environment.
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Runtime error (network, engine, files), or critical/high doctor findings |
-| 2 | Usage error, invalid manifest, untrusted endpoint, or a project folder you did not choose |
+| 1 | Runtime error (network, engine, files), critical/high doctor findings, a failed build, or a key in the files to upload |
+| 2 | Usage error, invalid manifest, untrusted endpoint, a project folder you did not choose, a runtime the engine does not run, or a token without the `deploy` scope |
 | 3 | The engine lacks a capability the template requires |
 | 4 | Applying the schema would need a destructive change |
 

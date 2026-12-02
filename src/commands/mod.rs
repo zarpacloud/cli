@@ -3,8 +3,11 @@
 //! tests drive it without touching the real environment.
 pub mod deploy;
 pub mod doctor;
+pub(crate) mod functions;
+pub mod hosting;
 pub mod init;
 pub mod mcp;
+pub mod site;
 pub mod templates;
 pub mod validate;
 

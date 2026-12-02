@@ -983,8 +983,13 @@ fn env_with(trusted: Option<String>) -> DeployEnv {
 
 /// Runs deploy with `--endpoint` = `flag` and `ZARPA_ENDPOINT` = `trusted`.
 fn run_deploy_with(dir: &Path, project: Option<&str>, flag: Option<String>, env: DeployEnv) -> (i32, String, String) {
-    let args =
-        DeployArgs { schema: true, dir: dir.to_path_buf(), endpoint: flag, project: project.map(str::to_string) };
+    let args = DeployArgs {
+        schema: true,
+        dir: dir.to_path_buf(),
+        endpoint: flag,
+        project: project.map(str::to_string),
+        ..DeployArgs::default()
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = deploy::run(&args, env, &mut out, &mut err);
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
@@ -1151,12 +1156,24 @@ fn deploy_usage_errors_exit_2() {
     assert!(err.contains("--project"), "{err}");
 
     // No --schema.
-    let args = DeployArgs { schema: false, dir: dir.path().to_path_buf(), endpoint: None, project: Some("x".into()) };
+    let args = DeployArgs {
+        schema: false,
+        dir: dir.path().to_path_buf(),
+        endpoint: None,
+        project: Some("x".into()),
+        ..DeployArgs::default()
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     assert_eq!(deploy::run(&args, env_with(None), &mut out, &mut err), exit::USAGE);
 
     // Missing token.
-    let args = DeployArgs { schema: true, dir: dir.path().to_path_buf(), endpoint: None, project: Some("x".into()) };
+    let args = DeployArgs {
+        schema: true,
+        dir: dir.path().to_path_buf(),
+        endpoint: None,
+        project: Some("x".into()),
+        ..DeployArgs::default()
+    };
     let env = DeployEnv {
         token: Err(anyhow::anyhow!("ZARPA_TOKEN is not set")),
         endpoint: None,

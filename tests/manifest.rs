@@ -746,3 +746,79 @@ fn binary_exit_codes() {
     // No project here: a usage error, before any network call.
     assert_eq!(status(&["doctor", "--dir", fixture("").to_str().unwrap()]), Some(exit::USAGE));
 }
+
+// ---- functions and site (C2, C3) -------------------------------------------
+
+fn with_site(site: Value) -> Value {
+    let mut v = load("valid_min.json");
+    v["requires"] = json!(["sites"]);
+    v["site"] = site;
+    v
+}
+
+#[test]
+fn manifest_schema_accepts_site() {
+    let m = validate(&with_site(json!({"id": "web", "name": "Web", "framework": "vite"}))).expect("minimal site");
+    let site = m.site.expect("site");
+    let set = site.settings();
+    assert_eq!(
+        (
+            set.install_command.as_str(),
+            set.build_command.as_str(),
+            set.output_directory.as_str(),
+            set.fallback_file.as_str()
+        ),
+        ("npm install", "npm run build", "./dist", "index.html"),
+        "omitted settings take the framework's defaults"
+    );
+    let full = json!({
+        "id": "web", "name": "Web", "framework": "astro", "installCommand": "npm ci", "buildCommand": "",
+        "outputDirectory": "./", "fallbackFile": "404.html"
+    });
+    let set = validate(&with_site(full)).expect("full site").site.unwrap().settings();
+    assert_eq!((set.install_command.as_str(), set.build_command.as_str()), ("npm ci", ""), "\"\" means none");
+    assert_eq!(set.output_directory, "./");
+
+    let mut v = with_site(json!({"id": "web", "name": "Web", "framework": "gatsby"}));
+    assert_issue(&v, "/site/framework", "");
+    v["site"] = json!({"id": "web", "name": "Web", "framework": "vite", "adapter": "ssr"});
+    assert_issue(&v, "/site", "adapter");
+    for bad in ["../dist", "/srv/www", "dist/../../x", "C:\\dist"] {
+        let v = with_site(json!({"id": "web", "name": "Web", "framework": "vite", "outputDirectory": bad}));
+        assert_issue(&v, "/site/outputDirectory", "inside");
+    }
+    let mut v = with_site(json!({"id": "web", "name": "Web", "framework": "vite"}));
+    v["requires"] = json!([]);
+    assert_issue(&v, "/requires", "\"sites\"");
+}
+
+#[test]
+fn site_frameworks_match_the_schema() {
+    let schema: Value = serde_json::from_str(zarpa_cli::manifest::SCHEMA).unwrap();
+    let listed: Vec<&str> = schema["$defs"]["site"]["properties"]["framework"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let known: Vec<&str> = zarpa_cli::manifest::SITE_FRAMEWORKS.iter().map(|f| f.key).collect();
+    assert_eq!(listed, known);
+}
+
+#[test]
+fn function_runtimes_are_the_engines() {
+    let mut v = load("valid_min.json");
+    v["requires"] = json!(["functions"]);
+    let f = |rt: &str| json!([{"id": "f", "name": "F", "path": "fn", "runtime": rt, "entrypoint": "index.js", "execute": []}]);
+    for ok in ["node-22", "bun-1.3"] {
+        v["functions"] = f(ok);
+        validate(&v).unwrap_or_else(|e| panic!("{ok}: {e:?}"));
+    }
+    for old in ["bun-1", "python-3.12"] {
+        v["functions"] = f(old);
+        assert_issue(&v, "/functions/0/runtime", "");
+    }
+    v["functions"] = f("node-22");
+    v["functions"][0]["commands"] = json!("npm ci");
+    assert_eq!(validate(&v).unwrap().functions[0].commands.as_deref(), Some("npm ci"));
+}

@@ -1,0 +1,181 @@
+//! What `deploy --functions`, `deploy --site` and `zarpa site` share: the
+//! deploy-scope check, packing a folder (scan first), waiting for a build,
+//! and the engine errors worth a precise fix.
+use super::{Failure, runtime, usage};
+use crate::endpoint::Endpoint;
+use crate::exit;
+use crate::http::ApiError;
+use crate::pack::{self, PackFile};
+use crate::project::ProjectApi;
+use crate::term;
+use serde_json::Value;
+use std::io::Write;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// How often and how long a deploy waits for a build.
+#[derive(Debug, Clone, Copy)]
+pub struct Wait {
+    pub interval: Duration,
+    pub timeout: Duration,
+}
+
+impl Default for Wait {
+    /// Builds run at most 900 s once started; queueing comes on top.
+    fn default() -> Wait {
+        Wait { interval: Duration::from_secs(2), timeout: Duration::from_secs(20 * 60) }
+    }
+}
+
+/// Build log lines printed when a build fails.
+pub const LOG_TAIL_LINES: usize = 30;
+
+/// Printed whenever the engine says the token may not deploy code.
+pub const DEPLOY_SCOPE_FIX: &str = "an agent token deploys code (functions and sites) only with the \"deploy\" scope, \
+     and only for a member who is a developer or above: create a token with the deploy scope in the Zarpa console \
+     (Connect > Agents) and export it as ZARPA_TOKEN";
+
+/// The engine error type of a key that lacks a scope.
+const UNAUTHORIZED_SCOPE: &str = "general_unauthorized_scope";
+
+/// Mints the session key and checks it holds `scope` (`functions.write` or
+/// `sites.write`) before anything is packed or written. An engine that
+/// does not list the scopes is trusted to refuse on its own.
+pub(crate) fn require_scope(api: &ProjectApi, scope: &str) -> Result<(), Failure> {
+    let scopes = api.session_scopes().map_err(runtime)?;
+    if let Some(s) = scopes
+        && !s.iter().any(|x| x == scope)
+    {
+        return Err(Failure(
+            exit::USAGE,
+            format!("this token's keys for the project lack {scope}: {DEPLOY_SCOPE_FIX}"),
+        ));
+    }
+    Ok(())
+}
+
+/// An engine error during a deploy, with the deploy-scope fix when the
+/// key lacked a scope.
+pub(crate) fn engine(what: &str, e: &ApiError) -> Failure {
+    if e.status == 401 && e.kind == UNAUTHORIZED_SCOPE {
+        return Failure(
+            exit::RUNTIME,
+            format!(
+                "{what}: {e}. Either the token lacks the deploy scope ({DEPLOY_SCOPE_FIX}), or the function holds \
+                 scopes your role does not (ask an admin)"
+            ),
+        );
+    }
+    Failure(exit::RUNTIME, format!("{what}: {e}"))
+}
+
+/// A packed folder: the archive and what went in.
+pub(crate) struct Packed {
+    pub archive: Vec<u8>,
+    /// Paths inside the archive.
+    pub paths: Vec<String>,
+    pub bytes: u64,
+}
+
+/// Reads `root` once ([`pack::collect`]), scans exactly those bytes for
+/// keys and packs exactly those bytes. A key blocks the upload (exit 1)
+/// before any request; the error names files and lines, never the key.
+pub(crate) fn pack_folder(what: &str, root: &Path) -> Result<Packed, Failure> {
+    let files: Vec<PackFile> = pack::collect(root, pack::CODE_LIMITS).map_err(|m| usage(format!("{what}: {m}")))?;
+    if files.is_empty() {
+        return Err(usage(format!("{what}: {} has no files to upload", root.display())));
+    }
+    let hits = pack::key_hits(&files);
+    if !hits.is_empty() {
+        let shown: Vec<&str> = hits.iter().take(5).map(String::as_str).collect();
+        return Err(runtime(format!(
+            "{what}: upload blocked: {} Zarpa key(s) in the files to upload ({}). Keep keys in .env.local or a \
+             function variable, never in code or build output, then deploy again",
+            hits.len(),
+            shown.join(", ")
+        )));
+    }
+    let archive = pack::tar_gz(&files).map_err(runtime)?;
+    if archive.len() > pack::MAX_ARCHIVE_BYTES {
+        return Err(runtime(format!(
+            "{what}: the archive is {} bytes; the engine takes at most {} (leave build output and dependencies out)",
+            archive.len(),
+            pack::MAX_ARCHIVE_BYTES
+        )));
+    }
+    let bytes = files.iter().map(|f| f.bytes.len() as u64).sum();
+    Ok(Packed { paths: files.into_iter().map(|f| f.path).collect(), bytes, archive })
+}
+
+/// A deployment status a build never leaves.
+pub fn finished(status: &str) -> bool {
+    matches!(status, "ready" | "failed" | "canceled")
+}
+
+/// A string field of an engine object (`""` when absent).
+pub(crate) fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Polls the deployment at `path` until its build finishes, printing each
+/// new status. `first` is the answer of the upload.
+pub(crate) fn wait_build(
+    api: &ProjectApi,
+    path: &str,
+    first: Value,
+    wait: Wait,
+    what: &str,
+    out: &mut dyn Write,
+) -> Result<Value, Failure> {
+    let started = Instant::now();
+    let mut dep = first;
+    let mut shown = String::new();
+    loop {
+        let status = s(&dep, "status").to_string();
+        if status != shown {
+            writeln!(out, "{what}: {}", term::line(&status)).map_err(runtime)?;
+            shown = status.clone();
+        }
+        if finished(&status) {
+            return Ok(dep);
+        }
+        if started.elapsed() >= wait.timeout {
+            return Err(runtime(format!(
+                "{what}: still {} after {} s; the build goes on in the engine (check it with zarpa site list or the console)",
+                term::line(&status),
+                wait.timeout.as_secs()
+            )));
+        }
+        std::thread::sleep(wait.interval);
+        dep = api
+            .get_opt(path)
+            .map_err(|e| engine(what, &e))?
+            .ok_or_else(|| runtime(format!("{what}: the deployment is gone")))?;
+    }
+}
+
+/// The last `n` lines of a build log, escaped for the terminal.
+pub fn log_tail(logs: &str, n: usize) -> String {
+    let lines: Vec<&str> = logs.lines().collect();
+    let start = lines.len().saturating_sub(n);
+    lines[start..].iter().map(|l| format!("  | {}", term::line(l))).collect::<Vec<_>>().join("\n")
+}
+
+/// A failed or canceled build: exit 1 with the log tail.
+pub(crate) fn build_failed(what: &str, dep: &Value) -> Failure {
+    let tail = log_tail(s(dep, "buildLogs"), LOG_TAIL_LINES);
+    let tail = if tail.is_empty() { "  (no build log)".to_string() } else { tail };
+    Failure(exit::RUNTIME, format!("{what}: build {}; last lines of its log:\n{tail}", term::line(s(dep, "status"))))
+}
+
+/// The function's public URL: its own host when the engine has one, else
+/// the path route.
+pub fn function_url(endpoint: &Endpoint, project: &str, id: &str, function: &Value) -> String {
+    match s(function, "zarpaDomain") {
+        "" => format!("{}/v1/zarpa/fn/{project}/{id}", endpoint.base()),
+        host => {
+            let scheme = if endpoint.base().starts_with("http://") { "http" } else { "https" };
+            format!("{scheme}://{host}/")
+        }
+    }
+}

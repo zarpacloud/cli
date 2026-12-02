@@ -23,7 +23,7 @@
     "requires": {
       "type": "array",
       "uniqueItems": true,
-      "items": { "enum": ["db", "auth", "storage", "functions", "cron", "realtime", "rooms", "vectors", "mail"] }
+      "items": { "enum": ["db", "auth", "storage", "functions", "cron", "realtime", "rooms", "vectors", "mail", "sites"] }
     },
     "database": {
       "type": "object",
@@ -38,6 +38,7 @@
     "collections": { "type": "array", "default": [], "items": { "$ref": "#/$defs/collection" } },
     "buckets": { "type": "array", "default": [], "items": { "$ref": "#/$defs/bucket" } },
     "functions": { "type": "array", "default": [], "items": { "$ref": "#/$defs/function" } },
+    "site": { "$ref": "#/$defs/site" },
     "serverKey": {
       "description": "Runtime key the app's server code uses. Only data (documents, rows, files) and teams scopes are allowed.",
       "type": "object",
@@ -207,7 +208,7 @@
         "id": { "$ref": "#/$defs/customId" },
         "name": { "$ref": "#/$defs/label" },
         "path": { "$ref": "#/$defs/relativePath" },
-        "runtime": { "enum": ["node-22", "bun-1", "python-3.12"] },
+        "runtime": { "description": "Runtimes the engine serves (GET /v1/functions/runtimes).", "enum": ["node-22", "bun-1.3"] },
         "entrypoint": { "$ref": "#/$defs/relativePath" },
         "execute": {
           "description": "Roles allowed to run the function, such as \"users\" or \"team:admins\".",
@@ -222,7 +223,25 @@
         },
         "schedule": { "description": "Cron expression (5 fields).", "type": "string", "minLength": 1, "maxLength": 128 },
         "events": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 256 } },
-        "timeout": { "description": "Seconds.", "type": "integer", "minimum": 1, "maximum": 900 }
+        "timeout": { "description": "Seconds.", "type": "integer", "minimum": 1, "maximum": 900 },
+        "commands": { "description": "Build commands run before the code is packaged, e.g. npm install.", "type": "string", "maxLength": 8192 }
+      }
+    },
+    "site": {
+      "description": "The static site zarpa deploy --site publishes. Omitted commands and folders take the framework's defaults; an empty string means none. Needs \"sites\" in requires.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "framework"],
+      "properties": {
+        "id": { "$ref": "#/$defs/customId" },
+        "name": { "$ref": "#/$defs/label" },
+        "framework": {
+          "enum": ["other", "vite", "react", "vue", "astro", "sveltekit", "angular", "nuxt", "nextjs", "analog", "remix", "tanstack-start", "react-native"]
+        },
+        "installCommand": { "type": "string", "maxLength": 8192 },
+        "buildCommand": { "type": "string", "maxLength": 8192 },
+        "outputDirectory": { "description": "Folder that is served, relative to the uploaded files (./ = all of them).", "type": "string", "maxLength": 255 },
+        "fallbackFile": { "description": "File served for unknown paths (single-page apps), e.g. index.html.", "type": "string", "maxLength": 255 }
       }
     },
     "envVar": {

@@ -157,6 +157,7 @@ pub enum Capability {
     Rooms,
     Vectors,
     Mail,
+    Sites,
 }
 
 impl Capability {
@@ -171,6 +172,7 @@ impl Capability {
             Capability::Rooms => "rooms",
             Capability::Vectors => "vectors",
             Capability::Mail => "mail",
+            Capability::Sites => "sites",
         }
     }
 }
@@ -304,10 +306,18 @@ pub struct Bucket {
 pub enum Runtime {
     #[serde(rename = "node-22")]
     Node22,
-    #[serde(rename = "bun-1")]
-    Bun1,
-    #[serde(rename = "python-3.12")]
-    Python312,
+    #[serde(rename = "bun-1.3")]
+    Bun13,
+}
+
+impl Runtime {
+    /// The engine's runtime id (`GET /v1/functions/runtimes` `$id`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Runtime::Node22 => "node-22",
+            Runtime::Bun13 => "bun-1.3",
+        }
+    }
 }
 
 /// A function the template ships under `functions/` (deployed from E1 on).
@@ -333,6 +343,84 @@ pub struct Function {
     /// Seconds (1-900).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u32>,
+    /// Build commands run before the code is packaged (`npm install`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<String>,
+}
+
+/// Static defaults of a site framework (mirror of the engine's
+/// `zarpa_sites::frameworks`): install, build, output folder, SPA fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SiteFramework {
+    pub key: &'static str,
+    pub install_command: &'static str,
+    pub build_command: &'static str,
+    pub output_directory: &'static str,
+    pub fallback_file: &'static str,
+}
+
+const fn fw(key: &'static str, i: &'static str, b: &'static str, o: &'static str, f: &'static str) -> SiteFramework {
+    SiteFramework { key, install_command: i, build_command: b, output_directory: o, fallback_file: f }
+}
+
+/// Every framework a site may declare (the schema's enum), with the
+/// engine's static defaults. `other` builds nothing: its upload is served.
+pub const SITE_FRAMEWORKS: [SiteFramework; 13] = [
+    fw("other", "", "", "./", ""),
+    fw("vite", "npm install", "npm run build", "./dist", "index.html"),
+    fw("react", "npm install", "npm run build", "./dist", "index.html"),
+    fw("vue", "npm install", "npm run build", "./dist", "index.html"),
+    fw("astro", "npm install", "npm run build", "./dist", ""),
+    fw("sveltekit", "npm install", "npm run build", "./build", ""),
+    fw("angular", "npm install", "npm run build", "./dist/angular/browser", "index.html"),
+    fw("nuxt", "npm install", "npm run generate", "./.output/public", ""),
+    fw("nextjs", "npm install", "npm run build", "./out", ""),
+    fw("analog", "npm install", "npm run build", "./dist/analog/public", ""),
+    fw("remix", "npm install", "npm run build", "./build/client", ""),
+    fw("tanstack-start", "npm install", "npm run build", "./dist/client", ""),
+    fw("react-native", "npm install", "npx expo export --platform web", "./dist", "index.html"),
+];
+
+/// The static site the project publishes (`zarpa deploy --site`). Omitted
+/// commands and folders take the framework's defaults; `""` means none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Site {
+    pub id: String,
+    pub name: String,
+    pub framework: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_command: Option<String>,
+    /// Folder of the build (or of a prebuilt upload) that is served.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_directory: Option<String>,
+    /// File served for unknown paths (single-page apps), e.g. `index.html`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_file: Option<String>,
+}
+
+/// A site's settings with the framework defaults applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteSettings {
+    pub install_command: String,
+    pub build_command: String,
+    pub output_directory: String,
+    pub fallback_file: String,
+}
+
+impl Site {
+    pub fn settings(&self) -> SiteSettings {
+        let d = SITE_FRAMEWORKS.iter().find(|f| f.key == self.framework).copied().unwrap_or(SITE_FRAMEWORKS[0]);
+        let pick = |v: &Option<String>, def: &str| v.clone().unwrap_or_else(|| def.to_string());
+        SiteSettings {
+            install_command: pick(&self.install_command, d.install_command),
+            build_command: pick(&self.build_command, d.build_command),
+            output_directory: pick(&self.output_directory, d.output_directory),
+            fallback_file: pick(&self.fallback_file, d.fallback_file),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -442,6 +530,8 @@ pub struct Manifest {
     #[serde(default)]
     pub functions: Vec<Function>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<Site>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_key: Option<ServerKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_key: Option<ClientKeyDecl>,
@@ -495,6 +585,7 @@ fn semantic_issues(m: &Manifest) -> Vec<Issue> {
     check_collections(m, &mut out);
     check_buckets(m, &mut out);
     check_functions(m, &mut out);
+    check_site(m, &mut out);
     check_requires(m, &mut out);
     check_env(m, &mut out);
     check_server_key(m, &mut out);
@@ -790,6 +881,29 @@ fn check_functions(m: &Manifest, out: &mut Vec<Issue>) {
     }
 }
 
+fn check_site(m: &Manifest, out: &mut Vec<Issue>) {
+    let Some(s) = &m.site else { return };
+    for (field, v) in [("outputDirectory", &s.output_directory), ("fallbackFile", &s.fallback_file)] {
+        if let Some(p) = v
+            && !inside_or_root(p)
+        {
+            out.push(Issue::new(
+                format!("/site/{field}"),
+                format!("path \"{p}\" must be relative and stay inside the site's files"),
+            ));
+        }
+    }
+}
+
+/// A path the engine takes for a site folder or file: relative, no `..`,
+/// no backslash, drive or control character; `./` (the root) is allowed.
+fn inside_or_root(p: &str) -> bool {
+    !p.starts_with('/')
+        && !p.contains(['\\', ':'])
+        && !p.chars().any(char::is_control)
+        && Path::new(p).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
 /// Each declared resource needs the capability that serves it.
 fn check_requires(m: &Manifest, out: &mut Vec<Issue>) {
     let needs = [
@@ -797,6 +911,7 @@ fn check_requires(m: &Manifest, out: &mut Vec<Issue>) {
         (!m.buckets.is_empty(), Capability::Storage, "buckets are declared"),
         (!m.functions.is_empty(), Capability::Functions, "functions are declared"),
         (m.functions.iter().any(|f| f.schedule.is_some()), Capability::Cron, "a function has a schedule"),
+        (m.site.is_some(), Capability::Sites, "a site is declared"),
         (m.seed.as_ref().is_some_and(|s| !s.users.is_empty()), Capability::Auth, "seed users are declared"),
         (m.seed.as_ref().is_some_and(|s| !s.teams.is_empty()), Capability::Auth, "seed teams are declared"),
         (

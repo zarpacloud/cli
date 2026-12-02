@@ -13,7 +13,7 @@ use crate::http::{self, ApiError, Http, Secret};
 use crate::manifest::{
     AttrType, Attribute, Bucket, Collection, Database, Index, IndexType, Order, SeedMember, SeedTeam, SeedUser,
 };
-use reqwest::Method;
+pub use reqwest::Method;
 use reqwest::blocking::Response;
 use serde_json::{Map, Value, json};
 use std::sync::{Mutex, PoisonError};
@@ -25,6 +25,11 @@ pub const KEY_REFUSED: &str = "user_unauthorized";
 const PAGE: usize = 100;
 /// Upper bound on pages per list, so a misbehaving server cannot loop us.
 const MAX_PAGES: usize = 1_000;
+/// Chunk size of deployment uploads (the engine's and the SDKs').
+pub const UPLOAD_CHUNK: usize = 5 * 1024 * 1024;
+/// Time allowed for one upload request: the last chunk is inspected (and a
+/// prebuilt site published) before the engine answers.
+const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Where the project key comes from.
 #[derive(Debug, Clone)]
@@ -110,14 +115,100 @@ impl ProjectApi {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> Result<Response, ApiError> {
+        self.with_key(|key| self.send_once(key, &method, path, query, body))
+    }
+
+    /// Runs `call` with the current key; a session key refused with `401
+    /// user_unauthorized` is minted again and `call` runs once more.
+    fn with_key(&self, call: impl Fn(&Secret) -> Result<Response, ApiError>) -> Result<Response, ApiError> {
         let key = self.key(false)?;
-        match self.send_once(&key, &method, path, query, body) {
+        match call(&key) {
             Err(e) if e.status == 401 && e.kind == KEY_REFUSED && matches!(self.source, KeySource::Session(..)) => {
                 let key = self.key(true)?;
-                self.send_once(&key, &method, path, query, body)
+                call(&key)
             }
             other => other,
         }
+    }
+
+    /// Mints a fresh session key now and returns its scopes (`None` for a
+    /// fixed key, or when the engine does not list them). Commands that
+    /// deploy code check them before anything is written.
+    pub fn session_scopes(&self) -> Result<Option<Vec<String>>, ApiError> {
+        let KeySource::Session(console, project) = &self.source else { return Ok(None) };
+        let (key, scopes) = console.session_key_with_scopes(project)?;
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(key);
+        Ok(scopes)
+    }
+
+    // ------------------------------------------------- functions and sites
+
+    /// `GET` a JSON resource under `/v1`; `None` on `404`.
+    pub fn get_opt(&self, path: &str) -> Result<Option<Value>, ApiError> {
+        match self.send(Method::GET, path, &[], None) {
+            Ok(resp) => http::json(resp).map(Some),
+            Err(e) if e.status == 404 => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `GET` with query parameters.
+    pub fn get_query(&self, path: &str, query: &[(&str, String)]) -> Result<Value, ApiError> {
+        http::json(self.send(Method::GET, path, query, None)?)
+    }
+
+    /// A JSON request with a body; the JSON answer.
+    pub fn call(&self, method: Method, path: &str, body: &Value) -> Result<Value, ApiError> {
+        http::json(self.send(method, path, &[], Some(body))?)
+    }
+
+    /// Uploads `archive` as a deployment (`POST` multipart, field `code`)
+    /// with the text `fields`, the way the Appwrite SDKs do: one request up
+    /// to 5 MiB, else 5 MiB chunks with `Content-Range`, the later ones
+    /// naming the upload with `x-appwrite-id`. Returns the engine's answer
+    /// to the last chunk (the deployment).
+    pub fn upload(&self, path: &str, fields: &[(&str, String)], archive: &[u8]) -> Result<Value, ApiError> {
+        let total = archive.len();
+        let chunks = total.div_ceil(UPLOAD_CHUNK).max(1);
+        let mut upload_id: Option<String> = None;
+        let mut last = Value::Null;
+        for index in 0..chunks {
+            let start = index * UPLOAD_CHUNK;
+            let end = (start + UPLOAD_CHUNK).min(total);
+            let part = &archive[start..end];
+            let resp = self.with_key(|key| {
+                let mut form = reqwest::blocking::multipart::Form::new();
+                for (k, v) in fields {
+                    form = form.text(k.to_string(), v.clone());
+                }
+                let code = reqwest::blocking::multipart::Part::bytes(part.to_vec())
+                    .file_name("code.tar.gz")
+                    .mime_str("application/gzip")
+                    .map_err(|e| ApiError::local("argument_invalid", e.to_string()))?;
+                let mut rb = self
+                    .http
+                    .client()
+                    .post(format!("{}{path}", self.endpoint.v1()))
+                    .timeout(UPLOAD_TIMEOUT)
+                    .header("X-Appwrite-Project", &self.project_id)
+                    .header("X-Appwrite-Key", key.expose())
+                    .header("X-SDK-Language", "cli")
+                    .header(reqwest::header::ACCEPT, "application/json")
+                    .multipart(form.part("code", code));
+                if chunks > 1 {
+                    rb = rb.header(reqwest::header::CONTENT_RANGE, format!("bytes {start}-{}/{total}", end - 1));
+                }
+                if let Some(id) = &upload_id {
+                    rb = rb.header("x-appwrite-id", id);
+                }
+                self.http.send(rb)
+            })?;
+            last = http::json(resp)?;
+            if upload_id.is_none() {
+                upload_id = Some(http::str_field(&last, "/$id")?);
+            }
+        }
+        Ok(last)
     }
 
     fn create(&self, path: &str, body: &Value) -> Result<Created, ApiError> {

@@ -10,6 +10,7 @@ pub mod http;
 pub mod locale;
 pub mod localscan;
 pub mod manifest;
+pub mod pack;
 pub mod project;
 pub mod proof;
 pub mod seed;
