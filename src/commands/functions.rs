@@ -129,6 +129,7 @@ pub(crate) fn deploy(
         let path = format!("/functions/{}", seg(&f.id).map_err(runtime)?);
         let done = upsert(api, &f, &path)?;
         writeln!(out, "{what}: {done}").map_err(io)?;
+        hosting::print_skipped(&what, &packed, out)?;
         let mut fields = vec![("entrypoint", f.entrypoint.clone()), ("activate", "true".to_string())];
         if let Some(c) = &f.commands {
             fields.push(("commands", c.clone()));

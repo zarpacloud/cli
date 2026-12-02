@@ -857,3 +857,156 @@ fn site_list_and_open() {
     assert_eq!(code, exit::RUNTIME, "{err}");
     assert!(out.is_empty() && err.contains("no http(s) address"), "{err}");
 }
+
+// ---- Fix round: review M1, M2, L1 ---------------------------------------------
+
+/// Review M1: a project folder is never published as it is, whatever
+/// `--prebuilt` or `outputDirectory` says.
+#[test]
+fn prebuilt_project_folder_is_refused() {
+    let server = site_server(&DEPLOY_SCOPES);
+    let writes = mock_any_write(&server);
+    let dir = project_dir(&server, &manifest(web_site("other")));
+    write(dir.path(), "index.html", "<h1>hi</h1>");
+    write(dir.path(), "app/zarpa.json", "{}");
+    write(dir.path(), "app/index.html", "<h1>nested project</h1>");
+    write(dir.path(), "state/.zarpa/project.json", "{}");
+    write(dir.path(), "state/index.html", "<h1>x</h1>");
+    for p in [dir.path().to_path_buf(), dir.path().join("."), dir.path().join("app"), dir.path().join("state")] {
+        let (code, _, err) = deploy_run(dir.path(), Some(&server), site_deploy(Some(p.clone()), false));
+        assert_eq!(code, exit::USAGE, "{}: {err}", p.display());
+        assert!(err.contains("point --prebuilt at your build output (e.g. dist/)"), "{err}");
+    }
+    // A build whose output folder is the project root.
+    let mut m = manifest(web_site("vite"));
+    m["site"]["outputDirectory"] = json!("./");
+    let dir = project_dir(&server, &m);
+    write(dir.path(), "package.json", "{}");
+    let (code, _, err) = deploy_run(dir.path(), Some(&server), site_deploy(None, false));
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("point outputDirectory in zarpa.json at your build output"), "{err}");
+    writes.assert_calls(0);
+}
+
+fn prebuilt_upload_server(bodies: &Arc<Mutex<Vec<Vec<u8>>>>) -> MockServer {
+    let server = site_server(&DEPLOY_SCOPES);
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web");
+        then.status(200).json_body(site_json("d1"));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/web/deployments").is_true(recorder(bodies));
+        then.status(202).json_body(json!({"$id": "d1", "status": "ready", "previewUrl": PREVIEW_URL}));
+    });
+    server
+}
+
+/// Review M2: well-known secret files never leave, and the output says
+/// which were left out.
+#[test]
+fn secret_files_are_left_out_and_reported() {
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let server = prebuilt_upload_server(&bodies);
+    let dir = project_dir(&server, &manifest(web_site("vite")));
+    let d = dir.path();
+    write(d, "dist/index.html", "<h1>hi</h1>");
+    write(d, "dist/docs/key-concepts.html", "<p>not a key file</p>");
+    let npm_token = format!("npm_{}", "Ab3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6");
+    for secret in [
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        ".git-credentials",
+        "server.pem",
+        "tls.key",
+        "cert.p12",
+        "cert.pfx",
+        "id_rsa",
+        "id_rsa.pub",
+        "id_ed25519",
+        ".aws/credentials",
+        ".ssh/config",
+        ".docker/config.json",
+        "assets/.docker/config.json",
+        "assets/deploy.KEY",
+    ] {
+        // Each holds a token: left out, so it never blocks the upload either.
+        write(d, &format!("dist/{secret}"), &format!("//registry.npmjs.org/:_authToken={npm_token}\n"));
+    }
+    write(d, "dist/.docker/daemon.json", "{}");
+    let (code, out, err) = deploy_run(d, Some(&server), site_deploy(Some(d.join("dist")), false));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("left out secret files: .aws/, .docker/config.json, .git-credentials"), "{out}");
+    let files = uploaded_files(&bodies.lock().unwrap()[0]);
+    let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(paths, [".docker/daemon.json", "docs/key-concepts.html", "index.html"]);
+    assert!(!String::from_utf8_lossy(&bodies.lock().unwrap()[0]).contains(&npm_token));
+}
+
+/// Review M2: tokens of other services and private keys in a file to
+/// upload block it like a Zarpa key, naming file, line and kind only.
+#[test]
+fn third_party_tokens_block_upload() {
+    let server = site_server(&DEPLOY_SCOPES);
+    let writes = mock_any_write(&server);
+    let dir = project_dir(&server, &manifest(web_site("vite")));
+    let d = dir.path();
+    write(d, "dist/index.html", "<h1>hi</h1>");
+    let secrets = [
+        ("npm.js", format!("const t = \"npm_{}\";", "Ab3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6"), "npm token"),
+        ("gh.js", format!("x\nfetch(u, {{auth: 'ghp_{}'}})", "Ab3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6"), "GitHub token"),
+        ("pat.js", format!("// t=github_pat_{}", "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz"), "GitHub token"),
+        ("aws.js", "export const id = 'AKIAIOSFODNN7EXAMPLE';".to_string(), "AWS access key"),
+        ("cert.txt", "a\nb\n-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n".to_string(), "private key"),
+    ];
+    for (name, text, _) in &secrets {
+        write(d, &format!("dist/assets/{name}"), text);
+    }
+    let (code, out, err) = deploy_run(d, Some(&server), site_deploy(Some(d.join("dist")), false));
+    assert_eq!(code, exit::RUNTIME, "{err}");
+    assert!(err.contains("upload blocked: 5 secret(s)"), "{err}");
+    for (want, kind) in [
+        ("assets/aws.js:1", "AWS access key"),
+        ("assets/cert.txt:3", "private key"),
+        ("assets/gh.js:2", "GitHub token"),
+        ("assets/npm.js:1", "npm token"),
+        ("assets/pat.js:1", "GitHub token"),
+    ] {
+        assert!(err.contains(&format!("{want} ({kind})")), "{want}: {err}");
+    }
+    assert!(!err.contains("Ab3dE6gH9jK2") && !out.contains("Ab3dE6gH9jK2") && !err.contains("AKIAIOSFODNN7"), "{err}");
+    writes.assert_calls(0);
+
+    // Look-alikes are not tokens.
+    for benign in ["npm_install()", "ghp_short", "AKIA-lowercase", "-----BEGIN PUBLIC KEY-----", "my_npm_"] {
+        assert!(zarpa_cli::pack::hits_in("f.js", benign.as_bytes()).is_empty(), "{benign}");
+    }
+}
+
+/// Review L1: the exclusions ignore case (`.ENV` is read as `.env` by dotenv
+/// on case-insensitive file systems).
+#[test]
+fn exclusions_ignore_case() {
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let server = prebuilt_upload_server(&bodies);
+    let dir = project_dir(&server, &manifest(web_site("vite")));
+    let d = dir.path();
+    write(d, "dist/index.html", "<h1>hi</h1>");
+    for name in [
+        ".ENV",
+        ".Env.local",
+        "sub/.eNv.production",
+        "Node_Modules/x.js",
+        ".GIT/config",
+        ".Zarpa/credentials.json",
+        "ID_RSA",
+        ".NPMRC",
+    ] {
+        write(d, &format!("dist/{name}"), "SECRET_VALUE=1\n");
+    }
+    let (code, out, err) = deploy_run(d, Some(&server), site_deploy(Some(d.join("dist")), false));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let files = uploaded_files(&bodies.lock().unwrap()[0]);
+    let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(paths, ["index.html"]);
+}

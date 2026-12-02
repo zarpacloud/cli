@@ -180,12 +180,24 @@ the address and opens it.
 What is uploaded is read once. The key scan reads those same bytes, and the
 archive is built from them. Upload rules:
 
-- `.zarpa/`, `.env*`, `.git` and `node_modules` are never uploaded, at any
-  depth;
+- some files are never uploaded, at any depth (names compared without
+  case): `.git` and `node_modules`, and secret files (`.zarpa/`, `.env*`,
+  `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `*.pem`, `*.key`,
+  `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `.aws/`, `.ssh/`,
+  `.docker/config.json`). The output lists the secret files it left out;
+- a `--prebuilt` folder that is the project folder, or that holds
+  `zarpa.json` or `.zarpa/`, is refused. So is an `outputDirectory` of
+  `./` for a build. Point either one at the build output, e.g. `dist/`;
 - a symbolic link stops the upload, and so does a function `path` or
   `--prebuilt` folder that leads outside the project;
-- a Zarpa key or agent token in any file to upload blocks the upload
-  (exit 1). The engine scans the published files again.
+- a secret in any file to upload blocks the upload (exit 1). The error
+  names the file, line and kind, never the value. Secrets are Zarpa keys,
+  agent tokens, npm tokens (`npm_`), GitHub tokens (`ghp_`, `github_pat_`),
+  AWS access keys (`AKIA`) and private key headers. The engine scans the
+  published files again;
+- an upload sent in chunks that stops halfway is deleted on the engine
+  (best effort). This happens when a chunk fails, on Ctrl-C and on SIGTERM.
+  Without it, the engine would keep the upload's slot for 24 hours.
 
 ## The app's server key
 

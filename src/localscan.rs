@@ -80,6 +80,36 @@ pub fn key_lines(bytes: &[u8]) -> Vec<usize> {
         .collect()
 }
 
+/// Tokens and private keys of other services that must never ship in an
+/// upload, each with the kind named in a finding.
+static SECRET_RES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    [
+        (r"npm_[A-Za-z0-9]{36}", "npm token"),
+        (r"gh[pousr]_[A-Za-z0-9]{36}", "GitHub token"),
+        (r"github_pat_[A-Za-z0-9_]{22,}", "GitHub token"),
+        (r"(AKIA|ASIA)[0-9A-Z]{16}", "AWS access key"),
+        (r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----", "private key"),
+    ]
+    .into_iter()
+    .map(|(re, kind)| (Regex::new(&format!(r"(^|[^A-Za-z0-9_]){re}")).expect("secret regex"), kind))
+    .collect()
+});
+
+/// The 1-based lines of `bytes` holding a token or private key of another
+/// service (npm, GitHub, AWS, PEM private keys), with its kind. Code
+/// uploads (`crate::pack`) block on them like on Zarpa keys.
+pub fn secret_lines(bytes: &[u8]) -> Vec<(usize, &'static str)> {
+    let mut out: Vec<(usize, &'static str)> = SECRET_RES
+        .iter()
+        .flat_map(|(re, kind)| {
+            re.find_iter(bytes).map(move |m| (bytes[..m.end()].iter().filter(|b| **b == b'\n').count() + 1, *kind))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn real_key(body: &[u8]) -> bool {
     body.iter().collect::<BTreeSet<_>>().len() >= MIN_DISTINCT
 }

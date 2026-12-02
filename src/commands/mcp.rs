@@ -280,18 +280,15 @@ impl Bridge<'_> {
         // two can never disagree on what leaves this machine.
         let found: Vec<String> = files
             .iter()
-            .flat_map(|(path, text)| {
-                let lines = localscan::key_lines(text.as_str().unwrap_or_default().as_bytes());
-                lines.into_iter().map(move |l| format!("{path}:{l}"))
-            })
+            .flat_map(|(path, text)| pack::hits_in(path, text.as_str().unwrap_or_default().as_bytes()))
             .collect();
         if !found.is_empty() {
             return tool_error(
                 id,
                 modern,
                 "key_in_files",
-                &format!("Upload blocked: {} Zarpa key(s) in the files ({}).", found.len(), found[0]),
-                "Remove the key from the files (keep it in .env.local or a function variable), then deploy again.",
+                &format!("Upload blocked: {} secret(s) in the files ({}).", found.len(), found[0]),
+                "Remove the secret from the files (keep it in .env.local or a function variable), then deploy again.",
             );
         }
         let mut a = Map::new();

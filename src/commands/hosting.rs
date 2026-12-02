@@ -75,13 +75,16 @@ pub(crate) struct Packed {
     /// Paths inside the archive.
     pub paths: Vec<String>,
     pub bytes: u64,
+    /// Secret files and folders left out.
+    pub skipped: Vec<String>,
 }
 
 /// Reads `root` once ([`pack::collect`]), scans exactly those bytes for
 /// keys and packs exactly those bytes. A key blocks the upload (exit 1)
 /// before any request; the error names files and lines, never the key.
 pub(crate) fn pack_folder(what: &str, root: &Path) -> Result<Packed, Failure> {
-    let files: Vec<PackFile> = pack::collect(root, pack::CODE_LIMITS).map_err(|m| usage(format!("{what}: {m}")))?;
+    let collected = pack::collect_report(root, pack::CODE_LIMITS).map_err(|m| usage(format!("{what}: {m}")))?;
+    let files: Vec<PackFile> = collected.files;
     if files.is_empty() {
         return Err(usage(format!("{what}: {} has no files to upload", root.display())));
     }
@@ -89,8 +92,9 @@ pub(crate) fn pack_folder(what: &str, root: &Path) -> Result<Packed, Failure> {
     if !hits.is_empty() {
         let shown: Vec<&str> = hits.iter().take(5).map(String::as_str).collect();
         return Err(runtime(format!(
-            "{what}: upload blocked: {} Zarpa key(s) in the files to upload ({}). Keep keys in .env.local or a \
-             function variable, never in code or build output, then deploy again",
+            "{what}: upload blocked: {} secret(s) in the files to upload ({}): Zarpa keys, tokens of other \
+             services or private keys. Keep them in .env.local or a function variable, never in code or build \
+             output, then deploy again",
             hits.len(),
             shown.join(", ")
         )));
@@ -104,7 +108,17 @@ pub(crate) fn pack_folder(what: &str, root: &Path) -> Result<Packed, Failure> {
         )));
     }
     let bytes = files.iter().map(|f| f.bytes.len() as u64).sum();
-    Ok(Packed { paths: files.into_iter().map(|f| f.path).collect(), bytes, archive })
+    Ok(Packed { paths: files.into_iter().map(|f| f.path).collect(), bytes, archive, skipped: collected.skipped })
+}
+
+/// Prints which secret files were left out of an upload (never their contents).
+pub(crate) fn print_skipped(what: &str, packed: &Packed, out: &mut dyn Write) -> Result<(), Failure> {
+    if packed.skipped.is_empty() {
+        return Ok(());
+    }
+    let shown: Vec<String> = packed.skipped.iter().take(8).map(|p| term::line(p)).collect();
+    let more = if packed.skipped.len() > 8 { format!(" and {} more", packed.skipped.len() - 8) } else { String::new() };
+    writeln!(out, "{what}: left out secret files: {}{more}", shown.join(", ")).map_err(runtime)
 }
 
 /// A deployment status a build never leaves.

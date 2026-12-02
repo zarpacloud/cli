@@ -1,12 +1,15 @@
 //! What leaves this machine when code is deployed: one walk that reads the
-//! files of a folder into memory, the key scan over exactly those bytes,
+//! files of a folder into memory, the secret scan over exactly those bytes,
 //! and the `.tar.gz` built from those same bytes. The scan and the upload
 //! can therefore never disagree on what is sent.
 //!
-//! Never taken, at any depth: `.zarpa/` (credentials and project state),
-//! `.env*`, `.git` and `node_modules`. A symbolic link, or anything that is
-//! not a plain file or folder, stops the walk: nothing outside the folder
-//! can be pulled in through a link.
+//! Never taken, at any depth (names compared without case, as macOS and
+//! Windows file systems and dotenv do): `.git` and `node_modules`, and the
+//! secret files of [`secret_file`]: `.zarpa/` (credentials and project
+//! state), `.env*`, package-manager and git credentials, private keys and
+//! certificates, `.aws/`, `.ssh/` and `.docker/config.json`. A symbolic
+//! link, or anything that is not a plain file or folder, stops the walk:
+//! nothing outside the folder can be pulled in through a link.
 use crate::localscan;
 use std::io::Write;
 use std::path::Path;
@@ -36,15 +39,55 @@ pub struct PackFile {
     pub bytes: Vec<u8>,
 }
 
-/// Names never uploaded, wherever they are in the tree.
+/// What one walk read, and the secret files it left out.
+#[derive(Debug, Clone, Default)]
+pub struct Collected {
+    pub files: Vec<PackFile>,
+    /// Paths of the secret files and folders skipped (`dir/` for a folder).
+    pub skipped: Vec<String>,
+}
+
+/// Folders never uploaded and not worth a notice.
+fn quiet_dir(lower: &str) -> bool {
+    lower == ".git" || lower == "node_modules"
+}
+
+/// A secret file or folder, never uploaded: `rel` is its path below the
+/// walked folder, `/`-separated. Compared without case.
+pub fn secret_file(rel: &str, is_dir: bool) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    if is_dir {
+        return matches!(name, ".zarpa" | ".aws" | ".ssh");
+    }
+    const NAMES: [&str; 4] = [".npmrc", ".pypirc", ".netrc", ".git-credentials"];
+    const EXTENSIONS: [&str; 4] = [".pem", ".key", ".p12", ".pfx"];
+    name.starts_with(".env")
+        || NAMES.contains(&name)
+        || EXTENSIONS.iter().any(|e| name.ends_with(e))
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || lower == ".docker/config.json"
+        || lower.ends_with("/.docker/config.json")
+}
+
+/// Names never uploaded, wherever they are in the tree (a folder named
+/// `name`, or a file named `name` at the root): `.git`, `node_modules` and
+/// the [`secret_file`]s.
 pub fn excluded(name: &str) -> bool {
-    name == ".git" || name == "node_modules" || name == ".zarpa" || name.starts_with(".env")
+    let lower = name.to_ascii_lowercase();
+    quiet_dir(&lower) || secret_file(name, true) || secret_file(name, false)
 }
 
 /// Reads every file under `dir` (sorted by path), skipping [`excluded`]
 /// names. Errors name the offending entry relative to `dir`.
 pub fn collect(dir: &Path, limits: Limits) -> Result<Vec<PackFile>, String> {
-    let mut out = Vec::new();
+    collect_report(dir, limits).map(|c| c.files)
+}
+
+/// [`collect`], and the secret files it left out.
+pub fn collect_report(dir: &Path, limits: Limits) -> Result<Collected, String> {
+    let mut out = Collected::default();
     let mut total = 0u64;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -59,16 +102,22 @@ pub fn collect(dir: &Path, limits: Limits) -> Result<Vec<PackFile>, String> {
                     crate::term::line(&e.path().display().to_string())
                 ));
             };
-            if excluded(name) {
-                continue;
-            }
             let path = e.path();
             let rel = path.strip_prefix(dir).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
             let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("{rel}: {e}"))?;
+            let is_dir = meta.is_dir();
+            if is_dir && quiet_dir(&name.to_ascii_lowercase()) {
+                continue;
+            }
+            // Checked before the link rule: a linked secret is skipped, not followed.
+            if secret_file(&rel, is_dir) || (!is_dir && secret_file(&rel, true)) {
+                out.skipped.push(if is_dir { format!("{rel}/") } else { rel });
+                continue;
+            }
             if meta.file_type().is_symlink() {
                 return Err(format!("{rel} is a symbolic link: zarpa uploads plain files only"));
             }
-            if meta.is_dir() {
+            if is_dir {
                 stack.push(path);
                 continue;
             }
@@ -76,25 +125,33 @@ pub fn collect(dir: &Path, limits: Limits) -> Result<Vec<PackFile>, String> {
                 return Err(format!("{rel} is not a plain file"));
             }
             total += meta.len();
-            if out.len() >= limits.max_files || total > limits.max_bytes {
+            if out.files.len() >= limits.max_files || total > limits.max_bytes {
                 return Err(format!("The folder holds more than {}.", limits.describe));
             }
             let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {rel}: {e}"))?;
-            out.push(PackFile { path: rel, bytes });
+            out.files.push(PackFile { path: rel, bytes });
         }
     }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out.files.sort_by(|a, b| a.path.cmp(&b.path));
+    out.skipped.sort();
     Ok(out)
 }
 
-/// Every Zarpa key or agent token in `files`, as `path:line` (never the
-/// key itself). `.env*` files are never collected, so there is no
-/// "keys belong here" exception: a key in an uploaded file is a leak.
+/// Every secret in one file to upload, as `path:line` or `path:line
+/// (kind)`, never the secret itself: Zarpa keys and agent tokens, and the
+/// tokens and private keys of [`localscan::secret_lines`]. Secret files are
+/// never collected, so there is no "keys belong here" exception.
+pub fn hits_in(path: &str, bytes: &[u8]) -> Vec<String> {
+    let mut hits: Vec<(usize, String)> =
+        localscan::key_lines(bytes).into_iter().map(|l| (l, format!("{path}:{l}"))).collect();
+    hits.extend(localscan::secret_lines(bytes).into_iter().map(|(l, kind)| (l, format!("{path}:{l} ({kind})"))));
+    hits.sort();
+    hits.into_iter().map(|(_, h)| h).collect()
+}
+
+/// [`hits_in`] over every file.
 pub fn key_hits(files: &[PackFile]) -> Vec<String> {
-    files
-        .iter()
-        .flat_map(|f| localscan::key_lines(&f.bytes).into_iter().map(move |l| format!("{}:{l}", f.path)))
-        .collect()
+    files.iter().flat_map(|f| hits_in(&f.path, &f.bytes)).collect()
 }
 
 /// A gzip-compressed tar of `files`: plain file entries only (no links, no
@@ -147,4 +204,9 @@ pub fn under(root: &Path, given: &Path) -> Result<std::path::PathBuf, String> {
         return Err(format!("{shown:?} is not a folder inside the project folder {}", root.display()));
     }
     Ok(real)
+}
+
+/// A relative folder that names the root itself (``, `.`, `./`, `./.`).
+pub fn is_root(rel: &str) -> bool {
+    rel.split('/').all(|c| c.is_empty() || c == ".")
 }

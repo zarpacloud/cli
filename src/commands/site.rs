@@ -47,6 +47,15 @@ pub(crate) fn prepare(
     let (root, fields) = match prebuilt {
         Some(p) => {
             let root = crate::pack::under(dir, p).map_err(|m| usage(format!("{what}: --prebuilt {m}")))?;
+            // Review M1: a project folder is never published as it is.
+            let project = dir.canonicalize().map_err(|e| usage(format!("cannot open {}: {e}", dir.display())))?;
+            if root == project || root.join("zarpa.json").exists() || root.join(".zarpa").exists() {
+                return Err(usage(format!(
+                    "{what}: --prebuilt {} is a project folder (it holds zarpa.json or .zarpa/), and a project \
+                     folder is never published as it is: point --prebuilt at your build output (e.g. dist/)",
+                    term::line(&p.display().to_string())
+                )));
+            }
             // A finished build: nothing to install or build, all of it served.
             (
                 root,
@@ -61,8 +70,16 @@ pub(crate) fn prepare(
             if set.install_command.trim().is_empty() && set.build_command.trim().is_empty() {
                 return Err(usage(format!(
                     "{what}: framework {} has nothing to build, so the whole project folder would be published; pass \
-                     --prebuilt <folder> with the files to serve, or set buildCommand in zarpa.json",
+                     --prebuilt <folder> with the files to serve (your build output, e.g. dist/), or set \
+                     buildCommand in zarpa.json",
                     site.framework
+                )));
+            }
+            if crate::pack::is_root(&set.output_directory) {
+                return Err(usage(format!(
+                    "{what}: outputDirectory {:?} would publish the whole built project folder: point \
+                     outputDirectory in zarpa.json at your build output (e.g. ./dist)",
+                    term::line(&set.output_directory)
                 )));
             }
             let root = dir.canonicalize().map_err(|e| usage(format!("cannot open {}: {e}", dir.display())))?;
@@ -136,6 +153,7 @@ pub(crate) fn deploy(
     let path = format!("/sites/{}", seg(&p.site.id).map_err(runtime)?);
     let done = upsert(api, &p.site, &path)?;
     writeln!(out, "{what}: {done}").map_err(io)?;
+    hosting::print_skipped(&what, &p.packed, out)?;
     let mut fields = p.fields.clone();
     fields.push(("activate", (!preview).to_string()));
     let dep = api
