@@ -493,11 +493,17 @@ pub struct Seed {
     pub documents_dir: Option<String>,
 }
 
+/// The framework of the app the template runs locally (`app.port`).
+/// Informational for now: the published framework lives in `site.framework`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Framework {
     Nextjs,
     Tauri,
+    Vite,
+    Astro,
+    Sveltekit,
+    Node,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

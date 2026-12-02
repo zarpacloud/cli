@@ -76,7 +76,7 @@
       "additionalProperties": false,
       "required": ["framework", "port"],
       "properties": {
-        "framework": { "enum": ["nextjs", "tauri"] },
+        "framework": { "enum": ["nextjs", "tauri", "vite", "astro", "sveltekit", "node"] },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
       }
     }

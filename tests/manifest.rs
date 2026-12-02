@@ -822,3 +822,14 @@ fn function_runtimes_are_the_engines() {
     v["functions"][0]["commands"] = json!("npm ci");
     assert_eq!(validate(&v).unwrap().functions[0].commands.as_deref(), Some("npm ci"));
 }
+
+#[test]
+fn app_framework_accepts_static_and_server_stacks() {
+    let mut v = load("valid_full.json");
+    for ok in ["nextjs", "tauri", "vite", "astro", "sveltekit", "node"] {
+        v["app"]["framework"] = json!(ok);
+        assert!(validate(&v).is_ok(), "{ok}");
+    }
+    v["app"]["framework"] = json!("rails");
+    assert!(validate(&v).is_err());
+}
