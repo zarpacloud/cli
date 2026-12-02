@@ -40,3 +40,7 @@ libc = "0.2"
 
 [dev-dependencies]
 httpmock = "0.8"
+
+[profile.release]
+# Release archives and npm packages ship the binary without symbols.
+strip = true

@@ -6,12 +6,25 @@ for common security mistakes.
 
 ## Install
 
-Build it from this repository (it is not published to a package registry
-yet):
+Once a release is published:
+
+```sh
+npx zarpa --help            # npm: the binary for linux x64/arm64, macOS x64/arm64 or windows x64
+```
+
+Or download the archive for your platform from the release. Check it
+against `SHA256SUMS` (`sha256sum -c SHA256SUMS --ignore-missing`), then put
+`zarpa` on your `PATH`. You can also build from this repository:
 
 ```sh
 cargo install --path .
 ```
+
+The npm package `zarpa` is a small launcher. Its optional dependencies
+are one package per platform (`@zarpa/cli-<os>-<cpu>`), and npm installs
+only the one that matches the machine. The binary ships inside that
+package: nothing runs at install time and nothing is downloaded when the
+command runs.
 
 ## Authentication
 
@@ -200,9 +213,16 @@ environment.
 ## Development
 
 ```sh
-scripts/check.sh                         # fmt, clippy -D warnings, tests
+scripts/check.sh                         # fmt, clippy -D warnings, tests, npm package smoke (Linux)
 scripts/live-test.sh <engine-checkout>   # live tests against a throwaway engine dev stack
+scripts/release.sh --builder zigbuild    # release archives, SHA256SUMS and npm packages in dist/<version>
 ```
+
+`scripts/release.sh` builds on this machine and never publishes. It
+prints the `npm publish` commands and the files for the GitHub release. The
+`cargo` builder needs each target and its linker. `zigbuild`
+(cargo-zigbuild) cross-compiles all five platforms from Linux. Run
+`scripts/release.sh --help` for the options. There is no hosted CI.
 
 ## License
 
