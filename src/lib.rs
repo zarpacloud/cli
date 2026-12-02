@@ -7,6 +7,7 @@ pub mod console;
 pub mod endpoint;
 pub mod envfile;
 pub mod http;
+pub mod interrupt;
 pub mod locale;
 pub mod localscan;
 pub mod manifest;

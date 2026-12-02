@@ -21,6 +21,8 @@ anyhow = "1"
 # The `=?base64?…?=` form of the MCP `Mcp-Name` header (zarpa mcp).
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+# Ctrl-C and SIGTERM during a chunked upload cancel it on the engine first.
+ctrlc = { version = "3.4", features = ["termination"] }
 flate2 = "1"
 # No remote `$ref` resolution: the schema is embedded and self-contained.
 jsonschema = { version = "0.63", default-features = false }

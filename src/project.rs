@@ -10,6 +10,7 @@
 use crate::console::{ConsoleApi, seg};
 use crate::endpoint::Endpoint;
 use crate::http::{self, ApiError, Http, Secret};
+use crate::interrupt;
 use crate::manifest::{
     AttrType, Attribute, Bucket, Collection, Database, Index, IndexType, Order, SeedMember, SeedTeam, SeedUser,
 };
@@ -202,13 +203,40 @@ impl ProjectApi {
                     rb = rb.header("x-appwrite-id", id);
                 }
                 self.http.send(rb)
-            })?;
-            last = http::json(resp)?;
+            });
+            last = match resp.and_then(http::json) {
+                Ok(v) => v,
+                Err(e) => return Err(self.abandon(e)),
+            };
             if upload_id.is_none() {
-                upload_id = Some(http::str_field(&last, "/$id")?);
+                let id = http::str_field(&last, "/$id")?;
+                if chunks > 1 {
+                    // From here until the last chunk the engine holds a
+                    // partial upload: record it so a failure or an
+                    // interrupt deletes it.
+                    let url = format!("{}{path}/{}", self.endpoint.v1(), seg(&id)?);
+                    let key = self.key(false)?;
+                    interrupt::set(Some(interrupt::Pending { url, project: self.project_id.clone(), key }));
+                }
+                upload_id = Some(id);
             }
         }
+        interrupt::set(None);
         Ok(last)
+    }
+
+    /// A chunk failed: deletes the partial upload the engine holds (best
+    /// effort) and says so in the error.
+    fn abandon(&self, mut e: ApiError) -> ApiError {
+        match interrupt::cancel_pending() {
+            Some(true) => e.message.push_str(" (the partial upload was canceled on the engine)"),
+            Some(false) => e.message.push_str(
+                " (the partial upload could not be canceled; the engine removes it after 24 h, or delete it in the \
+                 console)",
+            ),
+            None => {}
+        }
+        e
     }
 
     fn create(&self, path: &str, body: &Value) -> Result<Created, ApiError> {

@@ -183,22 +183,26 @@ fn main() -> ExitCode {
             &mut out,
             &mut err,
         ),
-        Command::Deploy { schema, functions, site, prebuilt, preview, dir, endpoint, project } => deploy::run(
-            &deploy::DeployArgs {
-                schema,
-                functions,
-                site,
-                prebuilt,
-                preview,
-                dir,
-                endpoint,
-                project,
-                wait: Default::default(),
-            },
-            CliEnv::from_process(),
-            &mut out,
-            &mut err,
-        ),
+        Command::Deploy { schema, functions, site, prebuilt, preview, dir, endpoint, project } => {
+            // Ctrl-C or SIGTERM in the middle of a chunked upload cancels it first.
+            zarpa_cli::interrupt::install();
+            deploy::run(
+                &deploy::DeployArgs {
+                    schema,
+                    functions,
+                    site,
+                    prebuilt,
+                    preview,
+                    dir,
+                    endpoint,
+                    project,
+                    wait: Default::default(),
+                },
+                CliEnv::from_process(),
+                &mut out,
+                &mut err,
+            )
+        }
         Command::Site { action } => {
             let (action, t) = match action {
                 SiteCommand::List { target } => (SiteAction::List, target),
