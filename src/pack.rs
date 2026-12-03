@@ -137,6 +137,26 @@ pub fn collect_report(dir: &Path, limits: Limits) -> Result<Collected, String> {
     Ok(out)
 }
 
+/// [`collect_report`] for files published as they are (a static folder
+/// with nothing to build): every path with a component starting with `.`
+/// (`.env*`, `.git`, `.zarpa`, editor folders) and `zarpa.json` at the
+/// root are left out too, and reported.
+pub fn collect_public(dir: &Path, limits: Limits) -> Result<Collected, String> {
+    let all = collect_report(dir, limits)?;
+    let mut out = Collected { files: Vec::new(), skipped: all.skipped };
+    for f in all.files {
+        let hidden = f.path.split('/').any(|c| c.starts_with('.'));
+        if hidden || f.path == "zarpa.json" {
+            out.skipped.push(f.path);
+        } else {
+            out.files.push(f);
+        }
+    }
+    out.skipped.sort();
+    out.skipped.dedup();
+    Ok(out)
+}
+
 /// Every secret in one file to upload, as `path:line` or `path:line
 /// (kind)`, never the secret itself: Zarpa keys and agent tokens, and the
 /// tokens and private keys of [`localscan::secret_lines`]. Secret files are

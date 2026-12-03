@@ -442,3 +442,15 @@ fn link_refuses_folder_with_planted_project_file_for_another_endpoint() {
     assert_eq!(any.calls(), 0);
     assert!(!w.app.join(".git").exists() && !w.app.join("zarpa.json").exists());
 }
+
+#[test]
+fn plain_html_folder_gets_an_explicit_output_directory() {
+    let server = MockServer::start();
+    engine(&server);
+    let w = world("static-html");
+    let (code, out, err) = w.run(&a_for(&w), &server, true);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let m = manifest::validate(&serde_json::from_str(&w.read("zarpa.json")).unwrap(), Mode::Project).unwrap();
+    let site = m.site.unwrap();
+    assert_eq!((site.framework.as_str(), site.output_directory.as_deref()), ("other", Some("./")));
+}

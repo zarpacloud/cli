@@ -83,14 +83,39 @@ pub(crate) fn prepare(
                 ],
             )
         }
+        // Static files with nothing to build, in the folder zarpa.json names
+        // explicitly (`zarpa link` writes `./` for a plain HTML folder):
+        // that folder is uploaded as it is, without zarpa.json, `.zarpa/`,
+        // any dotfile or dot-folder and `node_modules`.
+        None if !ssr
+            && site.output_directory.is_some()
+            && set.install_command.trim().is_empty()
+            && set.build_command.trim().is_empty() =>
+        {
+            let out = site.output_directory.as_deref().unwrap_or("./");
+            let root = if crate::pack::is_root(out) {
+                dir.canonicalize().map_err(|e| usage(format!("cannot open {}: {e}", dir.display())))?
+            } else {
+                crate::pack::inside(dir, out).map_err(|m| usage(format!("{what}: outputDirectory {m}")))?
+            };
+            hosting::require_scope(api, "sites.write")?;
+            let packed = hosting::pack_public_folder(&what, &root)?;
+            let fields = vec![
+                ("installCommand", String::new()),
+                ("buildCommand", String::new()),
+                ("outputDirectory", "./".into()),
+            ];
+            return Ok(Prepared { site, fields, prebuilt: false, packed });
+        }
         None => {
             // Static only: an ssr output is the server bundle, never
             // published as files (see the module comment).
             if !ssr && set.install_command.trim().is_empty() && set.build_command.trim().is_empty() {
                 return Err(usage(format!(
                     "{what}: framework {} has nothing to build, so the whole project folder would be published; pass \
-                     --prebuilt <folder> with the files to serve (your build output, e.g. dist/), or set \
-                     buildCommand in zarpa.json",
+                     --prebuilt <folder> with the files to serve (your build output, e.g. dist/), set \
+                     buildCommand, or name the folder to serve with outputDirectory in zarpa.json (\"./\" for plain \
+                     HTML files)",
                     site.framework
                 )));
             }

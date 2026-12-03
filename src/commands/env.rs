@@ -87,15 +87,15 @@ fn secret_of(m: &Manifest, t: &Target, name: &str) -> bool {
     vars::declared(m).into_iter().find(|(dt, v)| dt == t && v.name == name).is_none_or(|(_, v)| v.is_secret())
 }
 
-/// Reads the value: hidden prompt on a terminal, else all of stdin (one
-/// trailing newline dropped).
+/// Reads the value: a prompt with the echo off on a terminal, else all of
+/// stdin (one trailing newline dropped).
 fn read_value(args: &EnvArgs, name: &str, input: &mut dyn Read, err: &mut dyn Write) -> Result<Secret, Failure> {
     let raw = if args.tty {
-        let _ = write!(err, "Value for {name} (typing is hidden): ");
+        // The terminal's echo is off while the value is typed (rpassword
+        // on Unix and Windows alike); it is never echoed or logged.
         let _ = err.flush();
-        let v = read_hidden(input).map_err(runtime)?;
-        let _ = writeln!(err);
-        v
+        rpassword::prompt_password(format!("Value for {name} (typing is hidden): "))
+            .map_err(|e| usage(format!("cannot read the value from the terminal ({e}); pipe it on stdin instead")))?
     } else {
         let mut s = String::new();
         input.read_to_string(&mut s).map_err(|e| usage(format!("cannot read the value from stdin: {e}")))?;
@@ -108,50 +108,6 @@ fn read_value(args: &EnvArgs, name: &str, input: &mut dyn Read, err: &mut dyn Wr
         ));
     }
     Ok(Secret::new(value))
-}
-
-/// One line from the terminal with the echo off (Unix), restored after.
-#[cfg(unix)]
-fn read_hidden(input: &mut dyn Read) -> std::io::Result<String> {
-    use std::mem::MaybeUninit;
-    let fd = libc::STDIN_FILENO;
-    let mut old = MaybeUninit::<libc::termios>::uninit();
-    // SAFETY: tcgetattr fills `old` for a valid fd; checked below.
-    let got = unsafe { libc::tcgetattr(fd, old.as_mut_ptr()) } == 0;
-    let restore = if got {
-        // SAFETY: initialized by the successful tcgetattr above.
-        let old = unsafe { old.assume_init() };
-        let mut quiet = old;
-        quiet.c_lflag &= !libc::ECHO;
-        // SAFETY: a termios copied from the terminal's own.
-        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) };
-        Some(old)
-    } else {
-        None
-    };
-    let mut line = Vec::new();
-    let mut byte = [0u8; 1];
-    let read = loop {
-        match input.read(&mut byte) {
-            Ok(0) => break Ok(()),
-            Ok(_) if byte[0] == b'\n' => break Ok(()),
-            Ok(_) => line.push(byte[0]),
-            Err(e) => break Err(e),
-        }
-    };
-    if let Some(old) = restore {
-        // SAFETY: restores the settings read above.
-        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &old) };
-    }
-    read?;
-    Ok(String::from_utf8_lossy(&line).into_owned())
-}
-
-#[cfg(not(unix))]
-fn read_hidden(input: &mut dyn Read) -> std::io::Result<String> {
-    let mut s = String::new();
-    input.read_to_string(&mut s)?;
-    Ok(s.lines().next().unwrap_or("").to_string())
 }
 
 fn env_cmd(

@@ -87,6 +87,17 @@ pub(crate) struct Packed {
 /// before any request; the error names files and lines, never the key.
 pub(crate) fn pack_folder(what: &str, root: &Path) -> Result<Packed, Failure> {
     let collected = pack::collect_report(root, pack::CODE_LIMITS).map_err(|m| usage(format!("{what}: {m}")))?;
+    packed(what, root, collected)
+}
+
+/// [`pack_folder`] for files served as they are: also leaves out
+/// `zarpa.json` and every dotfile and dot-folder.
+pub(crate) fn pack_public_folder(what: &str, root: &Path) -> Result<Packed, Failure> {
+    let collected = pack::collect_public(root, pack::CODE_LIMITS).map_err(|m| usage(format!("{what}: {m}")))?;
+    packed(what, root, collected)
+}
+
+fn packed(what: &str, root: &Path, collected: pack::Collected) -> Result<Packed, Failure> {
     let files: Vec<PackFile> = collected.files;
     if files.is_empty() {
         return Err(usage(format!("{what}: {} has no files to upload", root.display())));

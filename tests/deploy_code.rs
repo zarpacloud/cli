@@ -1215,3 +1215,54 @@ fn dev_site_addresses_carry_the_engine_port() {
     assert_eq!(code, exit::OK, "{out}\n{err}");
     assert_eq!(out.trim(), format!("http://web-abc123.sites.localhost:{port}/"));
 }
+
+#[test]
+fn plain_html_folder_with_explicit_output_is_published_without_project_files() {
+    let server = site_server(&DEPLOY_SCOPES);
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web");
+        then.status(200).json_body(site_json("d1"));
+    });
+    server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web");
+        then.status(200).json_body(site_json("d1"));
+    });
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let upload = server.mock(|when, then| {
+        when.method(POST)
+            .path("/v1/sites/web/deployments")
+            .body_includes("name=\"outputDirectory\"\r\n\r\n./\r\n")
+            .body_includes("name=\"buildCommand\"\r\n\r\n\r\n")
+            .is_true(recorder(&bodies));
+        then.status(202).json_body(json!({"$id": "d1", "status": "ready", "previewUrl": PREVIEW_URL}));
+    });
+    let site = json!({"requires": ["sites"], "site": {"id": "web", "name": "Web", "framework": "other", "outputDirectory": "./"}});
+    let dir = project_dir(&server, &manifest(site));
+    write(dir.path(), "index.html", "<h1>hi</h1>");
+    write(dir.path(), "css/style.css", "body{}");
+    write(dir.path(), "package.json", "{}");
+    write(dir.path(), ".env", "SECRET=1");
+    write(dir.path(), ".vscode/settings.json", "{}");
+    write(dir.path(), ".well-hidden/notes.txt", "x");
+    write(dir.path(), "node_modules/x/index.js", "1");
+    let (code, out, err) = deploy_run(dir.path(), Some(&server), site_deploy(None, false));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    upload.assert_calls(1);
+    let files = uploaded_files(&bodies.lock().unwrap()[0]);
+    let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["css/style.css", "index.html", "package.json"],
+        "no zarpa.json, .zarpa/, dotfiles or node_modules"
+    );
+
+    // Without an explicit outputDirectory the folder is still refused.
+    let server = site_server(&DEPLOY_SCOPES);
+    let any = mock_any_write(&server);
+    let dir = project_dir(&server, &manifest(web_site("other")));
+    write(dir.path(), "index.html", "<h1>hi</h1>");
+    let (code, _, err) = deploy_run(dir.path(), Some(&server), site_deploy(None, false));
+    assert_eq!(code, exit::USAGE);
+    assert!(err.contains("nothing to build") && err.contains("outputDirectory"), "{err}");
+    assert_eq!(any.calls(), 0);
+}

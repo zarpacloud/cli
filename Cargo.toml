@@ -33,6 +33,9 @@ jsonschema = { version = "0.63", default-features = false }
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 rand = "0.9"
 regex = "1"
+# Hidden prompt for secret values (`zarpa env set`) on every platform:
+# the terminal's echo is off while the person types. Apache-2.0.
+rpassword = "=7.4.0"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
