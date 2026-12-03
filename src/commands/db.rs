@@ -292,14 +292,24 @@ fn follow(
             std::thread::sleep(args.wait.interval);
         }
         writeln!(err, "approved").map_err(io)?;
-        let v = console.get(&format!("{base}/restores")).map_err(runtime)?;
-        let list = items(&v, "restores");
-        restore_id = list
-            .iter()
-            .find(|r| s(r, "approvalId") == approval)
-            .or(list.first())
-            .map(|r| s(r, "id").to_string())
-            .unwrap_or_default();
+        // Only the restore this approval started: never another one's status.
+        loop {
+            let v = console.get(&format!("{base}/restores")).map_err(runtime)?;
+            if let Some(r) = items(&v, "restores").iter().find(|r| s(r, "approvalId") == approval) {
+                restore_id = s(r, "id").to_string();
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                writeln!(
+                    out,
+                    "approval {} was approved; its restore has not started yet: check later with zarpa db restore status",
+                    term::line(&approval)
+                )
+                .map_err(io)?;
+                return Ok(exit::OK);
+            }
+            std::thread::sleep(args.wait.interval);
+        }
     }
     if restore_id.is_empty() {
         return Err(Failure(exit::RUNTIME, "the engine did not say which restore started".into()));

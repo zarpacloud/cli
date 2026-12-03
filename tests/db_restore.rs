@@ -257,3 +257,44 @@ fn confirmation_requires_typed_project_id_when_interactive() {
     assert_eq!(code, exit::OK, "{out}\n{err}");
     post.assert();
 }
+
+#[test]
+fn after_approval_only_this_approvals_restore_is_followed() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/console/me");
+        then.status(200).json_body(json!({"agentToken": {"id": "t", "orgId": "org_ana"}}));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path(format!("{P}/restores"));
+        then.status(202)
+            .json_body(json!({"type": "approval_required", "code": 202, "message": "x", "approvalId": "apr_mine"}));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/console/orgs/org_ana/approvals");
+        then.status(200).json_body(json!([{"id": "apr_mine", "status": "approved"}]));
+    });
+    // Another restore (someone else's, finished) is listed first; this
+    // approval's restore has not appeared yet.
+    let mut list = server.mock(|when, then| {
+        when.method(GET).path(format!("{P}/restores"));
+        then.status(200).json_body(json!([restore("r_other", "done", Some("apr_other"))]));
+    });
+    let w = world(&server);
+    let snap = || DbAction::Restore { snapshot: Some("snap1".into()), before: None, at: None };
+    let (code, out, err) = w.run(&server, snap(), false, true, None);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(!out.contains("r_other") && !err.contains("r_other"), "{out}\n{err}");
+    assert!(out.contains("has not started yet"), "{out}");
+    list.delete();
+    server.mock(|when, then| {
+        when.method(GET).path(format!("{P}/restores"));
+        then.status(200).json_body(json!([
+            restore("r_other", "done", Some("apr_other")),
+            restore("r_mine", "done", Some("apr_mine"))
+        ]));
+    });
+    let (code, out, err) = w.run(&server, snap(), false, true, None);
+    assert_eq!(code, exit::OK, "{err}");
+    assert!(out.contains("restore r_mine: done") && !out.contains("r_other"), "{out}");
+}
