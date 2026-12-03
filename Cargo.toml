@@ -31,6 +31,10 @@ jsonschema = { version = "0.63", default-features = false }
 # pure-Rust D-Bus (zbus + RustCrypto), so the static musl build needs no C
 # library. Without a store that answers, a 0600 file is used instead.
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+# `zarpa import supabase` reads users and public tables through a
+# read-only database URL (TLS with rustls on ring, so the static build
+# needs no OpenSSL).
+postgres = "=0.19.14"
 rand = "0.9"
 regex = "1"
 # Hidden prompt for secret values (`zarpa env set`) on every platform:
@@ -43,6 +47,10 @@ serde_json = "1"
 # between the plan and the write is never overwritten.
 sha2 = "0.10"
 tar = "0.4"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+webpki-roots = "1"
+tokio-postgres-rustls = { version = "=0.14.0", default-features = false, features = ["ring", "webpki-roots"] }
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 url = "2"

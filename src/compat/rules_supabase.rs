@@ -95,8 +95,7 @@ pub fn apply(pkg: &Pkg, files: &[(String, String)], r: &mut Report) {
         }
     }
     let mut steps = vec![
-        "Create a Zarpa project; declare each table as a collection in zarpa.json (zarpa deploy --schema)".to_string(),
-        "Move users with their bcrypt password hashes so people keep signing in".to_string(),
+        "Move users (with their bcrypt password hashes) and the public tables with zarpa import supabase, which reads through a read-only database URL".to_string(),
     ];
     if tables > 0 {
         steps.push(format!("Rewrite the {tables} table query(ies) with the Appwrite SDK pointed at Zarpa"));

@@ -113,6 +113,8 @@ zarpa doctor [--json]             # engine findings plus keys found in the repo 
 zarpa doctor --compat [--json]    # Appwrite, Supabase and Firebase use, file by file, and a migration plan
 zarpa import appwrite --endpoint <url> --project <id> [--only schema,users,teams,data,files,code] [--dry-run] [--yes] [--resume]
                                   # key from APPWRITE_API_KEY, a hidden prompt or stdin; users keep their password hashes
+zarpa import supabase [--only users,tables] [--ca supabase-ca.pem] [--dry-run] [--yes]   # URL from SUPABASE_DB_URL, read-only
+zarpa import firebase --users users.json [--rules firestore.rules] [--dry-run] [--yes]  # signer key from FIREBASE_HASH_KEY
 zarpa site download [--deployment <id>] [--out <dir>] [--archive]   # a deployment's code into a new folder
 zarpa fn download <id> [--deployment <id>] [--out <dir>] [--archive]
 zarpa schema diff [--json]        # missing, changed and extra schema items; exit 1 when they differ

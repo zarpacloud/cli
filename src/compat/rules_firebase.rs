@@ -62,7 +62,7 @@ pub fn apply(pkg: &Pkg, files: &[(String, String)], r: &mut Report) {
     }
     let mut steps = vec![
         "Create a Zarpa project; model each Firestore collection as a collection in zarpa.json (nested data becomes attributes or its own collection)".to_string(),
-        "Move users from a Firebase Auth export with their scrypt password hashes".to_string(),
+        "Move users from a Firebase Auth export with their scrypt password hashes: zarpa import firebase --users users.json".to_string(),
         "Rewrite Firestore, Storage and Functions calls with the Appwrite SDK pointed at Zarpa".to_string(),
     ];
     if rules_file {

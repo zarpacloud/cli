@@ -21,9 +21,29 @@ use std::path::PathBuf;
 /// Where the source key may come from.
 pub const KEY_ENV: &str = "APPWRITE_API_KEY";
 
-/// Parsed flags of `zarpa import appwrite`.
+/// Which backend.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Appwrite,
+    Supabase,
+    Firebase,
+}
+
+/// Parsed flags of `zarpa import appwrite|supabase|firebase`.
 #[derive(Debug, Clone, Default)]
 pub struct ImportArgs {
+    pub kind: Kind,
+    /// Supabase: an extra CA (PEM) for the database's TLS certificate.
+    pub ca: Option<PathBuf>,
+    /// Firebase: the Auth export (`firebase auth:export users.json --format=json`).
+    pub users_file: Option<PathBuf>,
+    /// Firebase: `firestore.rules`, listed as a checklist.
+    pub rules: Option<PathBuf>,
+    /// Firebase: the hash parameters' salt separator (base64).
+    pub salt_separator: Option<String>,
+    pub rounds: Option<u32>,
+    pub mem_cost: Option<u32>,
     /// The Appwrite endpoint (`https://cloud.appwrite.io/v1`).
     pub endpoint: String,
     /// The Appwrite project id.
@@ -37,9 +57,11 @@ pub struct ImportArgs {
     pub target_project: Option<String>,
     /// The Zarpa engine (default: the trusted one).
     pub zarpa_endpoint: Option<String>,
-    /// A key was given as an argument (refused).
+    /// The source secret (Appwrite key, Supabase database URL, Firebase
+    /// signer key) was given as an argument (refused).
     pub key_on_argv: bool,
-    /// `APPWRITE_API_KEY`.
+    /// The secret from its environment variable (`APPWRITE_API_KEY`,
+    /// `SUPABASE_DB_URL`, `FIREBASE_HASH_KEY`).
     pub key_env: Option<String>,
     /// stdin is a terminal.
     pub tty: bool,
@@ -50,13 +72,23 @@ pub fn run(args: &ImportArgs, env: CliEnv, input: &mut dyn BufRead, out: &mut dy
     finish("import", result, err)
 }
 
+/// The secret of `kind`: its variable name and prompt.
+fn secret_of(kind: Kind) -> (&'static str, &'static str) {
+    match kind {
+        Kind::Appwrite => (KEY_ENV, "Appwrite API key of the source project"),
+        Kind::Supabase => (crate::import::supabase::URL_ENV, "Supabase database URL (read-only use)"),
+        Kind::Firebase => (crate::import::firebase::KEY_ENV, "Firebase password hash signer key (base64)"),
+    }
+}
+
 fn read_key(args: &ImportArgs, input: &mut dyn BufRead) -> Result<Secret, Failure> {
+    let (var, prompt) = secret_of(args.kind);
     if let Some(k) = args.key_env.as_deref().filter(|k| !k.trim().is_empty()) {
         return Ok(Secret::new(k.trim()));
     }
     let raw = if args.tty {
-        rpassword::prompt_password("Appwrite API key of the source project (typing is hidden): ")
-            .map_err(|e| usage(format!("cannot read the key ({e}); set {KEY_ENV} or pipe it on stdin")))?
+        rpassword::prompt_password(format!("{prompt} (typing is hidden): "))
+            .map_err(|e| usage(format!("cannot read it ({e}); set {var} or pipe it on stdin")))?
     } else {
         let mut line = String::new();
         input.read_line(&mut line).map_err(|e| usage(format!("cannot read the key from stdin: {e}")))?;
@@ -64,7 +96,7 @@ fn read_key(args: &ImportArgs, input: &mut dyn BufRead) -> Result<Secret, Failur
     };
     let key = raw.trim();
     if key.is_empty() {
-        return Err(usage(format!("no source key: set {KEY_ENV}, type it at the prompt or pipe it on stdin")));
+        return Err(usage(format!("nothing given: set {var}, type it at the prompt or pipe it on stdin")));
     }
     Ok(Secret::new(key))
 }
@@ -77,10 +109,14 @@ fn import(
     err: &mut dyn Write,
 ) -> Result<i32, Failure> {
     if args.key_on_argv {
+        let (var, _) = secret_of(args.kind);
         return Err(usage(format!(
-            "zarpa import never takes the source key as an argument (shell history and process lists keep it): \
-             set {KEY_ENV}, or run it and type the key, or pipe it on stdin. Rotate the key if it was a real one"
+            "zarpa import never takes the source key, database URL or signer key as an argument (shell history and \
+             process lists keep it): set {var}, or run it and type it, or pipe it on stdin. Rotate it if it was real"
         )));
+    }
+    if args.kind != Kind::Appwrite {
+        return other(args, env, input, out, err);
     }
     let phases = appwrite::phases(args.only.as_deref()).map_err(usage)?;
     let source = Endpoint::parse(&args.endpoint).map_err(|e| usage(format!("--endpoint: {e}")))?;
@@ -146,4 +182,159 @@ fn import(
         ));
     }
     if state.failures.is_empty() { Ok(exit::OK) } else { Ok(exit::RUNTIME) }
+}
+
+/// The target project's API, the state (checked against `tag`) and the
+/// dry-run gate shared by every source.
+fn target(
+    args: &ImportArgs,
+    env: &CliEnv,
+    tag: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(ProjectApi, State, String), Failure> {
+    let mut state = State::load(&args.dir).map_err(|e| usage(format!("{e:#}")))?.unwrap_or_default();
+    let started = !state.counts.is_empty() || !state.done.is_empty();
+    if started && state.source != tag {
+        return Err(usage(format!(
+            "this folder holds an import from {}; finish it with --resume, or delete .zarpa/import.json to start over",
+            term::line(&state.source)
+        )));
+    }
+    if started && !args.resume && !args.dry_run {
+        return Err(usage(
+            "an import already ran in this folder: pass --resume to continue it (nothing is copied twice)",
+        ));
+    }
+    state.source = tag.to_string();
+    let t = project_target(&args.dir, args.zarpa_endpoint.as_deref(), args.target_project.as_deref(), env)?;
+    let token = env.token_for(&t.endpoint).map_err(|e| usage(format!("{e:#}")))?;
+    let console = ConsoleApi::new(t.endpoint.clone(), token);
+    vouch_explicit(&console, &t, &args.dir, env.config_dir.as_deref(), out, err)?;
+    let dst = ProjectApi::new(t.endpoint.clone(), t.project.clone(), KeySource::Session(console, t.project.clone()));
+    Ok((dst, state, t.project))
+}
+
+/// After the dry-run report: `Ok(true)` to go on.
+fn go_on(
+    args: &ImportArgs,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<bool, Failure> {
+    if args.dry_run {
+        writeln!(out, "Dry run: nothing was copied.").map_err(runtime)?;
+        return Ok(false);
+    }
+    if args.yes {
+        return Ok(true);
+    }
+    if !args.tty {
+        return Err(usage("this was the dry-run report; pass --yes to import"));
+    }
+    let _ = write!(err, "Import it? [y/N] ");
+    let _ = err.flush();
+    let mut line = String::new();
+    let _ = input.read_line(&mut line);
+    if matches!(line.trim(), "y" | "Y" | "yes") { Ok(true) } else { Err(usage("nothing was imported")) }
+}
+
+fn finish_run(
+    args: &ImportArgs,
+    state: &State,
+    result: anyhow::Result<()>,
+    out: &mut dyn Write,
+) -> Result<i32, Failure> {
+    let _ = state.save(&args.dir);
+    report::render(state, out).map_err(runtime)?;
+    if let Err(e) = result {
+        return Err(Failure(
+            exit::RUNTIME,
+            format!("{e:#}\nThe import stopped; run it again with --resume to continue"),
+        ));
+    }
+    if state.failures.is_empty() { Ok(exit::OK) } else { Ok(exit::RUNTIME) }
+}
+
+/// Supabase and Firebase.
+fn other(
+    args: &ImportArgs,
+    env: CliEnv,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<i32, Failure> {
+    use crate::import::{firebase, supabase};
+    let io = |e: std::io::Error| runtime(e);
+    match args.kind {
+        Kind::Supabase => {
+            let phases: Vec<&str> = match args.only.as_deref() {
+                None => supabase::PHASES.to_vec(),
+                Some(list) => {
+                    let mut v = Vec::new();
+                    for p in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                        let k = supabase::PHASES
+                            .iter()
+                            .find(|k| **k == p)
+                            .ok_or_else(|| usage(format!("--only {}: use users,tables", term::line(p))))?;
+                        v.push(*k);
+                    }
+                    v
+                }
+            };
+            let (dst, mut state, project) = target(args, &env, "supabase", out, err)?;
+            let url = read_key(args, input)?;
+            supabase::check_url(url.expose()).map_err(|e| usage(format!("{e:#}")))?;
+            let mut client =
+                supabase::connect(url.expose(), args.ca.as_deref()).map_err(|e| runtime(format!("{e:#}")))?;
+            let (users, tables) = supabase::inventory(&mut client, &phases).map_err(|e| runtime(format!("{e:#}")))?;
+            supabase::print_inventory(users, &tables, &phases, out).map_err(io)?;
+            writeln!(out, "into Zarpa project {}", term::line(&project)).map_err(io)?;
+            if !go_on(args, input, out, err)? {
+                return Ok(exit::OK);
+            }
+            let result = supabase::run(&mut client, &dst, &args.dir, &mut state, &phases, out);
+            finish_run(args, &state, result, out)
+        }
+        Kind::Firebase => {
+            let file = args.users_file.as_deref().ok_or_else(|| usage("--users <export.json> names the Firebase Auth export (firebase auth:export users.json --format=json)"))?;
+            let users = firebase::read_export(file).map_err(|e| usage(format!("{e:#}")))?;
+            let rules = match &args.rules {
+                Some(r) => firebase::rules_checklist(
+                    &std::fs::read_to_string(r).map_err(|e| usage(format!("cannot read {}: {e}", r.display())))?,
+                ),
+                None => Vec::new(),
+            };
+            let tag = format!("firebase:{}", file.file_name().and_then(|n| n.to_str()).unwrap_or("users"));
+            let (dst, mut state, project) = target(args, &env, &tag, out, err)?;
+            let params = firebase::HashParams {
+                signer_key: read_key(args, input)?,
+                salt_separator: args.salt_separator.clone().unwrap_or_else(|| "Bw==".into()),
+                rounds: args.rounds.unwrap_or(firebase::ROUNDS),
+                mem_cost: args.mem_cost.unwrap_or(firebase::MEM_COST),
+            };
+            params.check().map_err(usage)?;
+            writeln!(out, "The import would copy {} user(s), with their password hashes", users.len()).map_err(io)?;
+            if !rules.is_empty() {
+                writeln!(
+                    out,
+                    "  and list {} Firestore rule(s) to express as permissions (Firestore data is not copied)",
+                    rules.len()
+                )
+                .map_err(io)?;
+            }
+            writeln!(out, "into Zarpa project {}", term::line(&project)).map_err(io)?;
+            if !go_on(args, input, out, err)? {
+                return Ok(exit::OK);
+            }
+            for r in rules {
+                if !state.checklist.contains(&r) {
+                    state.checklist.push(r);
+                }
+            }
+            let result = firebase::run(&users, &params, &dst, &args.dir, &mut state, out);
+            finish_run(args, &state, result, out)
+        }
+        Kind::Appwrite => unreachable!("handled by import"),
+    }
 }

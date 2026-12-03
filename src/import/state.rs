@@ -44,6 +44,10 @@ pub struct State {
     pub cursors: BTreeMap<String, String>,
     pub counts: BTreeMap<String, Count>,
     pub failures: Vec<Failure>,
+    /// What the person must do by hand (policies and rules to express as
+    /// permissions, mapped ids): not failures.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checklist: Vec<String>,
 }
 
 impl State {

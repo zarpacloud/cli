@@ -403,7 +403,7 @@ fn source_key_from_argv_refused() {
     a.key_on_argv = true;
     let (code, _, err) = w.run(&target, &a);
     assert_eq!(code, exit::USAGE);
-    assert!(err.contains("never takes the source key as an argument"), "{err}");
+    assert!(err.contains("never takes the source key") && err.contains("APPWRITE_API_KEY"), "{err}");
     assert_eq!(any.calls(), 0);
 }
 

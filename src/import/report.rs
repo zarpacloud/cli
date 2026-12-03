@@ -15,6 +15,12 @@ pub fn render(state: &State, out: &mut dyn Write) -> std::io::Result<()> {
             format!("{:<40} {:>8} {:>9} {:>8} {:>7}  {}", k, c.read, c.imported, c.existed, c.failed, c.checksum);
         writeln!(out, "{}", term::line(&line))?;
     }
+    if !state.checklist.is_empty() {
+        writeln!(out, "to do by hand:")?;
+        for c in &state.checklist {
+            writeln!(out, "  - {}", term::line(c))?;
+        }
+    }
     if !state.failures.is_empty() {
         writeln!(out, "not imported:")?;
         for f in state.failures.iter().take(SHOWN_FAILURES) {

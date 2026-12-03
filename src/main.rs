@@ -340,6 +340,65 @@ enum ImportCommand {
         #[arg(long)]
         zarpa_endpoint: Option<String>,
     },
+    /// From Supabase: users with their bcrypt hashes and the public tables, through a database
+    /// URL from SUPABASE_DB_URL, a hidden prompt or stdin (read-only). RLS policies become a checklist.
+    Supabase {
+        /// Only these parts: users,tables.
+        #[arg(long)]
+        only: Option<String>,
+        /// An extra CA certificate (PEM) for the database's TLS (Supabase's own CA).
+        #[arg(long)]
+        ca: Option<PathBuf>,
+        #[arg(long)]
+        resume: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        yes: bool,
+        /// Refused: a URL with its password on the command line stays in shell history.
+        #[arg(long, hide = true)]
+        db_url: Option<String>,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        target_project: Option<String>,
+        #[arg(long)]
+        zarpa_endpoint: Option<String>,
+    },
+    /// From Firebase: users of an Auth export with their password hashes (the signer key from
+    /// FIREBASE_HASH_KEY, a hidden prompt or stdin); Firestore rules become a checklist.
+    Firebase {
+        /// The Auth export: firebase auth:export users.json --format=json.
+        #[arg(long)]
+        users: PathBuf,
+        /// firestore.rules, listed as permissions to set.
+        #[arg(long)]
+        rules: Option<PathBuf>,
+        /// Password hash parameters: base64 salt separator (default Bw==).
+        #[arg(long)]
+        salt_separator: Option<String>,
+        /// Password hash parameters: rounds (8).
+        #[arg(long)]
+        rounds: Option<u32>,
+        /// Password hash parameters: memory cost (14).
+        #[arg(long)]
+        mem_cost: Option<u32>,
+        #[arg(long)]
+        resume: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        yes: bool,
+        /// Refused: the signer key is a secret.
+        #[arg(long, hide = true)]
+        signer_key: Option<String>,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        target_project: Option<String>,
+        #[arg(long)]
+        zarpa_endpoint: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -641,8 +700,73 @@ fn main() -> ExitCode {
                 key_on_argv: key.is_some(),
                 key_env: std::env::var(zarpa_cli::commands::import::KEY_ENV).ok(),
                 tty: stdin.is_terminal(),
+                ..zarpa_cli::commands::import::ImportArgs::default()
             };
             zarpa_cli::commands::import::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
+        }
+        Command::Import {
+            source:
+                ImportCommand::Supabase { only, ca, resume, dry_run, yes, db_url, dir, target_project, zarpa_endpoint },
+        } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::import::{ImportArgs, Kind, run};
+            let stdin = std::io::stdin();
+            let args = ImportArgs {
+                kind: Kind::Supabase,
+                only,
+                ca,
+                resume,
+                dry_run,
+                yes,
+                dir,
+                target_project,
+                zarpa_endpoint,
+                key_on_argv: db_url.is_some(),
+                key_env: std::env::var(zarpa_cli::import::supabase::URL_ENV).ok(),
+                tty: stdin.is_terminal(),
+                ..ImportArgs::default()
+            };
+            run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
+        }
+        Command::Import {
+            source:
+                ImportCommand::Firebase {
+                    users,
+                    rules,
+                    salt_separator,
+                    rounds,
+                    mem_cost,
+                    resume,
+                    dry_run,
+                    yes,
+                    signer_key,
+                    dir,
+                    target_project,
+                    zarpa_endpoint,
+                },
+        } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::import::{ImportArgs, Kind, run};
+            let stdin = std::io::stdin();
+            let args = ImportArgs {
+                kind: Kind::Firebase,
+                users_file: Some(users),
+                rules,
+                salt_separator,
+                rounds,
+                mem_cost,
+                resume,
+                dry_run,
+                yes,
+                dir,
+                target_project,
+                zarpa_endpoint,
+                key_on_argv: signer_key.is_some(),
+                key_env: std::env::var(zarpa_cli::import::firebase::KEY_ENV).ok(),
+                tty: stdin.is_terminal(),
+                ..ImportArgs::default()
+            };
+            run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
         }
         Command::Fn { action: FnCommand::Download { id, deployment, out: dest, archive, dir, project, endpoint } } => {
             let args = zarpa_cli::commands::download::DownloadArgs {

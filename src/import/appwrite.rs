@@ -17,13 +17,14 @@
 //! item already on Zarpa (`409`) counts as existing, never twice. Nothing
 //! personal is printed or stored: ids, counts and error kinds only.
 use super::state::{State, add_checksum};
+use super::{tally, target_failure};
 use crate::apply;
 use crate::console::seg;
 use crate::http::ApiError;
 use crate::manifest::{Bucket, Collection, Database, SeedMember};
 use crate::project::{Created, Method, ProjectApi};
 use crate::term;
-use anyhow::{Context, bail};
+use anyhow::Context;
 use serde_json::{Map, Value, json};
 use std::io::Write;
 use std::path::Path;
@@ -138,35 +139,6 @@ pub fn print_inventory(inv: &Inventory, phases: &[&str], out: &mut dyn Write) ->
         writeln!(out, "  code of {} function(s) and {} site(s), into ./appwrite-code/", inv.functions, inv.sites)?;
     }
     Ok(())
-}
-
-/// A target error: `401`/`403` stop the import (the login cannot write
-/// there; nothing is silently skipped), anything else is the item's
-/// failure. The reason never quotes the engine's message.
-fn target_failure(e: &ApiError) -> anyhow::Result<String> {
-    if matches!(e.status, 401 | 403) {
-        bail!(
-            "Zarpa refused the write ({} {}): this login cannot write to the project. Log in with write access \
-             (zarpa login) and run zarpa import appwrite --resume",
-            e.status,
-            e.kind
-        );
-    }
-    Ok(if e.status == 0 { e.kind.clone() } else { format!("{} ({})", e.kind, e.status) })
-}
-
-fn tally(state: &mut State, key: &str, r: Result<Created, ApiError>, item: &str) -> anyhow::Result<bool> {
-    match r {
-        Ok(Created::New) => state.count(key).imported += 1,
-        Ok(Created::Existed) => state.count(key).existed += 1,
-        Err(e) => {
-            let reason = target_failure(&e)?;
-            state.count(key).failed += 1;
-            state.fail(item, reason);
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 /// Runs the phases, saving the state into `dir` after each page.
