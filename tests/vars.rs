@@ -369,3 +369,24 @@ fn env_unset_deletes_and_warns_when_required() {
     del.assert();
     assert!(out.contains("STRIPE_KEY removed from site web") && err.contains("deploy stops"), "{out}\n{err}");
 }
+
+#[test]
+fn env_set_says_where_before_reading_and_bounds_piped_values() {
+    let server = MockServer::start();
+    engine_with(&server, json!([]), json!([]));
+    let posts = server.mock(|when, then| {
+        when.method(POST).path_matches(regex::Regex::new("/variables$").unwrap());
+        then.status(201).json_body(json!({"$id": "v"}));
+    });
+    let p = project(&server);
+    let (code, _, err) =
+        p.run(&server, EnvAction::Set { name: "DIGEST_SECRET".into(), value_on_argv: false }, false, "x");
+    assert_eq!(code, exit::OK, "{err}");
+    assert!(err.contains("DIGEST_SECRET will be set on site web (secret), function digest (secret)"), "{err}");
+    let big = "a".repeat(usize::try_from(env::MAX_VALUE_BYTES).unwrap() + 1);
+    let (code, _, err) =
+        p.run(&server, EnvAction::Set { name: "STRIPE_KEY".into(), value_on_argv: false }, false, &big);
+    assert_eq!(code, exit::USAGE);
+    assert!(err.contains("larger than 64 KB"), "{err}");
+    assert_eq!(posts.calls(), 2, "only the first run wrote (two targets)");
+}

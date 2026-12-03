@@ -92,14 +92,22 @@ fn secret_of(m: &Manifest, t: &Target, name: &str) -> bool {
 fn read_value(args: &EnvArgs, name: &str, input: &mut dyn Read, err: &mut dyn Write) -> Result<Secret, Failure> {
     let raw = if args.tty {
         // The terminal's echo is off while the value is typed (rpassword
-        // on Unix and Windows alike); it is never echoed or logged.
+        // on Unix and Windows alike); it is never echoed or logged. Ctrl-C
+        // during the prompt turns the echo back on before exiting.
         let _ = err.flush();
+        restore_echo_on_interrupt();
         rpassword::prompt_password(format!("Value for {name} (typing is hidden): "))
             .map_err(|e| usage(format!("cannot read the value from the terminal ({e}); pipe it on stdin instead")))?
     } else {
-        let mut s = String::new();
-        input.read_to_string(&mut s).map_err(|e| usage(format!("cannot read the value from stdin: {e}")))?;
-        s
+        let mut buf = Vec::new();
+        input
+            .take(MAX_VALUE_BYTES + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| usage(format!("cannot read the value from stdin: {e}")))?;
+        if buf.len() as u64 > MAX_VALUE_BYTES {
+            return Err(usage(format!("the value is larger than {} KB", MAX_VALUE_BYTES / 1024)));
+        }
+        String::from_utf8(buf).map_err(|_| usage("the value is not UTF-8 text"))?
     };
     let value = raw.strip_suffix('\n').map(|v| v.strip_suffix('\r').unwrap_or(v)).unwrap_or(&raw).to_string();
     if value.is_empty() {
@@ -109,6 +117,32 @@ fn read_value(args: &EnvArgs, name: &str, input: &mut dyn Read, err: &mut dyn Wr
     }
     Ok(Secret::new(value))
 }
+
+/// The largest value `env set` takes (the engine's own limit is lower).
+pub const MAX_VALUE_BYTES: u64 = 64 * 1024;
+
+/// Ctrl-C at the hidden prompt would leave the terminal without echo:
+/// the terminal's settings are saved first and put back on the signal.
+#[cfg(unix)]
+fn restore_echo_on_interrupt() {
+    use std::os::fd::AsRawFd;
+    let Ok(tty) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty") else { return };
+    let mut saved = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: tcgetattr fills `saved` for a valid terminal fd.
+    if unsafe { libc::tcgetattr(tty.as_raw_fd(), saved.as_mut_ptr()) } != 0 {
+        return;
+    }
+    // SAFETY: initialized by the successful call above.
+    let saved = unsafe { saved.assume_init() };
+    let _ = ctrlc::set_handler(move || {
+        // SAFETY: restores the settings read above on the same terminal.
+        unsafe { libc::tcsetattr(tty.as_raw_fd(), libc::TCSANOW, &saved) };
+        std::process::exit(130);
+    });
+}
+
+#[cfg(not(unix))]
+fn restore_echo_on_interrupt() {}
 
 fn env_cmd(
     args: &EnvArgs,
@@ -142,6 +176,12 @@ fn env_cmd(
     match &args.action {
         EnvAction::Set { name, .. } => {
             let targets = targets_for(&m, args, name)?;
+            // Where the value goes, and whether it stays secret, before it is typed.
+            let dest: Vec<String> = targets
+                .iter()
+                .map(|(t, secret)| format!("{} ({})", t.label(), if *secret { "secret" } else { "public" }))
+                .collect();
+            writeln!(err, "{} will be set on {}", term::line(name), dest.join(", ")).map_err(io)?;
             let value = read_value(args, name, input, err)?;
             let mut done = Vec::new();
             for (t, secret) in targets {
