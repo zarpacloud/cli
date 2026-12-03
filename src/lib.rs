@@ -4,6 +4,7 @@ pub mod apply;
 pub mod auth;
 pub mod capabilities;
 pub mod commands;
+pub mod compat;
 pub mod console;
 pub mod detect;
 pub mod endpoint;

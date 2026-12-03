@@ -1,0 +1,10 @@
+import { getFirestore, collection, doc, onSnapshot } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
+import { getStorage } from 'firebase/storage';
+import { httpsCallable } from 'firebase/functions';
+const db = getFirestore(app);
+const notes = collection(db, 'notes');
+onSnapshot(doc(db, 'notes', 'a'), cb);
+const auth = getAuth(app);
+const storage = getStorage(app);
+const hello = httpsCallable(functions, 'hello');

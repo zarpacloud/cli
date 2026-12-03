@@ -1,0 +1,173 @@
+//! `zarpa doctor --compat`: the scan of Appwrite, Supabase and Firebase
+//! use, against the embedded matrix (and the engine's when it answers).
+use httpmock::prelude::*;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use zarpa_cli::commands::CliEnv;
+use zarpa_cli::commands::doctor::{self, DoctorArgs};
+use zarpa_cli::compat::{self, Finding, Report, matrix::Matrix};
+use zarpa_cli::exit;
+use zarpa_cli::locale::Locale;
+
+fn fixture(case: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compat").join(case)
+}
+
+fn scan(case: &str) -> Report {
+    compat::scan(&fixture(case), &Matrix::embedded())
+}
+
+fn find<'a>(r: &'a Report, usage: &str) -> &'a Finding {
+    r.findings.iter().find(|f| f.usage == usage).unwrap_or_else(|| panic!("no {usage} in {:#?}", r.findings))
+}
+
+#[test]
+fn appwrite_app_reports_supported_and_501_services_with_file_line() {
+    let r = scan("appwrite-next");
+    let list = find(&r, "databases.listDocuments");
+    assert_eq!((list.file.as_str(), list.line, list.status.as_str()), ("app/page.tsx", 3, "supported"));
+    let magic = find(&r, "account.createMagicURLToken");
+    assert_eq!((magic.line, magic.status.as_str(), magic.effort.as_str()), (4, "unsupported", "high"));
+    let avatars = find(&r, "new Avatars()");
+    assert_eq!((avatars.line, avatars.status.as_str()), (5, "unsupported"));
+    assert!(avatars.zarpa.contains("Generate images"), "{}", avatars.zarpa);
+    assert_eq!(find(&r, "storage.getFileView").status, "supported");
+    assert_eq!(find(&r, "users.list").file, "lib/admin.ts");
+    let plan = &r.plan.iter().find(|p| p.source == "appwrite").unwrap().steps;
+    assert!(plan.iter().any(|s| s.contains("2 call(s)")), "{plan:?}");
+}
+
+#[test]
+fn appwrite_sdk_outside_supported_range_warned() {
+    let r = scan("appwrite-next");
+    let sdk = r.sdks.iter().find(|s| s.package == "appwrite").unwrap();
+    assert!(!sdk.supported);
+    assert_eq!(sdk.supported_range.as_deref(), Some(">=29.3.1 <30"));
+    assert_eq!(find(&r, "appwrite@^16.0.0").status, "partial");
+    // In range: no warning.
+    let r = scan("mixed");
+    let sdk = r.sdks.iter().find(|s| s.package == "node-appwrite").unwrap();
+    assert!(sdk.supported);
+    assert!(!r.findings.iter().any(|f| f.usage.starts_with("node-appwrite@")));
+}
+
+#[test]
+fn supabase_app_reports_from_rpc_auth_storage_channel_with_plan() {
+    let r = scan("supabase-vite");
+    assert_eq!(find(&r, ".from('todos')").line, 1);
+    assert_eq!(find(&r, ".rpc()").status, "unsupported");
+    assert_eq!(find(&r, "auth").line, 3);
+    assert_eq!(find(&r, "storage.from()").line, 4);
+    assert!(!r.findings.iter().any(|f| f.usage == ".from('avatars')"), "storage.from is not a table");
+    assert_eq!(find(&r, ".channel()").line, 5);
+    assert_eq!(find(&r, "functions.invoke()").line, 6);
+    let policy = find(&r, "RLS policy");
+    assert_eq!((policy.file.as_str(), policy.line), ("supabase/migrations/001_init.sql", 3));
+    assert_eq!(find(&r, "SQL migrations").status, "partial");
+    let plan = &r.plan.iter().find(|p| p.source == "supabase").unwrap().steps;
+    assert!(plan.iter().any(|s| s.contains("RLS policy")) && plan.iter().any(|s| s.contains("bcrypt")), "{plan:?}");
+}
+
+#[test]
+fn firebase_app_reports_firestore_auth_storage_functions_with_plan() {
+    let r = scan("firebase-react");
+    for (usage, line) in [
+        ("Firestore", 5),
+        ("onSnapshot", 7),
+        ("Firebase Auth", 8),
+        ("Cloud Storage", 9),
+        ("Cloud Functions (httpsCallable)", 10),
+    ] {
+        let f = find(&r, usage);
+        assert_eq!((f.file.as_str(), f.line), ("src/fb.ts", line), "{usage}");
+    }
+    let docs: Vec<&Finding> = r.findings.iter().filter(|f| f.usage == "Firestore collection()/doc()").collect();
+    assert!(docs.iter().all(|f| f.file == "src/fb.ts"), "collection() without a Firestore import is not Firestore");
+    assert_eq!(find(&r, "Firestore security rules").file, "firestore.rules");
+    let plan = &r.plan.iter().find(|p| p.source == "firebase").unwrap().steps;
+    assert!(
+        plan.iter().any(|s| s.contains("scrypt")) && plan.iter().any(|s| s.contains("firestore.rules")),
+        "{plan:?}"
+    );
+}
+
+#[test]
+fn json_shape_stable() {
+    let v = serde_json::to_value(scan("mixed")).unwrap();
+    let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, ["findings", "matrix", "plan", "sdks", "truncated"]);
+    let f = &v["findings"][0];
+    let fkeys: Vec<&str> = f.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(fkeys, ["effort", "file", "line", "source", "status", "usage", "zarpa"]);
+    assert_eq!(v["matrix"], "embedded");
+    let s = &v["sdks"][0];
+    assert_eq!(s["source"], "appwrite");
+    assert!(v["plan"].as_array().unwrap().iter().all(|p| p["steps"].is_array()));
+}
+
+#[test]
+fn scan_skips_node_modules_and_build_outputs_and_caps_bytes() {
+    let r = scan("mixed");
+    assert!(
+        r.findings.iter().all(|f| !f.file.starts_with("node_modules")
+            && !f.file.starts_with("dist")
+            && !f.file.starts_with(".next")),
+        "{:#?}",
+        r.findings
+    );
+    assert!(!r.findings.iter().any(|f| f.usage == "avatars.getInitials"));
+    assert_eq!(find(&r, "tablesDB.listRows").status, "supported");
+    // Over the byte budget: the scan stops and says so; a single huge file is skipped.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("package.json"), r#"{"dependencies": {"appwrite": "29.3.1"}}"#).unwrap();
+    let big = format!("avatars.getInitials();\n{}", "x".repeat(2 * 1024 * 1024));
+    std::fs::write(dir.path().join("huge.js"), big).unwrap();
+    let chunk = "x".repeat(900 * 1024);
+    for i in 0..7 {
+        std::fs::write(dir.path().join(format!("f{i}.js")), format!("users.list();\n{chunk}")).unwrap();
+    }
+    let r = compat::scan(dir.path(), &Matrix::embedded());
+    assert!(r.truncated);
+    assert!(!r.findings.iter().any(|f| f.file == "huge.js"));
+    assert!(r.findings.iter().filter(|f| f.usage == "users.list").count() < 7);
+}
+
+fn run_doctor(dir: &Path, endpoint: &str) -> (i32, String) {
+    let config = tempfile::tempdir().unwrap();
+    let env = CliEnv {
+        token: Err(anyhow::anyhow!("not logged in")),
+        token_endpoint: None,
+        endpoint: Some(endpoint.into()),
+        config_dir: Some(config.path().to_path_buf()),
+        locale: Locale::En,
+    };
+    let args = DoctorArgs { dir: dir.to_path_buf(), project: None, endpoint: None, json: true, compat: true };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = doctor::run(&args, env, &mut out, &mut err);
+    (code, String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn offline_uses_embedded_matrix() {
+    // No engine answers (and no login is needed): the embedded matrix.
+    let (code, out) = run_doctor(&fixture("appwrite-next"), "http://127.0.0.1:9");
+    assert_eq!(code, exit::OK);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["matrix"], "embedded");
+    assert!(v["findings"].as_array().unwrap().iter().any(|f| f["usage"] == "account.createMagicURLToken"));
+    // The engine's matrix wins when it answers.
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/compat");
+        then.status(200).json_body(json!({
+            "services": [{"name": "avatars", "status": "full", "notes": "served"}],
+            "routes501": [], "sdks": {"appwrite": ">=16 <17"}
+        }));
+    });
+    let (_, out) = run_doctor(&fixture("appwrite-next"), &server.base_url());
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["matrix"], "engine");
+    assert_eq!(v["sdks"][0]["supported"], true);
+    let av = v["findings"].as_array().unwrap().iter().find(|f| f["usage"] == "new Avatars()").unwrap().clone();
+    assert_eq!(av["status"], "supported", "the engine says it serves avatars now");
+}

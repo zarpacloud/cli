@@ -217,6 +217,10 @@ enum Command {
         /// Print {"findings": [...]} as JSON.
         #[arg(long)]
         json: bool,
+        /// Scan the code for Appwrite, Supabase and Firebase use: what Zarpa serves, file by
+        /// file, and a migration plan (local; no project needed).
+        #[arg(long)]
+        compat: bool,
     },
     /// Sites: list deployments, roll back, open the site.
     Site {
@@ -669,8 +673,8 @@ fn main() -> ExitCode {
             let mut input = stdin.lock();
             mcp::run(&mcp::McpArgs { endpoint, dir }, CliEnv::from_process(), &mut input, &mut out, &mut err)
         }
-        Command::Doctor { dir, project, endpoint, json } => doctor::run(
-            &doctor::DoctorArgs { dir, project, endpoint, json },
+        Command::Doctor { dir, project, endpoint, json, compat } => doctor::run(
+            &doctor::DoctorArgs { dir, project, endpoint, json, compat },
             CliEnv::from_process(),
             &mut out,
             &mut err,

@@ -486,7 +486,13 @@ fn login_trusts_endpoint_explicitly() {
     .write(project.path())
     .unwrap();
     let (mut o, mut e) = (Vec::new(), Vec::new());
-    let a = doctor::DoctorArgs { dir: project.path().to_path_buf(), project: None, endpoint: None, json: false };
+    let a = doctor::DoctorArgs {
+        dir: project.path().to_path_buf(),
+        project: None,
+        endpoint: None,
+        json: false,
+        compat: false,
+    };
     let code = doctor::run(&a, env, &mut o, &mut e);
     let e = String::from_utf8(e).unwrap();
     assert_eq!(code, exit::USAGE, "{e}");

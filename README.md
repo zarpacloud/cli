@@ -110,6 +110,7 @@ zarpa deploy --site               # publish zarpa.json's site, static or with a 
 zarpa deploy --site --prebuilt dist [--preview]   # upload a finished static build; --preview keeps the live one
 zarpa site list | rollback [--to <id>] | open [--deployment <id>] [--no-browser]
 zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle
+zarpa doctor --compat [--json]    # Appwrite, Supabase and Firebase use, file by file, and a migration plan
 zarpa site download [--deployment <id>] [--out <dir>] [--archive]   # a deployment's code into a new folder
 zarpa fn download <id> [--deployment <id>] [--out <dir>] [--archive]
 zarpa schema diff [--json]        # missing, changed and extra schema items; exit 1 when they differ

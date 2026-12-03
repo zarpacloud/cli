@@ -19,6 +19,9 @@ pub struct DoctorArgs {
     pub project: Option<String>,
     pub endpoint: Option<String>,
     pub json: bool,
+    /// `--compat`: scan the code for Appwrite, Supabase and Firebase use
+    /// instead (local; no project or token needed).
+    pub compat: bool,
 }
 
 fn rank(severity: &str) -> u8 {
@@ -153,6 +156,19 @@ pub fn run(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wr
 }
 
 fn doctor(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write) -> Result<i32, Failure> {
+    if args.compat {
+        // The engine's matrix when the trusted engine answers, else the embedded one.
+        let endpoint = super::trusted_endpoint(args.endpoint.as_deref(), &env).ok().map(|t| t.endpoint);
+        let matrix = crate::compat::matrix::Matrix::for_endpoint(endpoint.as_ref());
+        let report = crate::compat::scan(&args.dir, &matrix);
+        let io = |e: io::Error| runtime(e);
+        if args.json {
+            writeln!(out, "{}", serde_json::to_string(&report).map_err(runtime)?).map_err(io)?;
+        } else {
+            crate::compat::render(&report, out).map_err(io)?;
+        }
+        return Ok(exit::OK);
+    }
     let target = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
     let token = env.token_for(&target.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     // Read-only: `--project` is a one-off read here and records nothing.

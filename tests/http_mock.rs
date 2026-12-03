@@ -1276,7 +1276,7 @@ mod doctor_cmd {
     }
 
     fn run_doctor(dir: &Path, json: bool, env: CliEnv) -> (i32, String, String) {
-        let args = DoctorArgs { dir: dir.to_path_buf(), project: None, endpoint: None, json };
+        let args = DoctorArgs { dir: dir.to_path_buf(), project: None, endpoint: None, json, compat: false };
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = run(&args, env, &mut out, &mut err);
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())

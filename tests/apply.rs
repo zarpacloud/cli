@@ -1502,6 +1502,7 @@ fn deploy_refuses_a_shipped_project_file_without_proof() {
         project: None,
         endpoint: None,
         json: true,
+        compat: false,
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
     assert_eq!(zarpa_cli::commands::doctor::run(&args, env_with(Some(server.base_url())), &mut o, &mut e), exit::USAGE);
@@ -1582,6 +1583,7 @@ fn doctor_with_project_records_nothing() {
         project: Some("shop".into()),
         endpoint: None,
         json: true,
+        compat: false,
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
     let code = zarpa_cli::commands::doctor::run(&args, env_with(Some(server.base_url())), &mut o, &mut e);
@@ -1650,6 +1652,7 @@ fn deploy_and_doctor_refuse_a_pending_project() {
         project: None,
         endpoint: None,
         json: false,
+        compat: false,
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
     assert_eq!(zarpa_cli::commands::doctor::run(&args, env_with(Some(server.base_url())), &mut o, &mut e), exit::USAGE);

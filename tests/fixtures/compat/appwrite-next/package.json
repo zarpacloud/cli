@@ -1,0 +1,7 @@
+{
+  "name": "a",
+  "dependencies": {
+    "appwrite": "^16.0.0",
+    "next": "15.0.0"
+  }
+}

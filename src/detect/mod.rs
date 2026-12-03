@@ -517,6 +517,16 @@ pub fn imports(src: &str, module: &str) -> bool {
     re.is_match(src)
 }
 
+/// `dir/package.json` parsed, when it is a real file (not a link) that
+/// parses.
+pub fn read_package_json(dir: &Path) -> Option<Pkg> {
+    let meta = std::fs::symlink_metadata(dir.join("package.json")).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    Pkg::parse(&read_no_follow(&dir.join("package.json"), MAX_FILE_BYTES)?)
+}
+
 /// Detects the folder `dir` (see the module docs). Errors only for a
 /// `--root` that is not a folder inside `dir`.
 pub fn detect(dir: &Path, opts: DetectOpts) -> anyhow::Result<Detection> {

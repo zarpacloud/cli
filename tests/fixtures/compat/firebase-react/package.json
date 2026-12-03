@@ -1,0 +1,7 @@
+{
+  "name": "f",
+  "dependencies": {
+    "firebase": "^11.0.0",
+    "react": "18.3.1"
+  }
+}
