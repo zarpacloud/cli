@@ -92,6 +92,7 @@ fn whoami(args: &WhoamiArgs, env: &CliEnv, out: &mut dyn Write, err: &mut dyn Wr
                 "Organization {}{}",
                 term::line(i.org_name.as_deref().unwrap_or(&i.org_id)),
                 i.owner.as_deref().map(|o| format!(" · acting as {}", term::line(o))).unwrap_or_default()
+                    + &i.role.as_deref().map(|r| format!(" ({})", term::line(r))).unwrap_or_default()
             ),
             format!("Scopes {} · projects: {}", i.scopes.join(", "), projects(&i.project_ids)),
             format!("Expires {}", term::line(i.expires_at.as_deref().unwrap_or("never"))),
@@ -122,6 +123,7 @@ fn self_json(i: &SelfInfo) -> Value {
     json!({
         "tokenId": i.id, "name": i.name, "org": {"id": i.org_id, "name": i.org_name},
         "scopes": i.scopes, "projectIds": i.project_ids, "expiresAt": i.expires_at, "owner": i.owner,
+        "role": i.role, "source": i.source,
     })
 }
 

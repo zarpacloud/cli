@@ -110,6 +110,10 @@ pub struct SelfInfo {
     pub expires_at: Option<String>,
     /// The member the token acts as (name or email), when the engine says.
     pub owner: Option<String>,
+    /// The member's organization role, read now (the token's ceiling).
+    pub role: Option<String>,
+    /// `device` (a `zarpa login`) or `console` (the tokens page).
+    pub source: Option<String>,
 }
 
 fn strings(v: &Value, key: &str) -> Vec<String> {
@@ -120,7 +124,10 @@ fn opt_str(v: &Value, pointer: &str) -> Option<String> {
     v.pointer(pointer).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// `GET /v1/zarpa/console/agent-tokens/self`.
+/// `GET /v1/zarpa/console/agent-tokens/self`: `{id, name, org: {id, name},
+/// role, scopes, projectIds, createdAt, expiresAt, source, owner: {id,
+/// name}}`. A revoked or expired token gets `401
+/// general_unauthorized_scope`; a person's session `404`.
 pub fn whoami(http: &Http, endpoint: &Endpoint, token: &Secret) -> Result<SelfInfo, ApiError> {
     let rb = http
         .client()
@@ -144,6 +151,8 @@ pub fn whoami(http: &Http, endpoint: &Endpoint, token: &Secret) -> Result<SelfIn
         project_ids: strings(&v, "projectIds"),
         expires_at: opt_str(&v, "/expiresAt"),
         owner,
+        role: opt_str(&v, "/role"),
+        source: opt_str(&v, "/source"),
     })
 }
 

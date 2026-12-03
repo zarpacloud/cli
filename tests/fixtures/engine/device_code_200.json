@@ -1,0 +1,8 @@
+{
+  "device_code": "Zq3v0yL9mXc2Rj7TfBwK1nE5aP8sD4gH6uV0iO3kYtA",
+  "user_code": "BCDF-GHJK",
+  "verification_uri": "https://console.zarpa.test/console/device",
+  "verification_uri_complete": "https://console.zarpa.test/console/device?code=BCDF-GHJK",
+  "expires_in": 600,
+  "interval": 5
+}

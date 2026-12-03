@@ -1,17 +1,20 @@
 //! The device-code login (RFC 8628) against the engine's console routes:
 //!
-//! 1. `POST /v1/zarpa/console/device/code` with what the CLI asks for
-//!    (scopes, projects, days, intent) and who asks (client, version, a
-//!    host label): `{device_code, user_code, verification_uri,
-//!    verification_uri_complete, expires_in, interval}`.
+//! 1. `POST /v1/zarpa/console/device/code {client, clientVersion,
+//!    clientHost, scopes, projectIds, days, intent, newProject?, folder?}`
+//!    (the engine asks for `read, write, doctor, deploy` when `scopes` is
+//!    left out; the CLI always sends them): `{device_code, user_code,
+//!    verification_uri, verification_uri_complete, expires_in, interval}`.
 //! 2. The person opens the verification page, checks that the code there is
 //!    the one in their terminal, and approves (or lowers, or denies) the
 //!    grant in the console.
 //! 3. The CLI polls `POST /v1/zarpa/console/device/token {device_code}`
 //!    every `interval` seconds: `400 device_authorization_pending` (wait),
 //!    `400 device_slow_down` (wait 5 s longer from now on), `400
-//!    device_code_expired`, `403 device_access_denied`, or, once, the token
-//!    `{token, tokenId, expiresAt, org: {id, name}, scopes, projectIds}`.
+//!    device_code_expired` (also for an unknown code), `403
+//!    device_access_denied`, or, once, the token `{token, tokenId,
+//!    expiresAt, org: {id, name}, scopes, projectIds, project}` (`project`
+//!    is `{id, endpoint}` for a one-project token, else `null`).
 //!
 //! The `device_code` is what the token is fetched with, so it is kept as a
 //! [`Secret`] and never printed; the `user_code` is meant to be seen.
@@ -95,11 +98,12 @@ impl Request {
         Ok(())
     }
 
-    fn body(&self, host: &str) -> Value {
+    /// The `POST /device/code` body.
+    pub fn body(&self, host: &str) -> Value {
         let mut b = json!({
             "client": CLIENT,
-            "version": env!("CARGO_PKG_VERSION"),
-            "host": host,
+            "clientVersion": env!("CARGO_PKG_VERSION"),
+            "clientHost": host,
             "scopes": self.scopes,
             "projectIds": self.project_ids,
             "days": self.days,
@@ -193,7 +197,19 @@ fn hostname() -> Option<String> {
 /// `POST /device/code`.
 pub fn start(http: &Http, endpoint: &Endpoint, req: &Request, host: &str) -> Result<Started, ApiError> {
     let rb = http.client().post(endpoint.console("/device/code")).json(&req.body(host));
-    let v = http::json(http.send(rb)?)?;
+    let v = match http.send(rb) {
+        Ok(resp) => http::json(resp)?,
+        Err(e) if e.kind == "general_service_disabled" || e.status == 404 => {
+            return Err(ApiError {
+                message: format!(
+                    "this engine does not offer browser login ({}); create an agent token in the console and set ZARPA_TOKEN",
+                    e.message
+                ),
+                ..e
+            });
+        }
+        Err(e) => return Err(e),
+    };
     let secs = |k: &str| v.get(k).and_then(Value::as_u64);
     let user_code = http::str_field(&v, "/user_code")?;
     let verification_uri = http::str_field(&v, "/verification_uri")?;
@@ -215,10 +231,7 @@ enum Poll {
 }
 
 fn poll(http: &Http, endpoint: &Endpoint, device_code: &Secret) -> Result<Poll, LoginError> {
-    let body = json!({
-        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-        "device_code": device_code.expose(),
-    });
+    let body = json!({ "device_code": device_code.expose() });
     let rb = http.client().post(endpoint.console("/device/token")).json(&body);
     match http.send(rb) {
         Ok(resp) => grant(http::json(resp).map_err(LoginError::Api)?).map(|g| Poll::Done(Box::new(g))),
