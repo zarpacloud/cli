@@ -171,3 +171,28 @@ fn offline_uses_embedded_matrix() {
     let av = v["findings"].as_array().unwrap().iter().find(|f| f["usage"] == "new Avatars()").unwrap().clone();
     assert_eq!(av["status"], "supported", "the engine says it serves avatars now");
 }
+
+/// The embedded fallback is the engine's matrix, unchanged: equal to the
+/// fixture copied from the engine (and to a live engine checkout when
+/// `ZARPA_ENGINE_DIR` names one).
+#[test]
+fn embedded_matrix_is_the_engine_golden() {
+    let read = |p: &Path| -> Value { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fixture = read(&root.join("tests/fixtures/engine/compat.json"));
+    let embedded: Value = serde_json::from_str(zarpa_cli::compat::matrix::EMBEDDED).unwrap();
+    assert_eq!(embedded, fixture, "src/compat/compat.json drifted: run scripts/sync-compat.sh <engine>");
+    if let Ok(engine) = std::env::var("ZARPA_ENGINE_DIR") {
+        let golden = read(&Path::new(&engine).join("contracts/compat.json"));
+        assert_eq!(fixture, golden, "the engine's matrix changed: run scripts/sync-compat.sh {engine}");
+    }
+    // What the scan reads from it.
+    let m = Matrix::embedded();
+    assert_eq!(m.source, "embedded");
+    assert_eq!(m.services.len(), fixture["services"].as_array().unwrap().len());
+    assert_eq!(m.methods.len(), fixture["methods"].as_object().unwrap().len());
+    assert_eq!(m.sdks["appwrite"], fixture["sdks"]["appwrite"]);
+    assert_eq!(m.status_of("account", "delete"), "unsupported");
+    assert_eq!(m.status_of("avatars", "getInitials"), "unsupported");
+    assert_eq!(m.status_of("storage", "getFileView"), "supported");
+}

@@ -469,7 +469,9 @@ fn compat_scan_tool_returns_compact_json_under_budget() {
         )
         .unwrap();
     }
-    let (out, _) = bridge(None, false, start.path(), &[modern_call(1, "compat_scan", json!({}))]);
+    // An engine without the compat route: the embedded matrix.
+    let server = MockServer::start();
+    let (out, _) = bridge(Some(&server), false, start.path(), &[modern_call(1, "compat_scan", json!({}))]);
     let v: Value = serde_json::from_str(&out[0]).unwrap();
     let text = v["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.len() <= mcp::COMPAT_BUDGET, "{} bytes", text.len());
@@ -487,7 +489,39 @@ fn compat_scan_tool_returns_compact_json_under_budget() {
     std::fs::write(small.path().join("package.json"), r#"{"dependencies": {"@supabase/supabase-js": "^2.45.0"}}"#)
         .unwrap();
     std::fs::write(small.path().join("a.js"), "supabase.rpc('x')\n").unwrap();
-    let (out, _) = bridge(None, false, small.path(), &[modern_call(1, "compat_scan", json!({}))]);
+    let (out, _) = bridge(Some(&server), false, small.path(), &[modern_call(1, "compat_scan", json!({}))]);
     let (r, _) = tool_text(&out[0]);
     assert!(r.get("more").is_none() && r["f"].as_array().unwrap().len() == 1, "{r}");
+    assert_eq!(r["m"], "embedded", "{r}");
+}
+
+#[test]
+fn compat_scan_tool_uses_the_engine_matrix_once_per_bridge() {
+    let server = MockServer::start();
+    let compat = server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/compat");
+        then.status(200).json_body(json!({
+            "services": [{"name": "avatars", "status": "full", "notes": "served"}],
+            "routes501": [], "sdks": {}
+        }));
+    });
+    let start = tempfile::tempdir().unwrap();
+    std::fs::write(start.path().join("package.json"), r#"{"dependencies": {"appwrite": "29.3.1"}}"#).unwrap();
+    std::fs::write(
+        start.path().join("a.js"),
+        "import { Avatars } from 'appwrite';
+const a = new Avatars(client);
+",
+    )
+    .unwrap();
+    let calls = [modern_call(1, "compat_scan", json!({})), modern_call(2, "compat_scan", json!({}))];
+    let (out, _) = bridge(Some(&server), false, start.path(), &calls);
+    for line in &out {
+        let (r, is_err) = tool_text(line);
+        assert!(!is_err && r["m"] == "engine", "{r}");
+        // The engine serves avatars here, so nothing is left to report.
+        assert_eq!(r["f"], json!([]), "{r}");
+        assert_eq!(r["ok"], 1, "{r}");
+    }
+    compat.assert_calls(1);
 }

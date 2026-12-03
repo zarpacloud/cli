@@ -1,48 +1,267 @@
 {
-  "version": 1,
-  "services": [
-    {"name": "databases", "status": "partial", "notes": "Collections, attributes (string, integer, float, boolean, datetime, email, url, ip, enum), indexes, documents, queries and transactions. Not served: bulk writes, attribute updates, relationship and spatial attributes."},
-    {"name": "tablesDB", "status": "partial", "notes": "Tables, columns, indexes, rows and transactions, with the same limits as databases."},
-    {"name": "account", "status": "partial", "notes": "Email and password, anonymous sessions, JWTs, verification, recovery, preferences and OAuth2 with Google, GitHub and Microsoft. Not served: magic URL, email or phone OTP, MFA, passkeys, phone, account deletion."},
-    {"name": "users", "status": "partial", "notes": "Users, labels, status, passwords, preferences, sessions and imports with password hashes. Not served: identities, targets, MFA, JWTs, impersonation."},
-    {"name": "teams", "status": "partial", "notes": "Teams, memberships, roles and preferences. Not served: team logs."},
-    {"name": "storage", "status": "full", "notes": "Buckets, files, downloads, previews and file tokens."},
-    {"name": "functions", "status": "partial", "notes": "Functions on node-22 and bun-1.3, deployments, variables, executions, schedules and events. Not served: templates and usage."},
-    {"name": "sites", "status": "partial", "notes": "Static sites and apps with a server, deployments, variables and rollback. Not served: templates, Git deployments and usage."},
-    {"name": "messaging", "status": "partial", "notes": "Email through the project's mail provider. Not served: SMS, push, topics, subscribers and targets."},
-    {"name": "realtime", "status": "full", "notes": "Channels for documents, rows, files, account and functions; Zarpa rooms add presence and shared state."},
-    {"name": "avatars", "status": "none", "notes": "Not served.", "zarpa": "Generate images in your app or a function."},
-    {"name": "locale", "status": "none", "notes": "Not served.", "zarpa": "Read the locale from the browser or the request headers."},
-    {"name": "graphql", "status": "none", "notes": "Not served.", "zarpa": "Use the REST API through the SDKs."}
-  ],
   "methods": {
-    "account.createMagicURLToken": "none",
-    "account.createMagicURLSession": "none",
     "account.createEmailToken": "none",
-    "account.createPhoneToken": "none",
-    "account.createPhoneVerification": "none",
-    "account.updatePhone": "none",
+    "account.createMagicURLToken": "none",
     "account.createMfaAuthenticator": "none",
     "account.createMfaChallenge": "none",
-    "account.updateMfa": "none",
+    "account.createPhoneToken": "none",
+    "account.createPhoneVerification": "none",
     "account.createPushTarget": "none",
+    "account.delete": "none",
+    "account.updateMfa": "none",
+    "account.updatePhone": "none",
+    "account.updateSession": "none",
     "databases.createDocuments": "none",
-    "databases.upsertDocuments": "none",
-    "databases.updateDocuments": "none",
-    "databases.deleteDocuments": "none",
     "databases.createRelationshipAttribute": "none",
-    "tablesDB.createRows": "none",
-    "tablesDB.upsertRows": "none",
-    "tablesDB.updateRows": "none",
-    "tablesDB.deleteRows": "none",
-    "users.createMfaRecoveryCodes": "none",
-    "users.createToken": "none",
-    "users.createJWT": "none",
-    "teams.listLogs": "none",
-    "messaging.createSms": "none",
+    "databases.deleteDocuments": "none",
+    "databases.updateDocuments": "none",
+    "databases.upsertDocuments": "none",
+    "functions.createDuplicateDeployment": "none",
+    "functions.createVcsDeployment": "none",
+    "functions.listTemplates": "none",
     "messaging.createPush": "none",
+    "messaging.createSms": "none",
+    "messaging.createSubscriber": "none",
     "messaging.createTopic": "none",
-    "messaging.createSubscriber": "none"
+    "messaging.updateEmail": "none",
+    "sites.createVcsDeployment": "none",
+    "sites.listTemplates": "none",
+    "tablesDB.createRows": "none",
+    "tablesDB.deleteRows": "none",
+    "tablesDB.updateRows": "none",
+    "tablesDB.upsertRows": "none",
+    "teams.listLogs": "none",
+    "users.createJWT": "none",
+    "users.createMfaRecoveryCodes": "none",
+    "users.createSession": "none",
+    "users.createToken": "none",
+    "users.listIdentities": "none"
   },
-  "sdks": {"appwrite": ">=29.3.1 <30", "node-appwrite": ">=32.1.0 <33"}
+  "routes501": [
+    {
+      "method": "DELETE",
+      "path": "/v1/account"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/account/sessions/{sessionId}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/account/{*rest}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/databases/{databaseId}/collections/{collectionId}/attributes/{kind}/{key}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/databases/{databaseId}/collections/{collectionId}/documents"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/databases/{databaseId}/collections/{collectionId}/documents"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/databases/{databaseId}/collections/{collectionId}/documents"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/templates"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/templates/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/usage"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/{functionId}/deployments/duplicate"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/{functionId}/deployments/template"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/{functionId}/deployments/vcs"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/{functionId}/{*rest}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/messaging/messages/email/{messageId}"
+    },
+    {
+      "method": "other",
+      "path": "/v1/messaging/messages/email/{messageId}"
+    },
+    {
+      "method": "other",
+      "path": "/v1/messaging/messages/{messageId}"
+    },
+    {
+      "method": "other",
+      "path": "/v1/messaging/providers/{providerId}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/messaging/providers/{providerId}/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/messaging/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/templates"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/templates/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/usage"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/{siteId}/deployments/template"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/{siteId}/deployments/vcs"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/{siteId}/{*rest}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/columns/{kind}/{key}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/rows"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/rows"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/rows"
+    },
+    {
+      "method": "*",
+      "path": "/v1/teams/{teamId}/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/users/identities"
+    },
+    {
+      "method": "*",
+      "path": "/v1/users/identities/{identityId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/users/{userId}/sessions"
+    },
+    {
+      "method": "*",
+      "path": "/v1/users/{userId}/{*rest}"
+    }
+  ],
+  "sdkTested": {
+    "appwrite": [
+      "29.3.1",
+      "24.2.0 (realtime only)"
+    ],
+    "node-appwrite": [
+      "32.1.0",
+      "23.1.0"
+    ]
+  },
+  "sdks": {
+    "appwrite": ">=29.3.1 <30",
+    "node-appwrite": ">=32.1.0 <33 || >=23.1.0 <24"
+  },
+  "services": [
+    {
+      "name": "databases",
+      "notes": "Collections, attributes (string, integer, float, boolean, datetime, email, url, ip, enum), indexes, documents, queries and transactions. Not served: bulk writes, attribute updates, relationship, spatial and encrypted attributes.",
+      "status": "partial"
+    },
+    {
+      "name": "tablesDB",
+      "notes": "Tables, columns, indexes, rows and transactions, with the same limits as databases.",
+      "status": "partial"
+    },
+    {
+      "name": "account",
+      "notes": "Email and password, anonymous sessions, JWTs, verification, recovery, preferences and OAuth2 with Google, GitHub and Microsoft. Not served: magic URL, email or phone OTP, MFA, passkeys, phone, session updates, account deletion.",
+      "status": "partial"
+    },
+    {
+      "name": "users",
+      "notes": "Users, labels, status, passwords, preferences, sessions and imports with password hashes. Not served: identities, targets, MFA, tokens, JWTs, creating sessions.",
+      "status": "partial"
+    },
+    {
+      "name": "teams",
+      "notes": "Teams, memberships, roles and preferences. Not served: team logs.",
+      "status": "partial"
+    },
+    {
+      "name": "storage",
+      "notes": "Buckets, files, downloads, previews and file tokens.",
+      "status": "full"
+    },
+    {
+      "name": "functions",
+      "notes": "Functions on node-22 and bun-1.3, deployments, variables, executions, schedules and events. Not served: templates, usage, deployment duplicates and Git deployments.",
+      "status": "partial"
+    },
+    {
+      "name": "sites",
+      "notes": "Static sites and apps with a server, deployments, variables, logs and rollback. Not served: templates, Git deployments and usage.",
+      "status": "partial"
+    },
+    {
+      "name": "messaging",
+      "notes": "Email through the project's own provider (SMTP, Resend). Not served: SMS, push, topics, subscribers and targets.",
+      "status": "partial"
+    },
+    {
+      "name": "realtime",
+      "notes": "Channels for documents, rows, files, account and functions; Zarpa rooms add presence and shared state.",
+      "status": "full"
+    },
+    {
+      "name": "avatars",
+      "notes": "Not served.",
+      "status": "none",
+      "zarpa": "Generate images in your app or a function."
+    },
+    {
+      "name": "locale",
+      "notes": "Not served.",
+      "status": "none",
+      "zarpa": "Read the locale from the browser or the request headers."
+    },
+    {
+      "name": "graphql",
+      "notes": "Not served.",
+      "status": "none",
+      "zarpa": "Use the REST API through the SDKs."
+    }
+  ],
+  "version": 1
 }

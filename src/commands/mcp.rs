@@ -17,8 +17,10 @@
 //!   true; applying needs `project` and a login the bridge already has. It
 //!   never starts a browser login: without one it answers with the
 //!   relogin fix, for a person to run `zarpa login` in a terminal.
-//! - `compat_scan`: `zarpa doctor --compat` on a folder (embedded matrix,
-//!   no network), as compact JSON within a byte budget.
+//! - `compat_scan`: `zarpa doctor --compat` on a folder, as compact JSON
+//!   within a byte budget. The matrix is the trusted engine's
+//!   (`GET /v1/zarpa/compat`, fetched once per bridge) when it answers,
+//!   else the one embedded in the CLI; `m` says which.
 //!
 //! Rules: the token comes from `ZARPA_TOKEN`, else from the saved login of
 //! `zarpa login` (so agent configs carry no token), and is never written to
@@ -106,6 +108,8 @@ struct Bridge<'a> {
     start: PathBuf,
     /// The version a legacy client negotiated with `initialize`.
     legacy_version: Option<String>,
+    /// The compatibility matrix, fetched on the first `compat_scan`.
+    matrix: Option<crate::compat::matrix::Matrix>,
     err: &'a mut dyn Write,
 }
 
@@ -134,7 +138,7 @@ pub fn run(args: &McpArgs, env: CliEnv, input: &mut dyn BufRead, out: &mut dyn W
         }
     };
     let _ = writeln!(err, "zarpa mcp: bridging stdio to {}/v1/zarpa/mcp", endpoint.base());
-    let mut b = Bridge { http: Http::new(), endpoint, token, env, start, legacy_version: None, err };
+    let mut b = Bridge { http: Http::new(), endpoint, token, env, start, legacy_version: None, matrix: None, err };
     let mut line = String::new();
     loop {
         line.clear();
@@ -312,7 +316,9 @@ impl Bridge<'_> {
             return self.link_dir(id, modern, &dir, &args);
         }
         if name == COMPAT_SCAN {
-            let report = crate::compat::scan(&dir, &crate::compat::matrix::Matrix::embedded());
+            let endpoint = &self.endpoint;
+            let matrix = self.matrix.get_or_insert_with(|| crate::compat::matrix::Matrix::for_endpoint(Some(endpoint)));
+            let report = crate::compat::scan(&dir, matrix);
             return tool_text(id, modern, compact_report(&report, COMPAT_BUDGET), false);
         }
         if name == DOCTOR_LOCAL {
@@ -441,7 +447,7 @@ pub fn compact_report(report: &crate::compat::Report, budget: usize) -> String {
         .map(|f| json!([f.source, f.usage, format!("{}:{}", f.file, f.line), f.status, f.effort]))
         .collect();
     let shape = |f: &[Value], plan: &Map<String, Value>, more: usize| {
-        let mut v = json!({"sdk": sdks, "ok": ok, "f": f, "plan": plan, "trunc": report.truncated});
+        let mut v = json!({"m": report.matrix, "sdk": sdks, "ok": ok, "f": f, "plan": plan, "trunc": report.truncated});
         if more > 0 {
             v["more"] = json!(more);
         }
