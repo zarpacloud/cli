@@ -1,7 +1,7 @@
 //! `zarpa init --template <id>`: a working project from a template, in
 //! this order: check, copy, create the project (and record it at once in
-//! `.zarpa/project.json`), platform, schema, seed, server key, `.env.local`,
-//! `npm install`, doctor, next steps.
+//! `.zarpa/project.json`), platform, schema (with room rules and platforms),
+//! seed, server key, `.env.local`, `npm install`, doctor, next steps.
 //!
 //! Nothing is created on the engine before the template is validated and
 //! the engine offers everything it needs. Once the project exists (or may
@@ -37,9 +37,15 @@ pub const SERVER_KEY_DAYS: u32 = 365;
 /// Printed whenever init leaves the app a server key: the engine deletes
 /// keys an agent token minted when that token is revoked or its member
 /// loses access, and a deployed app would break without warning.
-pub const SERVER_KEY_NOTE: &str = "note: ZARPA_API_KEY is bound to the agent token that created it: revoking that \
+pub const SERVER_KEY_NOTE: &str = "note: SERVER_API_KEY is bound to the agent token that created it: revoking that \
                                    token (or removing its member, or demoting it below developer) deletes the key. For production, \
                                    create a key in the console.";
+
+/// The `.env.local` name of the app's server key.
+pub const SERVER_KEY_ENV: &str = "SERVER_API_KEY";
+/// Its earlier name. Deprecated: the engine reserves the `ZARPA_` prefix,
+/// so a deployed site cannot hold it; still read (and replaced) here.
+pub const LEGACY_SERVER_KEY_ENV: &str = "ZARPA_API_KEY";
 
 /// Longest project id the engine accepts (custom-id rule).
 const PROJECT_ID_MAX: usize = 36;
@@ -413,6 +419,9 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     }
     let applied = apply::execute(&plan, m, &remote, &api).map_err(|e| runtime_chain(&e))?;
     writeln!(out, "schema: {applied} change(s) applied").map_err(io)?;
+    // 6b. Room rules and platforms, as `zarpa deploy --schema` applies them
+    // (additive and idempotent, so a resume runs them again safely).
+    super::deploy::apply_rooms_and_platforms(&api, c.console, m, c.project, out).map_err(|e| runtime_chain(&e))?;
 
     // 7. Demo data. Logins are on disk (.zarpa/credentials.json) before each user exists.
     let seed_set = seed::load_seed(c.dest, m, OffsetDateTime::now_utc()).map_err(|e| runtime_chain(&e))?;
@@ -577,7 +586,21 @@ fn env_entries(
         vars.push(plain("NEXT_PUBLIC_ZARPA_CLIENT_KEY", k.to_string()));
     }
     if let Some(k) = server_key {
-        vars.push(secret("ZARPA_API_KEY", k.expose().to_string()));
+        vars.push(secret(SERVER_KEY_ENV, k.expose().to_string()));
+    }
+    // The server key's old name: replaced when init writes the key (its
+    // value is never trusted, a repo can ship it), else kept with a hint.
+    let legacy = existing.iter().any(|(k, v)| k == LEGACY_SERVER_KEY_ENV && !v.is_empty());
+    if legacy && server_key.is_some() {
+        writeln!(
+            err,
+            "note: {LEGACY_SERVER_KEY_ENV} in .env.local is the server key's old name; it is now {SERVER_KEY_ENV}"
+        )?;
+    } else if legacy && !existing.iter().any(|(k, _)| k == SERVER_KEY_ENV) {
+        writeln!(
+            err,
+            "note: {LEGACY_SERVER_KEY_ENV} in .env.local is deprecated; rename it to {SERVER_KEY_ENV} (the SDK still reads the old name)"
+        )?;
     }
     if let Some(user) = m.seed.as_ref().and_then(|s| s.users.first()) {
         let known = report
@@ -609,6 +632,9 @@ fn env_entries(
     }
     // Lines the user added stay, after zarpa's own.
     for (k, v) in existing {
+        if legacy && server_key.is_some() && k == LEGACY_SERVER_KEY_ENV {
+            continue;
+        }
         if !vars.iter().any(|x| &x.name == k) {
             vars.push(EnvEntry { name: k.clone(), value: v.clone(), secret: false });
         }

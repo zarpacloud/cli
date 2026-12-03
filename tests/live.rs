@@ -76,7 +76,7 @@ impl Live {
     /// A request to the project's Appwrite-compatible routes with `key`.
     fn project_call(&self, dir: &Path, method: reqwest::Method, path: &str, body: Option<Value>) -> (u16, Value) {
         let project = ProjectFile::read(dir).unwrap().unwrap().project_id;
-        let key = env_value(dir, "ZARPA_API_KEY");
+        let key = env_value(dir, "SERVER_API_KEY");
         let mut rb = reqwest::blocking::Client::new()
             .request(method, format!("{}/v1{path}", self.endpoint.trim_end_matches('/')))
             .header("X-Appwrite-Project", project)
@@ -103,8 +103,8 @@ fn env_value(dir: &Path, name: &str) -> String {
 fn live_init_notas_creates_everything() {
     let l = live();
     let (_keep, dir) = l.init_notas();
-    let key = env_value(&dir, "ZARPA_API_KEY");
-    assert!(key.starts_with("zk_") && key.len() == 51, "ZARPA_API_KEY is a runtime key");
+    let key = env_value(&dir, "SERVER_API_KEY");
+    assert!(key.starts_with("zk_") && key.len() == 51, "SERVER_API_KEY is a runtime key");
     assert!(!env_value(&dir, "ZARPA_DEMO_PASSWORD").is_empty());
 
     // The seed, read with the app's own server key.
@@ -215,10 +215,10 @@ fn live_init_resumes_after_a_seed_failure() {
     assert!(!env_value(&dir, "ZARPA_DEMO_PASSWORD").is_empty());
 
     // Resuming a finished project changes nothing and mints no new key.
-    let key = env_value(&dir, "ZARPA_API_KEY");
+    let key = env_value(&dir, "SERVER_API_KEY");
     let third = l.zarpa(&["init", "--resume", "--dir", dir.to_str().unwrap(), "--no-install"]);
     assert_eq!(third.status.code(), Some(0), "{}", text(&third.stderr));
-    assert_eq!(env_value(&dir, "ZARPA_API_KEY"), key);
+    assert_eq!(env_value(&dir, "SERVER_API_KEY"), key);
 }
 
 /// P2 prerequisites end to end: a manifest with `seed.teams`, a server key

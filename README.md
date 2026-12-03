@@ -140,7 +140,8 @@ Run `zarpa <command> --help` for every flag.
 2. Copies the files.
 3. Creates the project.
 4. Registers `localhost` as a web platform.
-5. Applies the schema.
+5. Applies the schema, then the room rules and platforms the template
+   declares (the same additive step as `zarpa deploy --schema`).
 6. Loads the demo data: seed users, then seed teams and their memberships,
    then documents. In documents, `@now[±<n>(d|h|m)]` and
    `@today[±<n>d][@HH:MM]` (UTC day grid) become dates at load time, and
@@ -155,7 +156,8 @@ Run `zarpa <command> --help` for every flag.
    zarpa last set them (recorded in `.zarpa/credentials.json`), so labels
    you removed in the console are not put back.
 7. Mints the app's server key.
-8. Writes `.env.local`.
+8. Writes `.env.local`. When it writes the server key, a `ZARPA_API_KEY`
+   line (the key's old name) is replaced by `SERVER_API_KEY`, with a note.
 9. Runs `npm install`, with every `ZARPA_*` variable removed from its
    environment.
 10. Runs the doctor.
@@ -207,6 +209,14 @@ asking for a sensitive scope (for example `users.read`) also waits for
 approval: the deploy says so and goes on with the next one. A folder that
 was never linked stops with `Fix: zarpa link` (or runs it, in a terminal).
 
+Variable names follow the engine's rule, checked by `zarpa validate` (and
+`zarpa env set`) before anything is deployed: 1 to 255 letters, digits and
+`_`, not starting with a digit, and none of the names the platform reserves,
+in any case: the prefixes `APPWRITE_`, `ZARPA_` and `OPEN_RUNTIMES_`, and
+`NODE_OPTIONS`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY` and
+`NODE_USE_ENV_PROXY`. Name the app's server key `SERVER_API_KEY` (with
+`"from": "serverKey"`), not `ZARPA_API_KEY`.
+
 ### Which project a folder acts on
 
 `deploy`, `doctor` and `init --resume` act on the project that
@@ -235,7 +245,7 @@ folder you created yourself.
 ## Files in a project folder
 
 - `.env.local` (mode 0600) holds the endpoint, project and database ids,
-  the server key (`ZARPA_API_KEY`) and the demo login. Next.js reads it.
+  the server key (`SERVER_API_KEY`) and the demo login. Next.js reads it.
 - `.zarpa/project.json` holds the engine, project and organization the folder
   belongs to.
 - `.zarpa/credentials.json` (mode 0600) holds the generated demo passwords
@@ -348,7 +358,7 @@ archive is built from them. Upload rules:
 
 ## The app's server key
 
-`init` mints `ZARPA_API_KEY` with exactly the scopes the template's
+`init` mints `SERVER_API_KEY` with exactly the scopes the template's
 `serverKey.scopes` lists: data (`documents.*`, `rows.*`, `files.*`) and,
 only when the template asks for them, `teams.*`. Never schema, users,
 sessions or buckets. A teams key adds only existing project users to a
