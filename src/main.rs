@@ -392,6 +392,9 @@ enum SchemaCommand {
         /// Remove without asking.
         #[arg(long)]
         yes: bool,
+        /// Also remove collections or buckets when zarpa.json declares none of that kind.
+        #[arg(long)]
+        all_undeclared: bool,
         #[command(flatten)]
         target: SchemaTarget,
     },
@@ -656,9 +659,11 @@ fn main() -> ExitCode {
         Command::Schema { action } => {
             use std::io::IsTerminal;
             use zarpa_cli::commands::schema::{self, SchemaAction, SchemaArgs};
-            let (action, yes, t) = match action {
-                SchemaCommand::Diff { target } => (SchemaAction::Diff, false, target),
-                SchemaCommand::Prune { yes, target } => (SchemaAction::Prune, yes, target),
+            let (action, yes, all_undeclared, t) = match action {
+                SchemaCommand::Diff { target } => (SchemaAction::Diff, false, false, target),
+                SchemaCommand::Prune { yes, all_undeclared, target } => {
+                    (SchemaAction::Prune, yes, all_undeclared, target)
+                }
             };
             let args = SchemaArgs {
                 action,
@@ -667,6 +672,7 @@ fn main() -> ExitCode {
                 endpoint: t.endpoint,
                 json: t.json,
                 yes,
+                all_undeclared,
                 interactive: std::io::stdin().is_terminal() && !t.json,
             };
             schema::run(&args, CliEnv::from_process(), &mut out, &mut err)

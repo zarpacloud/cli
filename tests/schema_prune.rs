@@ -100,6 +100,7 @@ impl World {
             endpoint: None,
             json,
             yes,
+            all_undeclared: false,
             interactive: false,
         };
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -185,11 +186,11 @@ fn prune_with_agent_token_creates_one_approval_per_removal_and_prints_ids() {
         [
             "/v1/databases/main/collections/notes/indexes/by_old",
             "/v1/databases/main/collections/notes/attributes/old",
-            "/v1/databases/main/collections/legacy",
-            "/v1/storage/buckets/avatars"
-        ]
+            "/v1/databases/main/collections/legacy"
+        ],
+        "zarpa.json declares no buckets: the bucket is left alone"
     );
-    assert_eq!(out.matches("waits for an owner or admin to approve it (approval apr_x)").count(), 4, "{out}");
+    assert_eq!(out.matches("waits for an owner or admin to approve it (approval apr_x)").count(), 3, "{out}");
     let (_, out, _) = w.run(&server, SchemaAction::Prune, true, true);
     let v: Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(
@@ -221,4 +222,35 @@ fn prune_never_changes_types_in_place() {
     assert!(!seen.lock().unwrap().iter().any(|p| p.ends_with("/title")));
     assert_eq!(writes.calls(), 0, "no create or update: prune only removes");
     assert!(out.contains("collections/legacy: removed"), "{out}");
+}
+
+#[test]
+fn prune_never_touches_kinds_zarpa_json_does_not_manage() {
+    let server = MockServer::start();
+    let (c, b) = drifted();
+    engine(&server, c, b);
+    let deletes = server.mock(|when, then| {
+        when.method(DELETE);
+        then.status(204);
+    });
+    // A site-only zarpa.json: no collections, no buckets.
+    let site_only = json!({"schemaVersion": 2, "site": {"id": "web", "name": "Web", "framework": "vite"}});
+    let w = world(&server, &site_only);
+    let (code, out, err) = w.run(&server, SchemaAction::Prune, true, false);
+    assert_eq!(code, exit::USAGE, "{out}\n{err}");
+    assert!(err.contains("declares no collections and buckets") && err.contains("--all-undeclared"), "{err}");
+    assert_eq!(deletes.calls(), 0);
+    // Collections declared, buckets not: the bucket is left alone.
+    let w = world(&server, &manifest());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut d = deletes;
+    d.delete();
+    server.mock(|when, then| {
+        when.method(DELETE).is_true(recorder(&seen));
+        then.status(204);
+    });
+    let (code, _, err) = w.run(&server, SchemaAction::Prune, true, false);
+    assert_eq!(code, exit::OK, "{err}");
+    assert!(!seen.lock().unwrap().iter().any(|p| p.contains("/storage/buckets")), "{:?}", seen.lock().unwrap());
+    assert!(err.contains("left alone") && err.contains("buckets/avatars"), "{err}");
 }

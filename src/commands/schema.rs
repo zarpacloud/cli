@@ -40,6 +40,9 @@ pub struct SchemaArgs {
     pub json: bool,
     /// `prune`: remove without asking.
     pub yes: bool,
+    /// `prune`: also remove collections or buckets when zarpa.json declares
+    /// none of that kind (otherwise those kinds are left alone).
+    pub all_undeclared: bool,
     /// stdin is a terminal (`prune` asks).
     pub interactive: bool,
 }
@@ -140,7 +143,29 @@ fn schema(args: &SchemaArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
             Ok(if drift { exit::RUNTIME } else { exit::OK })
         }
         SchemaAction::Prune => {
-            let list = removals(&plan.untouched, &m.database.id).map_err(runtime)?;
+            // Only kinds zarpa.json manages: a file that declares no
+            // collections (a site-only project) never prunes the database,
+            // one without buckets never prunes storage.
+            let manages = |u: &str| {
+                args.all_undeclared
+                    || (u.starts_with("collections/") && !m.collections.is_empty())
+                    || (u.starts_with("buckets/") && !m.buckets.is_empty())
+            };
+            let (managed, unmanaged): (Vec<String>, Vec<String>) =
+                plan.untouched.iter().cloned().partition(|u| manages(u));
+            if managed.is_empty() && !unmanaged.is_empty() {
+                return Err(usage(format!(
+                    "zarpa.json declares no {}, so prune leaves the project's {} alone ({} item(s)). Declare them in \
+                     zarpa.json, or pass --all-undeclared to remove every one it lacks",
+                    kinds(&unmanaged),
+                    kinds(&unmanaged),
+                    unmanaged.len()
+                )));
+            }
+            for u in &unmanaged {
+                writeln!(err, "left alone (zarpa.json manages none of its kind): {}", term::line(u)).map_err(io)?;
+            }
+            let list = removals(&managed, &m.database.id).map_err(runtime)?;
             for c in &plan.conflicts {
                 writeln!(err, "{}: {} ({CHANGE_GUIDANCE})", term::line(&c.target), term::line(&c.reason))
                     .map_err(io)?;
@@ -188,6 +213,17 @@ fn schema(args: &SchemaArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
             }
             Ok(exit::OK)
         }
+    }
+}
+
+/// "collections and buckets", "collections" or "buckets" for `items`.
+fn kinds(items: &[String]) -> &'static str {
+    let c = items.iter().any(|u| u.starts_with("collections/"));
+    let b = items.iter().any(|u| u.starts_with("buckets/"));
+    match (c, b) {
+        (true, true) => "collections and buckets",
+        (true, false) => "collections",
+        _ => "buckets",
     }
 }
 
