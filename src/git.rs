@@ -10,6 +10,33 @@ use std::process::{Command, Stdio};
 /// Message of the first commit.
 pub const FIRST_COMMIT_MESSAGE: &str = "Initial commit";
 
+/// Lines a first commit's `.gitignore` always holds: zarpa's state, local
+/// secrets, credentials and dependencies (the names `crate::pack` never
+/// uploads either).
+pub const SECRET_IGNORED: [&str; 18] = [
+    ".zarpa/",
+    ".env",
+    ".env.*",
+    "!.env.example",
+    "node_modules/",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    ".git-credentials",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "id_rsa*",
+    "id_ed25519*",
+    ".aws/",
+    ".ssh/",
+    ".docker/config.json",
+];
+
+/// Largest staged file the first commit scans for keys.
+const SCAN_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
 /// How git is run. The default is the person's own git configuration;
 /// tests point `global_config` at a file of their own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -95,11 +122,31 @@ impl Git {
         if self.out(dir, &["init", "-q"]).is_none() {
             return GitOutcome::CommitFailed("git init failed".into());
         }
+        // Secrets and dependencies are ignored before anything is added.
+        if let Err(e) = crate::envfile::ensure_gitignore(
+            dir,
+            &SECRET_IGNORED,
+            "# Secrets, zarpa state and dependencies: never commit them.",
+        ) {
+            return GitOutcome::CommitFailed(format!("{e:#}"));
+        }
         if self.identity(dir).is_none() {
             return GitOutcome::NoIdentity;
         }
         if self.out(dir, &["add", "-A"]).is_none() {
             return GitOutcome::CommitFailed("git add failed".into());
+        }
+        // A file that still looks like a secret (by name, or a key inside)
+        // stops the commit: everything is unstaged and named.
+        let suspects = self.staged_secrets(dir);
+        if !suspects.is_empty() {
+            let _ = self.out(dir, &["rm", "-r", "-q", "--cached", "--", "."]);
+            let shown: Vec<String> = suspects.iter().take(5).map(|s| crate::term::line(s)).collect();
+            return GitOutcome::CommitFailed(format!(
+                "files that look like secrets would be committed ({}); nothing was committed: move them out or add \
+                 them to .gitignore, then commit",
+                shown.join(", ")
+            ));
         }
         let commit = self.cmd(dir).args(["commit", "-q", "-m", message]).stdout(Stdio::null()).output();
         match commit {
@@ -109,6 +156,33 @@ impl Git {
             Ok(o) => GitOutcome::CommitFailed(String::from_utf8_lossy(&o.stderr).trim().chars().take(300).collect()),
             Err(e) => GitOutcome::CommitFailed(e.to_string()),
         }
+    }
+}
+
+impl Git {
+    /// Staged files that look like secrets: secret names, or a key inside.
+    fn staged_secrets(&self, dir: &Path) -> Vec<String> {
+        let Some(list) = self.out(dir, &["diff", "--cached", "--name-only", "-z"]) else { return Vec::new() };
+        let mut out = Vec::new();
+        for path in list.split('\0').filter(|p| !p.is_empty()) {
+            // Example files document names, not values (their contents are scanned).
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let example = matches!(name, ".env.example" | ".env.sample" | ".env.template");
+            let secret_name = !example && crate::pack::secret_file(path, false);
+            if secret_name || path.split('/').any(|c| crate::pack::secret_file(c, true)) {
+                out.push(path.to_string());
+                continue;
+            }
+            let full = dir.join(path);
+            let small = std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file() && m.len() <= SCAN_MAX_BYTES);
+            if small
+                && let Ok(bytes) = std::fs::read(&full)
+                && !crate::pack::hits_in(path, &bytes).is_empty()
+            {
+                out.push(path.to_string());
+            }
+        }
+        out
     }
 }
 

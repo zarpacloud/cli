@@ -454,3 +454,48 @@ fn plain_html_folder_gets_an_explicit_output_directory() {
     let site = m.site.unwrap();
     assert_eq!((site.framework.as_str(), site.output_directory.as_deref()), ("other", Some("./")));
 }
+
+#[test]
+fn first_commit_never_takes_secret_files_or_dependencies() {
+    let server = MockServer::start();
+    engine(&server);
+    let w = world("static-html");
+    for (f, body) in [
+        (".npmrc", "//registry.npmjs.org/:_authToken=npm_abc"),
+        ("certs/server.pem", "-----BEGIN PRIVATE KEY-----"),
+        ("deploy.key", "x"),
+        ("id_rsa", "x"),
+        (".env", "SECRET=1"),
+        (".env.example", "SECRET="),
+        ("node_modules/x/index.js", "1"),
+        (".aws/credentials", "x"),
+    ] {
+        let p = w.app.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+    let (code, out, err) = w.run(&a_for(&w), &server, true);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let (_, files) = w.git(&["ls-files"]);
+    let files: Vec<&str> = files.lines().collect();
+    assert!(files.contains(&".env.example") && files.contains(&"index.html"), "{files:?}\n{out}");
+    for f in
+        [".npmrc", "certs/server.pem", "deploy.key", "id_rsa", ".env", "node_modules/x/index.js", ".aws/credentials"]
+    {
+        assert!(!files.contains(&f), "{f} committed: {files:?}");
+    }
+}
+
+#[test]
+fn first_commit_refused_when_a_file_holds_a_key() {
+    let server = MockServer::start();
+    engine(&server);
+    let w = world("static-html");
+    let live = format!("zat_{}", "p0o9i8u7y6t5".repeat(4));
+    std::fs::write(w.app.join("config.js"), format!("export const token = '{live}';\n")).unwrap();
+    let (code, out, err) = w.run(&a_for(&w), &server, true);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("look like secrets") && out.contains("config.js"), "{out}");
+    assert!(!w.git(&["rev-parse", "HEAD"]).0, "nothing committed");
+    assert_eq!(w.git(&["diff", "--cached", "--name-only"]).1, "", "nothing left staged");
+}
