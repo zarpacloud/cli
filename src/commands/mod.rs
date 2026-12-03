@@ -6,6 +6,7 @@ pub mod doctor;
 pub(crate) mod functions;
 pub mod hosting;
 pub mod init;
+pub mod link;
 pub mod login;
 pub mod logout;
 pub mod mcp;

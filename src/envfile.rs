@@ -357,7 +357,7 @@ fn ensure_ignored(zarpa: &Path) -> anyhow::Result<()> {
 
 /// Makes `<dir>/.gitignore` list every line of `lines` (appending what is
 /// missing, with `header` above them in a new file), never through a link.
-fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<()> {
+pub fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<()> {
     let path = dir.join(".gitignore");
     let current = match std::fs::symlink_metadata(&path) {
         Ok(m) if !m.file_type().is_file() => {
@@ -367,9 +367,17 @@ fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
-    let missing: Vec<&str> = lines.iter().copied().filter(|l| !current.lines().any(|x| x.trim() == *l)).collect();
+    let mut missing: Vec<&str> = lines.iter().copied().filter(|l| !current.lines().any(|x| x.trim() == *l)).collect();
     if missing.is_empty() {
         return Ok(());
+    }
+    // A negation only works after the pattern it undoes: when a pattern is
+    // appended, its negations are appended again after it.
+    if missing.iter().any(|l| !l.starts_with('!')) {
+        for neg in lines.iter().copied().filter(|l| l.starts_with('!')) {
+            missing.retain(|l| *l != neg);
+            missing.push(neg);
+        }
     }
     let mut text = current;
     if text.is_empty() {
@@ -389,7 +397,9 @@ fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<
 pub const ENV_LOCAL: &str = ".env.local";
 /// Lines the project `.gitignore` must hold (the temp file of an
 /// interrupted `.env.local` write included).
-pub const PROJECT_IGNORED: [&str; 3] = [".env*.local", ".env.local.tmp", ".zarpa/"];
+/// `.env` and `.env.*` hold secrets too; `.env.example` stays committed
+/// (negations are kept after the patterns they undo).
+pub const PROJECT_IGNORED: [&str; 6] = [".env*.local", ".env.local.tmp", ".zarpa/", ".env", ".env.*", "!.env.example"];
 
 /// One `.env.local` line.
 #[derive(Clone, PartialEq, Eq)]

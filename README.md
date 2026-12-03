@@ -97,6 +97,7 @@ for `localhost`, `127.0.0.0/8` and `::1`.
 
 ```sh
 zarpa login | logout | whoami     # see Authentication
+zarpa link [DIR] [--project <id> | --new <name>] [--root apps/web] [--yes] [--dry-run --json]
 zarpa validate [PATH] [--template] # check a zarpa.json manifest (default ./zarpa.json); --template needs the template fields
 zarpa templates [--json]          # list the available templates
 zarpa init --template <id>        # a new app folder and project from a template
@@ -143,6 +144,28 @@ If a step fails after the project exists, `init` prints the
 and never creates a second project. `deploy --schema` is additive only: it
 never deletes or alters existing attributes or indexes, and it never loads
 demo data.
+
+### Linking any app folder
+
+`zarpa link` makes a folder you already have a Zarpa project folder. It
+reads the folder (never runs it) to find the framework, whether the app is
+static or has a server, the install, build and start commands, and the
+variables the code reads. Config changes the app needs (for example
+`output: 'standalone'` in `next.config.*`, the Node adapter of SvelteKit or
+Astro, listening on `PORT`) are shown as a diff and written only when you
+answer `y` or pass `--yes`, never to files with uncommitted git changes
+unless you pass `--allow-dirty`. `--dry-run --json` prints the plan and
+writes nothing.
+
+It then picks the project (`--project`, `--new <name>`, or the one your
+login reaches; without a login it starts one for this folder), writes
+`zarpa.json` (schema version 2; an existing file only gets a missing
+`site` or `variables`), `.zarpa/project.json` and `.gitignore` lines for
+`.zarpa/` and `.env` files, and adds `localhost` as a web platform. When
+the folder has no git repository it creates one and commits everything with
+your own `git config user.name`/`user.email`; without an identity the
+repository is created with nothing committed. `zarpa init` does the same
+for a new template folder.
 
 ### Which project a folder acts on
 

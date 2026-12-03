@@ -689,6 +689,7 @@ mod init_cmd {
             project_id: None,
             no_install: true,
             resume: false,
+            git: zarpa_cli::git::Git { off: true, ..Default::default() },
         }
     }
 
@@ -771,6 +772,50 @@ mod init_cmd {
         assert!(err.contains("Project notas-abc123 was created. Fix the cause and run: cd "), "{err}");
         assert!(err.contains("&& zarpa init --resume"), "{err}");
         assert!(dir.join("zarpa.json").exists(), "the copied app stays for the resume");
+    }
+
+    #[test]
+    fn init_template_now_initializes_git() {
+        let server = MockServer::start();
+        mock_caps(&server);
+        mock_console(&server);
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/databases");
+            then.status(500).json_body(json!({"message": "disk full", "code": 500, "type": "general_unknown"}));
+        });
+        let base = tempfile::tempdir().unwrap();
+        let gitconfig = base.path().join("gitconfig");
+        std::fs::write(
+            &gitconfig,
+            "[user]\n\tname = Ana Example\n\temail = ana@example.com\n[commit]\n\tgpgsign = false\n",
+        )
+        .unwrap();
+        let dir = base.path().join("notas");
+        let a = InitArgs {
+            git: zarpa_cli::git::Git { off: false, global_config: Some(gitconfig.clone()) },
+            ..args(&dir, &fixtures())
+        };
+        let (code, out, err) = run_init(&a, env(&server));
+        // The schema step fails later; the repository was made right after the copy.
+        assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+        assert!(out.contains("git: new repository, first commit"), "{out}");
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .env("GIT_CONFIG_GLOBAL", &gitconfig)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(args)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        assert_eq!(git(&["log", "-1", "--format=%an <%ae>|%B"]), "Ana Example <ana@example.com>|Initial commit");
+        let files = git(&["ls-files"]);
+        assert!(files.lines().any(|f| f == "zarpa.json"), "{files}");
+        assert!(!files.lines().any(|f| f.starts_with(".zarpa/") || f.starts_with(".env")), "{files}");
+        let ignore = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
+        assert!(ignore.lines().any(|l| l == ".zarpa/") && ignore.lines().any(|l| l == "node_modules/"), "{ignore}");
     }
 
     #[test]
@@ -1336,6 +1381,7 @@ mod resume_cmd {
             project_id: Some("notas-abc123".into()),
             no_install: true,
             resume: false,
+            git: zarpa_cli::git::Git { off: true, ..Default::default() },
         }
     }
 
@@ -1348,6 +1394,7 @@ mod resume_cmd {
             project_id: None,
             no_install: true,
             resume: true,
+            git: zarpa_cli::git::Git { off: true, ..Default::default() },
         }
     }
 

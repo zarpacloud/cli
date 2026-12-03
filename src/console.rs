@@ -27,6 +27,24 @@ pub struct ProjectInfo {
     pub org_id: String,
 }
 
+/// What adding a platform did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlatformOutcome {
+    Added,
+    /// It was there already.
+    Exists,
+    /// It waits for an owner or admin to approve it (this approval id).
+    Approval(String),
+}
+
+/// A project in a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSummary {
+    pub id: String,
+    pub name: String,
+    pub org_id: String,
+}
+
 /// Spanish and English text of a doctor finding.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Text {
@@ -124,15 +142,54 @@ impl ConsoleApi {
         }
     }
 
-    /// `POST /projects/{id}/platforms {kind: "web", name, hostname}`. A
-    /// platform that already exists (`409`) counts as done.
-    pub fn add_web_platform(&self, project: &str, name: &str, hostname: &str) -> Result<(), ApiError> {
+    /// `POST /projects/{id}/platforms {kind: "web", name, hostname}`.
+    pub fn add_web_platform(&self, project: &str, name: &str, hostname: &str) -> Result<PlatformOutcome, ApiError> {
+        self.add_platform(project, "web", name, Some(hostname), None)
+    }
+
+    /// `POST /projects/{id}/platforms {kind, name, hostname?, key?}`. A
+    /// platform that already exists (`409`) counts as done; an agent
+    /// token's addition may wait for a person (`202` with `approvalId`).
+    pub fn add_platform(
+        &self,
+        project: &str,
+        kind: &str,
+        name: &str,
+        hostname: Option<&str>,
+        key: Option<&str>,
+    ) -> Result<PlatformOutcome, ApiError> {
         let path = format!("/projects/{}/platforms", seg(project)?);
-        match self.call(Method::POST, &path, Some(&json!({"kind": "web", "name": name, "hostname": hostname}))) {
-            Ok(_) => Ok(()),
-            Err(e) if e.already_exists() => Ok(()),
+        let mut body = json!({"kind": kind, "name": name});
+        if let Some(h) = hostname {
+            body["hostname"] = json!(h);
+        }
+        if let Some(k) = key {
+            body["key"] = json!(k);
+        }
+        match self.call(Method::POST, &path, Some(&body)) {
+            Ok(v) => Ok(match v.get("approvalId").and_then(Value::as_str) {
+                Some(id) => PlatformOutcome::Approval(id.to_string()),
+                None => PlatformOutcome::Added,
+            }),
+            Err(e) if e.already_exists() => Ok(PlatformOutcome::Exists),
             Err(e) => Err(e),
         }
+    }
+
+    /// `GET /orgs/{org}/projects`: the projects this token reaches.
+    pub fn list_projects(&self, org: &str) -> Result<Vec<ProjectSummary>, ApiError> {
+        let v = self.call(Method::GET, &format!("/orgs/{}/projects", seg(org)?), None)?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                Some(ProjectSummary {
+                    id: p.get("id")?.as_str()?.to_string(),
+                    name: p.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                    org_id: p.get("orgId").and_then(Value::as_str).unwrap_or(org).to_string(),
+                })
+            })
+            .collect())
     }
 
     /// `POST /projects/{id}/session-key`: a project key valid 15 minutes with

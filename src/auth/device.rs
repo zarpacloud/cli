@@ -146,6 +146,9 @@ pub struct Started {
 pub struct Granted {
     pub token: Secret,
     pub meta: Meta,
+    /// The one project of a one-project token (a new project created by
+    /// the approval included).
+    pub project: Option<String>,
 }
 
 /// How a login ended without a token.
@@ -275,7 +278,8 @@ fn grant(v: Value) -> Result<Granted, LoginError> {
         project_ids: super::strings(&v, "projectIds"),
         store: StoreKind::File,
     };
-    Ok(Granted { token, meta })
+    let project = v.pointer("/project/id").and_then(Value::as_str).map(str::to_string);
+    Ok(Granted { token, meta, project })
 }
 
 /// Runs the whole login: start, tell the person where to approve (and open

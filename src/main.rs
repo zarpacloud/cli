@@ -63,6 +63,42 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Make any app folder a Zarpa project folder: detect the app, fix its config (with your
+    /// consent), pick or create the project, write zarpa.json and start a git repository.
+    ///
+    /// Config fixes are shown as a diff and applied only when you answer y or pass --yes;
+    /// --dry-run --json prints the plan and writes nothing. Without a login it starts one for
+    /// this folder (the console asks which project, or creates the new one).
+    Link {
+        /// The app folder.
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Link this existing project.
+        #[arg(long, conflicts_with = "new")]
+        project: Option<String>,
+        /// Create a project with this name (admin or owner role).
+        #[arg(long)]
+        new: Option<String>,
+        /// The app's folder inside a monorepo (e.g. apps/web).
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// Apply the config fixes without asking.
+        #[arg(long)]
+        yes: bool,
+        /// Print the plan and the fixes; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Also edit files with uncommitted git changes.
+        #[arg(long)]
+        allow_dirty: bool,
+        /// Do not open a browser for a login.
+        #[arg(long)]
+        no_browser: bool,
+        #[arg(long, help = ENDPOINT_HELP)]
+        endpoint: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Revoke the saved login on the engine (with the keys it minted) and forget it here.
     Logout {
         #[arg(long, help = ENDPOINT_HELP)]
@@ -248,6 +284,28 @@ fn main() -> ExitCode {
             &mut out,
             &mut err,
         ),
+        Command::Link { dir, project, new, root, yes, dry_run, allow_dirty, no_browser, endpoint, json } => {
+            use std::io::IsTerminal;
+            let args = zarpa_cli::commands::link::LinkArgs {
+                dir,
+                project,
+                new,
+                root,
+                yes,
+                dry_run,
+                json,
+                allow_dirty,
+                endpoint,
+                interactive: std::io::stdin().is_terminal() && !json,
+                login: login::LoginArgs {
+                    no_browser,
+                    store: std::env::var(zarpa_cli::auth::STORE_ENV).ok(),
+                    ..login::LoginArgs::default()
+                },
+                git: zarpa_cli::git::Git::system(),
+            };
+            zarpa_cli::commands::link::run(&args, CliEnv::from_process(), &mut out, &mut err)
+        }
         Command::Logout { endpoint, local, json } => {
             logout::run(&logout::LogoutArgs { endpoint, local, json }, CliEnv::from_process(), &mut out, &mut err)
         }
@@ -258,7 +316,16 @@ fn main() -> ExitCode {
             templates::run(&templates::TemplatesArgs { source, json }, Locale::from_env(), &mut out, &mut err)
         }
         Command::Init { template, resume, endpoint, dir, source, project_id, no_install } => init::run(
-            &init::InitArgs { template, endpoint, dir, source, project_id, no_install, resume },
+            &init::InitArgs {
+                template,
+                endpoint,
+                dir,
+                source,
+                project_id,
+                no_install,
+                resume,
+                git: zarpa_cli::git::Git::system(),
+            },
             CliEnv::from_process(),
             &mut out,
             &mut err,

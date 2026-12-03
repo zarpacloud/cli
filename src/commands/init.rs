@@ -59,6 +59,8 @@ pub struct InitArgs {
     pub no_install: bool,
     /// Finish an init that stopped after the project was created.
     pub resume: bool,
+    /// The first repository and commit of the new folder (as the person).
+    pub git: crate::git::Git,
 }
 
 /// `<template>-<6 lowercase alnum>`, the template part shortened so the id
@@ -148,6 +150,24 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
             remove_copy(&dest, dest_existed);
         }
         return Err(usage(format!("{e:#}")));
+    }
+    // A new folder gets its own repository, committed as the person, with
+    // secrets and zarpa's state ignored before anything is added.
+    if !args.git.off {
+        let ignored = crate::envfile::PROJECT_IGNORED.iter().copied().chain(["node_modules/"]).collect::<Vec<_>>();
+        crate::envfile::ensure_gitignore(
+            &dest,
+            &ignored,
+            "# Local settings, secrets and zarpa state: never commit them.",
+        )
+        .map_err(|e| {
+            remove_copy(&dest, dest_existed);
+            usage(format!("{e:#}"))
+        })?;
+        let outcome = args.git.init_and_commit(&dest, crate::git::FIRST_COMMIT_MESSAGE);
+        if let Some(line) = crate::git::describe(&outcome) {
+            writeln!(out, "{line}").map_err(runtime)?;
+        }
     }
 
     // 4. The project, recorded at once.
@@ -368,7 +388,16 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     let m = c.m;
 
     // 5. The local dev server may call the project from the browser.
-    c.console.add_web_platform(c.project, "localhost", "localhost").map_err(runtime)?;
+    if let crate::console::PlatformOutcome::Approval(id) =
+        c.console.add_web_platform(c.project, "localhost", "localhost").map_err(runtime)?
+    {
+        writeln!(
+            out,
+            "the localhost platform waits for an owner or admin to approve it (approval {})",
+            term::line(&id)
+        )
+        .map_err(io)?;
+    }
 
     // 6. Schema, with a session key.
     let api = ProjectApi::new(

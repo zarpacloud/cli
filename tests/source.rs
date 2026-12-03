@@ -235,7 +235,7 @@ fn env_local_is_0600_and_gitignored() {
     assert!(back.contains(&("EMPTY".to_string(), String::new())));
 
     let ignore = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
-    assert_eq!(ignore, "node_modules\n.env*.local\n.env.local.tmp\n.zarpa/\n");
+    assert_eq!(ignore, "node_modules\n.env*.local\n.env.local.tmp\n.zarpa/\n.env\n.env.*\n!.env.example\n");
 
     // A value .env cannot hold safely is refused, not written broken.
     assert!(write_env_local(dir.path(), &[entry("X", "a'b\nc", false)]).is_err());

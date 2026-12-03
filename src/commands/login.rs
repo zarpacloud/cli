@@ -112,49 +112,8 @@ fn login(args: &LoginArgs, env: &CliEnv, out: &mut dyn Write, err: &mut dyn Writ
         req.days = d;
     }
     req.check().map_err(|m| plain(usage(m)))?;
-    // Chosen before the person approves: a store that cannot work fails now.
-    let target = Store::detect(&config_dir, args.store.as_deref()).map_err(|e| plain(usage(format!("{e:#}"))))?;
-    let previous = store::get(&config_dir, &endpoint).ok().flatten();
-
-    let http = Http::new();
-    let mut sleep = args.sleep;
-    let mut io = device::Io { out: &mut *out, err: &mut *err, json: args.json, sleep: &mut sleep };
-    let granted = device::login(&http, &endpoint, &req, !args.no_browser, &mut io).map_err(|e| match e {
-        LoginError::Expired => (
-            Failure(exit::RUNTIME, e.to_string()),
-            Some(Fix::relogin("device_code_expired", "start the login again and approve it within 10 minutes")),
-        ),
-        LoginError::Denied => (
-            Failure(exit::RUNTIME, e.to_string()),
-            Some(Fix::relogin("device_access_denied", "start the login again if the denial was a mistake")),
-        ),
-        LoginError::Api(a) => (runtime(format!("{a}")), None),
-    })?;
-
-    target.put(&endpoint, &granted.token, granted.meta.clone()).map_err(|e| {
-        // The new token is not saved: revoke it rather than leave it live.
-        let _ = auth::revoke_self(&http, &endpoint, &granted.token);
-        plain(runtime(format!("{e:#}")))
-    })?;
-    // Logging in to an engine is the explicit act that makes it trusted.
-    let mut config = UserConfig::read(&config_dir).map_err(|e| plain(runtime(format!("{e:#}"))))?;
-    if config.endpoint.as_deref() != Some(endpoint.base()) {
-        config.endpoint = Some(endpoint.base().to_string());
-        config.write(&config_dir).map_err(|e| plain(runtime(format!("{e:#}"))))?;
-    }
-    // One token per engine: the previous login is revoked on the engine.
-    let mut old_revoked = None;
-    if let Some((old, old_meta)) = previous.filter(|(old, _)| *old != granted.token) {
-        let r = auth::revoke_self(&http, &endpoint, &old);
-        if let Err(e) = &r {
-            let _ = writeln!(
-                err,
-                "warning: could not revoke your previous login (token {}): {e}; revoke it on the console's Tokens page",
-                term::line(&old_meta.token_id)
-            );
-        }
-        old_revoked = Some(r.is_ok_and(|r| matches!(r, Revoked::Now | Revoked::AlreadyInvalid)));
-    }
+    let saved = device_login(&endpoint, &config_dir, &req, args, out, err)?;
+    let (granted, target, old_revoked) = (saved.granted, saved.store, saved.previous_revoked);
 
     let m = &granted.meta;
     if args.json {
@@ -210,4 +169,72 @@ fn linked_project(dir: &std::path::Path, endpoint: &crate::endpoint::Endpoint, e
     }
     let proofs = crate::proof::Proofs::new(env.config_dir.as_deref()?);
     proofs.vouches(&file.project_id, &file.org_id, endpoint, dir).ok()?.then_some(file.project_id)
+}
+
+/// A login done and saved, for `login` and `link`.
+pub(crate) struct Saved {
+    pub granted: device::Granted,
+    pub store: Store,
+    /// `Some(true)` when an earlier login on this engine was revoked.
+    pub previous_revoked: Option<bool>,
+}
+
+/// Runs the device login for `req` and saves its token (store chosen as
+/// `args.store` says), trusts the endpoint, and revokes the previous login
+/// on that engine. The token is never printed.
+pub(crate) fn device_login(
+    endpoint: &crate::endpoint::Endpoint,
+    config_dir: &std::path::Path,
+    req: &Request,
+    args: &LoginArgs,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<Saved, (Failure, Option<Fix>)> {
+    let endpoint = endpoint.clone();
+    let config_dir = config_dir.to_path_buf();
+    // Chosen before the person approves: a store that cannot work fails now.
+    let target = Store::detect(&config_dir, args.store.as_deref()).map_err(|e| plain(usage(format!("{e:#}"))))?;
+    let previous = store::get(&config_dir, &endpoint).ok().flatten();
+
+    let http = Http::new();
+    let mut sleep = args.sleep;
+    let mut io = device::Io { out: &mut *out, err: &mut *err, json: args.json, sleep: &mut sleep };
+    let granted = device::login(&http, &endpoint, req, !args.no_browser, &mut io).map_err(|e| match e {
+        LoginError::Expired => (
+            Failure(exit::RUNTIME, e.to_string()),
+            Some(Fix::relogin("device_code_expired", "start the login again and approve it within 10 minutes")),
+        ),
+        LoginError::Denied => (
+            Failure(exit::RUNTIME, e.to_string()),
+            Some(Fix::relogin("device_access_denied", "start the login again if the denial was a mistake")),
+        ),
+        LoginError::Api(a) => (runtime(format!("{a}")), None),
+    })?;
+
+    target.put(&endpoint, &granted.token, granted.meta.clone()).map_err(|e| {
+        // The new token is not saved: revoke it rather than leave it live.
+        let _ = auth::revoke_self(&http, &endpoint, &granted.token);
+        plain(runtime(format!("{e:#}")))
+    })?;
+    // Logging in to an engine is the explicit act that makes it trusted.
+    let mut config = UserConfig::read(&config_dir).map_err(|e| plain(runtime(format!("{e:#}"))))?;
+    if config.endpoint.as_deref() != Some(endpoint.base()) {
+        config.endpoint = Some(endpoint.base().to_string());
+        config.write(&config_dir).map_err(|e| plain(runtime(format!("{e:#}"))))?;
+    }
+    // One token per engine: the previous login is revoked on the engine.
+    let mut old_revoked = None;
+    if let Some((old, old_meta)) = previous.filter(|(old, _)| *old != granted.token) {
+        let r = auth::revoke_self(&http, &endpoint, &old);
+        if let Err(e) = &r {
+            let _ = writeln!(
+                err,
+                "warning: could not revoke your previous login (token {}): {e}; revoke it on the console's Tokens page",
+                term::line(&old_meta.token_id)
+            );
+        }
+        old_revoked = Some(r.is_ok_and(|r| matches!(r, Revoked::Now | Revoked::AlreadyInvalid)));
+    }
+
+    Ok(Saved { granted, store: target, previous_revoked: old_revoked })
 }
