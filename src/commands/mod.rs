@@ -17,7 +17,7 @@ use crate::envfile::{ENDPOINT_ENV, ProjectFile, UserConfig};
 use crate::exit;
 use crate::http::Secret;
 use crate::locale::Locale;
-use crate::manifest::{self, Manifest};
+use crate::manifest::{self, Manifest, Mode};
 use crate::proof::Proofs;
 use crate::term;
 use std::io::Write;
@@ -79,11 +79,11 @@ pub(crate) fn finish(command: &str, result: Result<i32, Failure>, err: &mut dyn 
     }
 }
 
-pub(crate) fn read_manifest(path: &Path) -> Result<Manifest, Failure> {
+pub(crate) fn read_manifest(path: &Path, mode: Mode) -> Result<Manifest, Failure> {
     let shown = path.display();
     let text = std::fs::read_to_string(path).map_err(|e| usage(format!("cannot read {shown}: {e}")))?;
     let raw = serde_json::from_str(&text).map_err(|e| usage(format!("{shown} is not valid JSON: {e}")))?;
-    manifest::validate(&raw).map_err(|issues| {
+    manifest::validate(&raw, mode).map_err(|issues| {
         // Each issue escaped on its own: a newline inside a manifest string must
         // not forge a separate line once the issues are joined.
         let lines: Vec<String> = issues.iter().map(|i| crate::term::line(&i.to_string())).collect();

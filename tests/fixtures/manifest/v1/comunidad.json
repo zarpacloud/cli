@@ -1,0 +1,1682 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "comunidad",
+  "name": {
+    "es": "Comunidad",
+    "en": "Community",
+    "pt": "Comunidade",
+    "zh": "社区",
+    "ja": "コミュニティ"
+  },
+  "description": {
+    "es": "Comunidad de noticias y debate basada en Refetch (MIT): canales, perfiles, seguidores, votos y comentarios, mensajes directos y grupos, notificaciones y moderación. App con servidor en Zarpa; los datos solo los toca el servidor.",
+    "en": "News and discussion community based on Refetch (MIT): channels, profiles, follows, votes and comments, direct and group messages, notifications and moderation. An app with a server on Zarpa; only the server touches the data.",
+    "pt": "Comunidade de notícias e debate baseada no Refetch (MIT): canais, perfis, seguidores, votos e comentários, mensagens diretas e grupos, notificações e moderação. App com servidor no Zarpa; só o servidor acessa os dados.",
+    "zh": "基于 Refetch（MIT）的新闻与讨论社区：频道、个人资料、关注、投票和评论、私信和群组、通知与审核。运行在 Zarpa 上的服务器应用，只有服务器能访问数据。",
+    "ja": "Refetch（MIT）をベースにしたニュースとディスカッションのコミュニティ。チャンネル、プロフィール、フォロー、投票とコメント、DM とグループ、通知、モデレーション。Zarpa 上のサーバー付きアプリで、データにはサーバーだけがアクセスします。"
+  },
+  "category": "web",
+  "accent": "#4E1CB3",
+  "requires": [
+    "db",
+    "auth",
+    "storage",
+    "functions",
+    "cron",
+    "sites"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "posts",
+      "name": "Posts (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "title",
+          "type": "string",
+          "required": true,
+          "size": 2048
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "required": false,
+          "size": 2048
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "userName",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "countUp",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "countDown",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "link",
+          "type": "string",
+          "required": false,
+          "size": 2048
+        },
+        {
+          "key": "type",
+          "type": "string",
+          "required": false,
+          "size": 512
+        },
+        {
+          "key": "count",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "enhanced",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "language",
+          "type": "string",
+          "required": false,
+          "size": 10,
+          "default": "en"
+        },
+        {
+          "key": "spellingScore",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "spellingIssues",
+          "type": "string",
+          "required": false,
+          "array": true,
+          "size": 16384
+        },
+        {
+          "key": "spamScore",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "spamIssues",
+          "type": "string",
+          "required": false,
+          "array": true,
+          "size": 16384
+        },
+        {
+          "key": "safetyScore",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "safetyIssues",
+          "type": "string",
+          "required": false,
+          "array": true,
+          "size": 16384
+        },
+        {
+          "key": "qualityScore",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "qualityIssues",
+          "type": "string",
+          "required": false,
+          "array": true,
+          "size": 16384
+        },
+        {
+          "key": "optimizedTitle",
+          "type": "string",
+          "required": false,
+          "size": 2048
+        },
+        {
+          "key": "optimizedDescription",
+          "type": "string",
+          "required": false,
+          "size": 2048
+        },
+        {
+          "key": "readingLevel",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "readingTime",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "topics",
+          "type": "string",
+          "required": false,
+          "array": true,
+          "size": 256
+        },
+        {
+          "key": "countComments",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "tldr",
+          "type": "string",
+          "required": false,
+          "size": 16384
+        },
+        {
+          "key": "timeScore",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "score",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "sensationScore",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "diversityScore",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "relevancyScore",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "channel",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "countReports",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "source",
+          "type": "string",
+          "required": false,
+          "size": 256
+        },
+        {
+          "key": "sourceFollowers",
+          "type": "integer",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_1",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_2",
+          "type": "key",
+          "attributes": [
+            "enhanced"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_3",
+          "type": "key",
+          "attributes": [
+            "score"
+          ],
+          "orders": [
+            "DESC"
+          ]
+        },
+        {
+          "key": "search",
+          "type": "fulltext",
+          "attributes": [
+            "title",
+            "description"
+          ]
+        },
+        {
+          "key": "index_title",
+          "type": "fulltext",
+          "attributes": [
+            "title"
+          ]
+        },
+        {
+          "key": "index_channel",
+          "type": "key",
+          "attributes": [
+            "channel"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_link",
+          "type": "key",
+          "attributes": [
+            "link"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "comments",
+      "name": "Comments (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "postId",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "userName",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "content",
+          "type": "string",
+          "required": true,
+          "size": 16384
+        },
+        {
+          "key": "replyId",
+          "type": "string",
+          "required": false,
+          "size": 512
+        },
+        {
+          "key": "countReports",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "count",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "countUp",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "countDown",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "editedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "mentions",
+          "type": "string",
+          "required": false,
+          "array": true,
+          "size": 64
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_1",
+          "type": "key",
+          "attributes": [
+            "postId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_2",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_3",
+          "type": "key",
+          "attributes": [
+            "count"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "votes",
+      "name": "Votes (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "count",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "resourceId",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "resourceType",
+          "type": "string",
+          "required": true,
+          "size": 512
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_1",
+          "type": "key",
+          "attributes": [
+            "resourceId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_2",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys",
+      "name": "Keys (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "userName",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 128
+        },
+        {
+          "key": "prefix",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "secret",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "lastUsedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_userId",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "uniq_prefix",
+          "type": "unique",
+          "attributes": [
+            "prefix"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "daily_topics",
+      "name": "Daily topics (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "date",
+          "type": "string",
+          "required": true,
+          "size": 32
+        },
+        {
+          "key": "topicKey",
+          "type": "string",
+          "required": true,
+          "size": 128
+        },
+        {
+          "key": "topicLabel",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "totalScore",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "key": "articleCount",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "key": "rank",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "key": "computedAt",
+          "type": "datetime",
+          "required": true
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_date",
+          "type": "key",
+          "attributes": [
+            "date"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_date_rank",
+          "type": "key",
+          "attributes": [
+            "date",
+            "rank"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "topics",
+      "name": "Topics (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "topicKey",
+          "type": "string",
+          "required": true,
+          "size": 128
+        },
+        {
+          "key": "topicLabel",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "totalScore",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "key": "articleCount",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "key": "lastComputedAt",
+          "type": "datetime",
+          "required": true
+        }
+      ],
+      "indexes": [
+        {
+          "key": "uniq_topicKey",
+          "type": "unique",
+          "attributes": [
+            "topicKey"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "channels",
+      "name": "Channels (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 128
+        },
+        {
+          "key": "category",
+          "type": "string",
+          "required": false,
+          "size": 32
+        },
+        {
+          "key": "glyph",
+          "type": "string",
+          "required": false,
+          "size": 8
+        },
+        {
+          "key": "color",
+          "type": "string",
+          "required": false,
+          "size": 16
+        },
+        {
+          "key": "icon",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "required": false,
+          "size": 512
+        },
+        {
+          "key": "keywords",
+          "type": "string",
+          "required": false,
+          "array": true,
+          "size": 128
+        },
+        {
+          "key": "sources",
+          "type": "string",
+          "required": false,
+          "array": true,
+          "size": 2048
+        },
+        {
+          "key": "communitySources",
+          "type": "string",
+          "required": false,
+          "array": true,
+          "size": 2048
+        },
+        {
+          "key": "memberCount",
+          "type": "integer",
+          "required": false,
+          "default": 0
+        },
+        {
+          "key": "position",
+          "type": "integer",
+          "required": false,
+          "default": 0
+        },
+        {
+          "key": "verified",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_position",
+          "type": "key",
+          "attributes": [
+            "position"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "channel_members",
+      "name": "Channel members (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 512
+        },
+        {
+          "key": "channelId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_userId",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_channelId",
+          "type": "key",
+          "attributes": [
+            "channelId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "uniq_member",
+          "type": "unique",
+          "attributes": [
+            "userId",
+            "channelId"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "profiles",
+      "name": "Profiles (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 128
+        },
+        {
+          "key": "bio",
+          "type": "string",
+          "required": false,
+          "size": 280
+        },
+        {
+          "key": "website",
+          "type": "string",
+          "required": false,
+          "size": 256
+        },
+        {
+          "key": "allowMessages",
+          "type": "string",
+          "required": false,
+          "size": 16,
+          "default": "everyone"
+        },
+        {
+          "key": "joinedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "emailNotifications",
+          "type": "boolean",
+          "required": false,
+          "default": true
+        },
+        {
+          "key": "verified",
+          "type": "string",
+          "required": false,
+          "size": 16
+        },
+        {
+          "key": "org",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "digest",
+          "type": "string",
+          "required": false,
+          "size": 16
+        },
+        {
+          "key": "digestNextAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "timezone",
+          "type": "string",
+          "required": false,
+          "size": 64
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_name",
+          "type": "fulltext",
+          "attributes": [
+            "name"
+          ]
+        },
+        {
+          "key": "index_allowMessages",
+          "type": "key",
+          "attributes": [
+            "allowMessages"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_verified",
+          "type": "key",
+          "attributes": [
+            "verified"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_digest",
+          "type": "key",
+          "attributes": [
+            "digest",
+            "digestNextAt"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "user_blocks",
+      "name": "User blocks (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "blockedUserId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        }
+      ],
+      "indexes": [
+        {
+          "key": "uniq_block",
+          "type": "unique",
+          "attributes": [
+            "userId",
+            "blockedUserId"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_blockedUserId",
+          "type": "key",
+          "attributes": [
+            "blockedUserId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "user_follows",
+      "name": "User follows (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "followerId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        }
+      ],
+      "indexes": [
+        {
+          "key": "uniq_follow",
+          "type": "unique",
+          "attributes": [
+            "followerId",
+            "userId"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_userId",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "conversations",
+      "name": "Conversations (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "type",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": false,
+          "size": 80
+        },
+        {
+          "key": "createdBy",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "directKey",
+          "type": "string",
+          "required": false,
+          "size": 160
+        },
+        {
+          "key": "memberCount",
+          "type": "integer",
+          "required": false,
+          "default": 0
+        },
+        {
+          "key": "lastMessageAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "lastMessageId",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "lastMessagePreview",
+          "type": "string",
+          "required": false,
+          "size": 200
+        },
+        {
+          "key": "lastMessageUserId",
+          "type": "string",
+          "required": false,
+          "size": 64
+        }
+      ],
+      "indexes": [
+        {
+          "key": "uniq_directKey",
+          "type": "unique",
+          "attributes": [
+            "directKey"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_createdBy",
+          "type": "key",
+          "attributes": [
+            "createdBy"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "conversation_members",
+      "name": "Conversation members (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "conversationId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "role",
+          "type": "string",
+          "required": false,
+          "size": 16,
+          "default": "member"
+        },
+        {
+          "key": "lastMessageAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "lastReadAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "unreadCount",
+          "type": "integer",
+          "required": false,
+          "default": 0
+        },
+        {
+          "key": "muted",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "uniq_conversation_user",
+          "type": "unique",
+          "attributes": [
+            "conversationId",
+            "userId"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_user_lastMessageAt",
+          "type": "key",
+          "attributes": [
+            "userId",
+            "lastMessageAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "index_user_unread",
+          "type": "key",
+          "attributes": [
+            "userId",
+            "unreadCount"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "messages",
+      "name": "Messages (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "conversationId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "kind",
+          "type": "string",
+          "required": false,
+          "size": 16,
+          "default": "text"
+        },
+        {
+          "key": "content",
+          "type": "string",
+          "required": false,
+          "size": 4000
+        },
+        {
+          "key": "replyToId",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "postId",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "editedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "deleted",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_conversationId",
+          "type": "key",
+          "attributes": [
+            "conversationId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_userId",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "message_reactions",
+      "name": "Message reactions (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "messageId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "conversationId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "emoji",
+          "type": "string",
+          "required": true,
+          "size": 16
+        }
+      ],
+      "indexes": [
+        {
+          "key": "uniq_reaction",
+          "type": "unique",
+          "attributes": [
+            "messageId",
+            "userId",
+            "emoji"
+          ],
+          "orders": [
+            "ASC",
+            "ASC",
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_messageId",
+          "type": "key",
+          "attributes": [
+            "messageId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "notifications",
+      "name": "Notifications (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "type",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "actorId",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "actorName",
+          "type": "string",
+          "required": false,
+          "size": 128
+        },
+        {
+          "key": "postId",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "postTitle",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "commentId",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "preview",
+          "type": "string",
+          "required": false,
+          "size": 280
+        },
+        {
+          "key": "read",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "index_userId",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_user_read",
+          "type": "key",
+          "attributes": [
+            "userId",
+            "read"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "saves",
+      "name": "Saves (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "postId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        }
+      ],
+      "indexes": [
+        {
+          "key": "uniq_save",
+          "type": "unique",
+          "attributes": [
+            "userId",
+            "postId"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_postId",
+          "type": "key",
+          "attributes": [
+            "postId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reports",
+      "name": "Reports (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "reporterId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "resourceType",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "resourceId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "postId",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "reason",
+          "type": "string",
+          "required": true,
+          "size": 32
+        },
+        {
+          "key": "note",
+          "type": "string",
+          "required": false,
+          "size": 500
+        },
+        {
+          "key": "status",
+          "type": "string",
+          "required": false,
+          "size": 16,
+          "default": "open"
+        },
+        {
+          "key": "resolvedBy",
+          "type": "string",
+          "required": false,
+          "size": 64
+        }
+      ],
+      "indexes": [
+        {
+          "key": "uniq_report",
+          "type": "unique",
+          "attributes": [
+            "reporterId",
+            "resourceType",
+            "resourceId"
+          ],
+          "orders": [
+            "ASC",
+            "ASC",
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_status",
+          "type": "key",
+          "attributes": [
+            "status"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "index_resourceId",
+          "type": "key",
+          "attributes": [
+            "resourceId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mutes",
+      "name": "Mutes (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "kind",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "value",
+          "type": "string",
+          "required": true,
+          "size": 100
+        }
+      ],
+      "indexes": [
+        {
+          "key": "uniq_mute",
+          "type": "unique",
+          "attributes": [
+            "userId",
+            "kind",
+            "value"
+          ],
+          "orders": [
+            "ASC",
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    }
+  ],
+  "buckets": [
+    {
+      "id": "channel-icons",
+      "name": "Channel icons (public images)",
+      "public": true,
+      "fileSecurity": false,
+      "permissions": [
+        "read(\"any\")"
+      ],
+      "maximumFileSize": 1000000,
+      "allowedFileExtensions": [
+        "png"
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "id": "algorithm",
+      "name": "Algorithm",
+      "path": "functions/algorithm",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": [],
+      "schedule": "*/30 * * * *",
+      "timeout": 300,
+      "commands": "npm install --omit=dev"
+    },
+    {
+      "id": "topic-stats",
+      "name": "Topic stats",
+      "path": "functions/topic-stats",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": [],
+      "schedule": "0 * * * *",
+      "timeout": 300,
+      "commands": "npm install --omit=dev"
+    },
+    {
+      "id": "digest",
+      "name": "Digest",
+      "path": "functions/digest",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": [],
+      "schedule": "0 * * * *",
+      "timeout": 120
+    }
+  ],
+  "site": {
+    "id": "comunidad",
+    "name": "Comunidad",
+    "framework": "sveltekit",
+    "adapter": "ssr",
+    "installCommand": "npm install --omit=dev --no-audit --no-fund --maxsockets=4 && npm cache clean --force && npm install --no-audit --no-fund --maxsockets=4 && npm cache clean --force",
+    "buildCommand": "npm run build && rm -rf node_modules",
+    "startCommand": "node build/serve.mjs"
+  },
+  "serverKey": {
+    "scopes": [
+      "documents.read",
+      "documents.write",
+      "rows.read",
+      "rows.write",
+      "files.read",
+      "files.write"
+    ]
+  },
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com",
+        "labels": [
+          "moderator"
+        ]
+      },
+      {
+        "id": "ana",
+        "name": "Ana Torres",
+        "email": "ana@example.com"
+      },
+      {
+        "id": "luis",
+        "name": "Luis Mena",
+        "email": "luis@example.com"
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "node",
+    "port": 3000
+  }
+}

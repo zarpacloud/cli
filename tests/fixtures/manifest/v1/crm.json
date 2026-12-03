@@ -1,0 +1,604 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "crm",
+  "name": {
+    "es": "CRM personal",
+    "en": "Personal CRM",
+    "pt": "CRM pessoal",
+    "zh": "个人 CRM",
+    "ja": "パーソナル CRM"
+  },
+  "description": {
+    "es": "Contactos, empresas y oportunidades en un tablero por etapas, con actividades, notas y una línea de tiempo por contacto. Cada registro es privado de su dueño; las escrituras pasan por rutas del servidor con límites por cuenta.",
+    "en": "Contacts, companies and deals on a stage board, with activities, notes and a timeline per contact. Every record is private to its owner; writes go through server routes with per-account limits.",
+    "pt": "Contatos, empresas e oportunidades em um quadro por etapas, com atividades, notas e uma linha do tempo por contato. Cada registro é privado do seu dono; as gravações passam por rotas do servidor com limites por conta.",
+    "zh": "联系人、公司和按阶段排列的商机看板，附带活动、备注以及每个联系人的时间线。每条记录仅对其所有者可见；写入通过带有账户级限制的服务器路由完成。",
+    "ja": "連絡先、会社、ステージ別ボードの商談に、活動、メモ、連絡先ごとのタイムラインを備えます。各レコードは所有者だけが閲覧でき、書き込みはアカウントごとの制限付きサーバールート経由で行われます。"
+  },
+  "category": "tool",
+  "accent": "#1D4ED8",
+  "requires": [
+    "db",
+    "auth"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "companies",
+      "name": "Companies",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 120
+        },
+        {
+          "key": "domain",
+          "type": "string",
+          "required": false,
+          "size": 253
+        },
+        {
+          "key": "industry",
+          "type": "string",
+          "required": false,
+          "size": 60
+        },
+        {
+          "key": "size",
+          "type": "enum",
+          "required": false,
+          "elements": [
+            "1-10",
+            "11-50",
+            "51-200",
+            "201-1000",
+            "1000+"
+          ]
+        },
+        {
+          "key": "searchText",
+          "type": "string",
+          "required": false,
+          "size": 400
+        },
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "owner_created",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "search",
+          "type": "fulltext",
+          "attributes": [
+            "searchText"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contacts",
+      "name": "Contacts",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "firstName",
+          "type": "string",
+          "required": true,
+          "size": 60
+        },
+        {
+          "key": "lastName",
+          "type": "string",
+          "required": false,
+          "size": 60
+        },
+        {
+          "key": "email",
+          "type": "email",
+          "required": false
+        },
+        {
+          "key": "phone",
+          "type": "string",
+          "required": false,
+          "size": 30
+        },
+        {
+          "key": "title",
+          "type": "string",
+          "required": false,
+          "size": 80
+        },
+        {
+          "key": "companyId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "tags",
+          "type": "string",
+          "required": false,
+          "size": 30,
+          "array": true
+        },
+        {
+          "key": "lastActivityAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "searchText",
+          "type": "string",
+          "required": false,
+          "size": 400
+        },
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "owner_created",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "search",
+          "type": "fulltext",
+          "attributes": [
+            "searchText"
+          ]
+        },
+        {
+          "key": "owner_company",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "companyId"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deals",
+      "name": "Deals",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "title",
+          "type": "string",
+          "required": true,
+          "size": 120
+        },
+        {
+          "key": "companyId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "contactId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "amountCents",
+          "type": "integer",
+          "required": true,
+          "min": 0,
+          "max": 1000000000000
+        },
+        {
+          "key": "currency",
+          "type": "string",
+          "required": true,
+          "size": 3
+        },
+        {
+          "key": "stage",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "lead",
+            "qualified",
+            "proposal",
+            "negotiation",
+            "won",
+            "lost"
+          ]
+        },
+        {
+          "key": "position",
+          "type": "float",
+          "required": true
+        },
+        {
+          "key": "expectedClose",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "closedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "owner_created",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "owner_stage_pos",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "stage",
+            "position"
+          ]
+        },
+        {
+          "key": "contact",
+          "type": "key",
+          "attributes": [
+            "contactId"
+          ]
+        },
+        {
+          "key": "company",
+          "type": "key",
+          "attributes": [
+            "companyId"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "activities",
+      "name": "Activities",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "kind",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "call",
+            "email",
+            "meeting",
+            "task"
+          ]
+        },
+        {
+          "key": "subject",
+          "type": "string",
+          "required": true,
+          "size": 160
+        },
+        {
+          "key": "dueAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "done",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "key": "completedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "contactId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "dealId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "companyId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "owner_created",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "owner_done_due",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "done",
+            "dueAt"
+          ]
+        },
+        {
+          "key": "contact",
+          "type": "key",
+          "attributes": [
+            "contactId",
+            "$createdAt"
+          ]
+        },
+        {
+          "key": "deal",
+          "type": "key",
+          "attributes": [
+            "dealId",
+            "$createdAt"
+          ]
+        },
+        {
+          "key": "company",
+          "type": "key",
+          "attributes": [
+            "companyId",
+            "$createdAt"
+          ]
+        },
+        {
+          "key": "contact_completed",
+          "type": "key",
+          "attributes": [
+            "contactId",
+            "completedAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "deal_completed",
+          "type": "key",
+          "attributes": [
+            "dealId",
+            "completedAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "company_completed",
+          "type": "key",
+          "attributes": [
+            "companyId",
+            "completedAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "notes",
+      "name": "Notes",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "body",
+          "type": "string",
+          "required": true,
+          "size": 4000
+        },
+        {
+          "key": "contactId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "dealId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "companyId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "owner_created",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "contact",
+          "type": "key",
+          "attributes": [
+            "contactId",
+            "$createdAt"
+          ]
+        },
+        {
+          "key": "deal",
+          "type": "key",
+          "attributes": [
+            "dealId",
+            "$createdAt"
+          ]
+        },
+        {
+          "key": "company",
+          "type": "key",
+          "attributes": [
+            "companyId",
+            "$createdAt"
+          ]
+        }
+      ]
+    }
+  ],
+  "serverKey": {
+    "scopes": [
+      "documents.read",
+      "documents.write"
+    ]
+  },
+  "env": [
+    {
+      "name": "CRM_WRITES_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "120",
+      "description": {
+        "es": "Escrituras (crear, editar, mover, borrar) que una cuenta puede hacer por minuto en el servidor. Pasado el límite, la API responde 429.",
+        "en": "Writes (create, edit, move, delete) one account may make per minute on the server. Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "CRM_MAX_RECORDS",
+      "secret": false,
+      "required": false,
+      "default": "5000",
+      "description": {
+        "es": "Registros que una cuenta puede tener por tipo (empresas, contactos, oportunidades, actividades, notas), hasta 5000. Pasado el límite, la API responde 403.",
+        "en": "Records one account may hold per kind (companies, contacts, deals, activities, notes), at most 5000. Past the limit the API answers 403."
+      }
+    }
+  ],
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com"
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "nextjs",
+    "port": 3000
+  }
+}

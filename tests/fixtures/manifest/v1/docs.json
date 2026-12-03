@@ -1,0 +1,99 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "docs",
+  "name": {
+    "es": "Docs / centro de ayuda",
+    "en": "Docs / help centre",
+    "pt": "Docs / central de ajuda",
+    "zh": "文档 / 帮助中心",
+    "ja": "ドキュメント / ヘルプセンター"
+  },
+  "description": {
+    "es": "Sitio de documentación estático basado en Starlight (Astro, MIT), en español e inglés, con búsqueda, modo oscuro y la pregunta «¿Te sirvió esta página?» guardada en Zarpa: un voto por visitante y página, sin escrituras de invitados.",
+    "en": "A static documentation site based on Starlight (Astro, MIT), in Spanish and English, with search, dark mode and a \"Was this page helpful?\" question stored in Zarpa: one vote per visitor and page, no guest writes.",
+    "pt": "Site de documentação estático baseado no Starlight (Astro, MIT), em espanhol e inglês, com busca, modo escuro e a pergunta «Esta página foi útil?» salva no Zarpa: um voto por visitante e página, sem gravações de convidados.",
+    "zh": "基于 Starlight（Astro，MIT）的静态文档站点，提供西班牙语和英语、搜索和深色模式，并把“此页面有帮助吗？”的反馈保存到 Zarpa：每位访客每页一票，访客无写入权限。",
+    "ja": "Starlight（Astro、MIT）をベースにした静的ドキュメントサイト。スペイン語と英語、検索、ダークモードに対応し、「このページは役に立ちましたか？」の回答を Zarpa に保存します。訪問者とページごとに 1 票、ゲストの書き込みはありません。"
+  },
+  "category": "web",
+  "accent": "#4F46E5",
+  "requires": [
+    "db",
+    "auth",
+    "sites"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "feedback",
+      "name": "Page feedback",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [
+        "create(\"users\")",
+        "read(\"label:admin\")"
+      ],
+      "attributes": [
+        {
+          "key": "page",
+          "type": "string",
+          "required": true,
+          "size": 200
+        },
+        {
+          "key": "locale",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "es",
+            "en"
+          ]
+        },
+        {
+          "key": "helpful",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "key": "comment",
+          "type": "string",
+          "required": false,
+          "size": 1000
+        }
+      ],
+      "indexes": [
+        {
+          "key": "page_created",
+          "type": "key",
+          "attributes": [
+            "page",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    }
+  ],
+  "site": {
+    "id": "docs",
+    "name": "Docs",
+    "framework": "astro"
+  },
+  "clientKey": {
+    "required": false
+  },
+  "seed": {
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "astro",
+    "port": 4321
+  }
+}

@@ -255,7 +255,7 @@ pub fn run(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Writ
 fn site_cmd(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Failure> {
     let site_id = match &args.site {
         Some(id) => id.clone(),
-        None => read_manifest(&args.dir.join("zarpa.json"))?
+        None => read_manifest(&args.dir.join("zarpa.json"), crate::manifest::Mode::Project)?
             .site
             .map(|s| s.id)
             .ok_or_else(|| usage("zarpa.json declares no site; pass --site <id>"))?,

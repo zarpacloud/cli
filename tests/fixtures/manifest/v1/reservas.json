@@ -1,0 +1,589 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "reservas",
+  "name": {
+    "es": "Reservas",
+    "en": "Bookings",
+    "pt": "Reservas",
+    "zh": "在线预约",
+    "ja": "予約"
+  },
+  "description": {
+    "es": "Página de reservas de un negocio: servicios con duración, precio y cupos, horario semanal, días cerrados y tiempos de preparación. El cliente reserva sin cuenta, recibe un enlace para cancelar o cambiar y un archivo .ics. Panel con agenda del día y la semana, reservas, servicios y horario. Dos clientes nunca obtienen el mismo cupo de un servicio.",
+    "en": "A booking page for one business: services with duration, price and seats, a weekly schedule, closed days and buffer times. Guests book without an account and get a link to cancel or move plus an .ics file. A panel with the day and week agenda, bookings, services and hours. Two guests never get the same seat of a service.",
+    "pt": "Página de reservas de um negócio: serviços com duração, preço e vagas, horário semanal, dias fechados e tempos de preparação. O cliente reserva sem conta e recebe um link para cancelar ou remarcar e um arquivo .ics. Painel com agenda do dia e da semana, reservas, serviços e horário. Dois clientes nunca ficam com a mesma vaga.",
+    "zh": "单一商家的预约页面：带时长、价格和名额的服务、每周营业时间、休息日和缓冲时间。顾客无需账户即可预约，并获得取消或改期链接及 .ics 文件。后台提供日/周日程、预约、服务和营业时间管理。两位顾客永远不会拿到同一个名额。",
+    "ja": "1つの店舗向けの予約ページ。所要時間・料金・枠数つきのサービス、週の営業時間、休業日、準備時間。お客様はアカウントなしで予約し、キャンセル・変更用リンクと .ics ファイルを受け取ります。日・週の予定表、予約、サービス、営業時間を管理する画面付き。同じ枠が二重に予約されることはありません。"
+  },
+  "category": "booking",
+  "accent": "#15803D",
+  "requires": [
+    "db",
+    "auth"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "services",
+      "name": "Services",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "required": false,
+          "size": 500
+        },
+        {
+          "key": "durationMin",
+          "type": "integer",
+          "required": true,
+          "min": 10,
+          "max": 240
+        },
+        {
+          "key": "bufferMin",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 120,
+          "default": 0
+        },
+        {
+          "key": "priceCents",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100000000
+        },
+        {
+          "key": "capacity",
+          "type": "integer",
+          "required": true,
+          "min": 1,
+          "max": 50
+        },
+        {
+          "key": "image",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "active",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "key": "position",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 1000000,
+          "default": 0
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "syncAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "active_pos",
+          "type": "key",
+          "attributes": [
+            "active",
+            "position"
+          ]
+        },
+        {
+          "key": "deleted",
+          "type": "key",
+          "attributes": [
+            "deletedAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "public_services",
+      "name": "Public services",
+      "public": true,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "required": false,
+          "size": 500
+        },
+        {
+          "key": "durationMin",
+          "type": "integer",
+          "required": true,
+          "min": 10,
+          "max": 240
+        },
+        {
+          "key": "bufferMin",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 120,
+          "default": 0
+        },
+        {
+          "key": "priceCents",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100000000
+        },
+        {
+          "key": "capacity",
+          "type": "integer",
+          "required": true,
+          "min": 1,
+          "max": 50
+        },
+        {
+          "key": "image",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "position",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 1000000,
+          "default": 0
+        }
+      ],
+      "indexes": [
+        {
+          "key": "pos",
+          "type": "key",
+          "attributes": [
+            "position"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "public_info",
+      "name": "Public info",
+      "public": true,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "hours",
+          "type": "string",
+          "required": true,
+          "size": 2000
+        },
+        {
+          "key": "closedDays",
+          "type": "datetime",
+          "required": false,
+          "array": true
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "id": "settings",
+      "name": "Settings",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "hours",
+          "type": "string",
+          "required": true,
+          "size": 2000
+        },
+        {
+          "key": "stepMin",
+          "type": "integer",
+          "required": false,
+          "min": 5,
+          "max": 120
+        },
+        {
+          "key": "leadMin",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 10080
+        },
+        {
+          "key": "horizonDays",
+          "type": "integer",
+          "required": false,
+          "min": 1,
+          "max": 180
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "id": "closures",
+      "name": "Closures",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "day",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "reason",
+          "type": "string",
+          "required": false,
+          "size": 120
+        }
+      ],
+      "indexes": [
+        {
+          "key": "day",
+          "type": "key",
+          "attributes": [
+            "day"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bookings",
+      "name": "Bookings",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "serviceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "startsAt",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "endsAt",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "holdUntil",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "email",
+          "type": "email",
+          "required": true
+        },
+        {
+          "key": "phone",
+          "type": "string",
+          "required": false,
+          "size": 30
+        },
+        {
+          "key": "notes",
+          "type": "string",
+          "required": false,
+          "size": 500
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "confirmed",
+            "cancelled"
+          ]
+        },
+        {
+          "key": "tokenHash",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "cancelledAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "cancelledBy",
+          "type": "enum",
+          "required": false,
+          "elements": [
+            "guest",
+            "admin"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "key": "token_unique",
+          "type": "unique",
+          "attributes": [
+            "tokenHash"
+          ]
+        },
+        {
+          "key": "service_start",
+          "type": "key",
+          "attributes": [
+            "serviceId",
+            "startsAt"
+          ]
+        },
+        {
+          "key": "email_start",
+          "type": "key",
+          "attributes": [
+            "email",
+            "startsAt"
+          ]
+        },
+        {
+          "key": "start",
+          "type": "key",
+          "attributes": [
+            "startsAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cells",
+      "name": "Cells",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "serviceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "startsAt",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "count",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 1000,
+          "default": 0
+        }
+      ],
+      "indexes": [
+        {
+          "key": "service_start",
+          "type": "key",
+          "attributes": [
+            "serviceId",
+            "startsAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "counters",
+      "name": "Counters",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "count",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 1000000,
+          "default": 0
+        },
+        {
+          "key": "day",
+          "type": "string",
+          "required": false,
+          "size": 10
+        }
+      ],
+      "indexes": []
+    }
+  ],
+  "serverKey": {
+    "scopes": [
+      "documents.read",
+      "documents.write"
+    ]
+  },
+  "env": [
+    {
+      "name": "NEXT_PUBLIC_APP_URL",
+      "secret": false,
+      "required": true,
+      "default": "http://localhost:3000",
+      "description": {
+        "es": "URL pública de la página de reservas. Es la base del enlace del archivo de calendario (.ics).",
+        "en": "Public URL of the booking page. It is the base of the link inside the calendar file (.ics)."
+      }
+    },
+    {
+      "name": "ADMIN_USER_IDS",
+      "secret": false,
+      "required": true,
+      "default": "demo",
+      "description": {
+        "es": "Ids de las cuentas que pueden entrar a /admin, separados por comas (además deben llevar la etiqueta «admin»). La plantilla trae «demo» (el usuario de ejemplo); cámbialo por el id de tu cuenta antes de publicar.",
+        "en": "Ids of the accounts that may use /admin, comma-separated (they must also carry the \"admin\" label). The template ships \"demo\" (the sample user); replace it with your account's id before going live."
+      }
+    },
+    {
+      "name": "NEXT_PUBLIC_BUSINESS_NAME",
+      "secret": false,
+      "required": false,
+      "default": "Barbería Central",
+      "description": {
+        "es": "Nombre del negocio en la cabecera, los títulos y el archivo de calendario.",
+        "en": "Business name in the header, the page titles and the calendar file."
+      }
+    },
+    {
+      "name": "BUSINESS_TZ",
+      "secret": false,
+      "required": false,
+      "default": "America/Guayaquil",
+      "description": {
+        "es": "Zona horaria del negocio (IANA, p. ej. America/Guayaquil, Europe/Madrid). Los horarios se crean y se muestran en ella. Si no es válida, se usa America/Guayaquil y el servidor lo avisa.",
+        "en": "Business time zone (IANA, e.g. America/Guayaquil, Europe/Madrid). Times are generated and shown in it. When invalid, America/Guayaquil is used and the server warns."
+      }
+    },
+    {
+      "name": "BOOKINGS_PER_VISITOR_HOUR",
+      "secret": false,
+      "required": false,
+      "default": "10",
+      "description": {
+        "es": "Intentos de reserva por dirección IP y hora (el navegador no cuenta). Pasado el límite, la API responde 429.",
+        "en": "Booking attempts per client address per hour (the browser does not count). Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "MAX_ACTIVE_PER_EMAIL",
+      "secret": false,
+      "required": false,
+      "default": "2",
+      "description": {
+        "es": "Reservas futuras confirmadas que puede tener un mismo email. La siguiente responde 409.",
+        "en": "Confirmed future bookings one email may hold. The next one answers 409."
+      }
+    },
+    {
+      "name": "AVAILABILITY_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "60",
+      "description": {
+        "es": "Consultas de disponibilidad por dirección IP y minuto. Pasado el límite, la API responde 429.",
+        "en": "Availability reads per client address per minute. Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "CANCEL_NOTICE_MIN",
+      "secret": false,
+      "required": false,
+      "default": "60",
+      "description": {
+        "es": "Minutos antes del inicio en que el cliente todavía puede cancelar o cambiar su reserva.",
+        "en": "Minutes before the start until which a guest may still cancel or move a booking."
+      }
+    },
+    {
+      "name": "ADMIN_WRITES_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "60",
+      "description": {
+        "es": "Cambios por minuto de cada administrador (servidor). Pasado el límite, la API responde 429.",
+        "en": "Changes per minute per admin (server). Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "BOOKINGS_PER_DAY",
+      "secret": false,
+      "required": false,
+      "default": "300",
+      "description": {
+        "es": "Reservas nuevas por día en total (todos los visitantes). Pasado el límite, reservar responde 403.",
+        "en": "New bookings per day in total (all visitors). Past the limit, booking answers 403."
+      }
+    }
+  ],
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com",
+        "labels": [
+          "admin"
+        ]
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "nextjs",
+    "port": 3000
+  }
+}

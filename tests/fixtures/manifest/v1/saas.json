@@ -1,0 +1,1178 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "saas",
+  "name": {
+    "es": "Plataforma SaaS",
+    "en": "SaaS platform",
+    "pt": "Plataforma SaaS",
+    "zh": "SaaS 平台",
+    "ja": "SaaS プラットフォーム"
+  },
+  "description": {
+    "es": "Base para un producto con varias empresas: workspaces como equipos, roles, invitaciones por enlace, checklist de inicio, ajustes, facturación con Stripe o dLocal Go (o un proveedor de demostración sin cobros), registro de auditoría y claves de API por workspace. Cada lectura y escritura queda dentro del equipo de quien la hace.",
+    "en": "A base for a multi-company product: workspaces as teams, roles, invitations by link, a first-steps checklist, settings, billing with Stripe or dLocal Go (or a demo provider with no charges), an audit log and API keys per workspace. Every read and write stays inside the caller's team.",
+    "pt": "Base para um produto com várias empresas: workspaces como equipes, funções, convites por link, checklist inicial, configurações, cobrança com Stripe ou dLocal Go (ou um provedor de demonstração sem cobranças), registro de auditoria e chaves de API por workspace. Cada leitura e gravação fica dentro da equipe de quem a faz.",
+    "zh": "多企业产品的基础：以团队为单位的工作区、角色、链接邀请、入门清单、设置、通过 Stripe 或 dLocal Go 收费（或不扣款的演示提供方）、审计日志以及每个工作区的 API 密钥。每次读取和写入都限定在调用者所在的团队内。",
+    "ja": "複数企業向けプロダクトの土台：チームとしてのワークスペース、ロール、リンク招待、はじめにのチェックリスト、設定、Stripe または dLocal Go による課金（または請求しないデモ用プロバイダー）、監査ログ、ワークスペースごとの API キー。すべての読み書きは呼び出し元のチーム内にとどまります。"
+  },
+  "category": "platform",
+  "accent": "#6D28D9",
+  "requires": [
+    "db",
+    "auth"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "workspaces",
+      "name": "Workspaces",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "plan",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "free",
+            "pro",
+            "business"
+          ]
+        },
+        {
+          "key": "createdBy",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "timezone",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "weekStart",
+          "type": "enum",
+          "required": false,
+          "elements": [
+            "monday",
+            "sunday"
+          ]
+        },
+        {
+          "key": "onboarding",
+          "type": "string",
+          "required": false,
+          "size": 20,
+          "array": true
+        }
+      ],
+      "indexes": [
+        {
+          "key": "created_by",
+          "type": "key",
+          "attributes": [
+            "createdBy"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "projects",
+      "name": "Projects",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 120
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "active",
+            "paused",
+            "done"
+          ]
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "required": false,
+          "size": 1000
+        },
+        {
+          "key": "ownerName",
+          "type": "string",
+          "required": false,
+          "size": 80
+        },
+        {
+          "key": "dueAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "metadata",
+          "type": "string",
+          "required": false,
+          "size": 2000
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "ws_created",
+          "type": "key",
+          "attributes": [
+            "workspaceId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "ws_deleted",
+          "type": "key",
+          "attributes": [
+            "workspaceId",
+            "deletedAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "invites",
+      "name": "Invites",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "role",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "admin",
+            "billing",
+            "member"
+          ]
+        },
+        {
+          "key": "email",
+          "type": "string",
+          "required": true,
+          "size": 254
+        },
+        {
+          "key": "tokenHash",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "expiresAt",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "createdBy",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "label",
+          "type": "string",
+          "required": false,
+          "size": 80
+        },
+        {
+          "key": "usedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "token_unique",
+          "type": "unique",
+          "attributes": [
+            "tokenHash"
+          ]
+        },
+        {
+          "key": "ws_created",
+          "type": "key",
+          "attributes": [
+            "workspaceId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "ws_expires",
+          "type": "key",
+          "attributes": [
+            "workspaceId",
+            "expiresAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "invite_uses",
+      "name": "Invite uses",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "inviteId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "usedBy",
+          "type": "string",
+          "required": true,
+          "size": 36
+        }
+      ],
+      "indexes": [
+        {
+          "key": "ws",
+          "type": "key",
+          "attributes": [
+            "workspaceId"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "invoices",
+      "name": "Invoices",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "number",
+          "type": "string",
+          "required": true,
+          "size": 20
+        },
+        {
+          "key": "periodStart",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "periodEnd",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "plan",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "free",
+            "pro",
+            "business"
+          ]
+        },
+        {
+          "key": "amountCents",
+          "type": "integer",
+          "required": true,
+          "min": 0,
+          "max": 100000000
+        },
+        {
+          "key": "currency",
+          "type": "string",
+          "required": true,
+          "size": 3
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "paid",
+            "open",
+            "void"
+          ]
+        },
+        {
+          "key": "provider",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "demo",
+            "stripe",
+            "dlocalgo"
+          ]
+        },
+        {
+          "key": "providerRef",
+          "type": "string",
+          "required": false,
+          "size": 255
+        }
+      ],
+      "indexes": [
+        {
+          "key": "ws_period",
+          "type": "key",
+          "attributes": [
+            "workspaceId",
+            "periodStart"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "subscriptions",
+      "name": "Subscriptions",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "provider",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "demo",
+            "stripe",
+            "dlocalgo"
+          ]
+        },
+        {
+          "key": "plan",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "free",
+            "pro",
+            "business"
+          ]
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "none",
+            "active",
+            "trialing",
+            "past_due",
+            "canceled"
+          ]
+        },
+        {
+          "key": "currentPeriodEnd",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "customerId",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "subscriptionId",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "cancelAtPeriodEnd",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "id": "checkouts",
+      "name": "Checkouts",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "provider",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "demo",
+            "stripe",
+            "dlocalgo"
+          ]
+        },
+        {
+          "key": "plan",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "free",
+            "pro",
+            "business"
+          ]
+        },
+        {
+          "key": "amountCents",
+          "type": "integer",
+          "required": true,
+          "min": 0,
+          "max": 100000000
+        },
+        {
+          "key": "currency",
+          "type": "string",
+          "required": true,
+          "size": 3
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "open",
+            "paid",
+            "expired"
+          ]
+        },
+        {
+          "key": "createdBy",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "periodStart",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "periodEnd",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "providerRef",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "paidAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "demoPaid",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "ws_created",
+          "type": "key",
+          "attributes": [
+            "workspaceId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "billing_events",
+      "name": "Billing events",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "provider",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "demo",
+            "stripe",
+            "dlocalgo"
+          ]
+        },
+        {
+          "key": "eventId",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "type",
+          "type": "string",
+          "required": true,
+          "size": 100
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "processing",
+            "done",
+            "failed"
+          ]
+        },
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "id": "audit",
+      "name": "Audit log",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "actorId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "actorName",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "action",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "workspace.create",
+            "workspace.update",
+            "member.join",
+            "member.role",
+            "member.remove",
+            "member.leave",
+            "invite.create",
+            "invite.revoke",
+            "project.create",
+            "project.update",
+            "project.delete",
+            "project.restore",
+            "billing.checkout",
+            "billing.plan",
+            "billing.webhook",
+            "apikey.create",
+            "apikey.revoke"
+          ]
+        },
+        {
+          "key": "targetType",
+          "type": "string",
+          "required": false,
+          "size": 20
+        },
+        {
+          "key": "targetId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "summary",
+          "type": "string",
+          "required": false,
+          "size": 200
+        },
+        {
+          "key": "role",
+          "type": "enum",
+          "required": false,
+          "elements": [
+            "owner",
+            "admin",
+            "billing",
+            "member"
+          ]
+        },
+        {
+          "key": "fromRole",
+          "type": "enum",
+          "required": false,
+          "elements": [
+            "owner",
+            "admin",
+            "billing",
+            "member"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "key": "ws_created",
+          "type": "key",
+          "attributes": [
+            "workspaceId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "counters",
+      "name": "Counters",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "subject",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "seats",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100000
+        },
+        {
+          "key": "pending",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100000
+        },
+        {
+          "key": "projects",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100000
+        },
+        {
+          "key": "apiKeys",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100000
+        },
+        {
+          "key": "owners",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100000
+        },
+        {
+          "key": "workspaces",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100000
+        },
+        {
+          "key": "countersAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "repairAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "deleted",
+          "type": "key",
+          "attributes": [
+            "deletedAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "members",
+      "name": "Members",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "email",
+          "type": "string",
+          "required": false,
+          "size": 254
+        },
+        {
+          "key": "role",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "owner",
+            "admin",
+            "billing",
+            "member"
+          ]
+        },
+        {
+          "key": "state",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "active",
+            "removed"
+          ]
+        },
+        {
+          "key": "pendingSync",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "ws_state",
+          "type": "key",
+          "attributes": [
+            "workspaceId",
+            "state"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "api_keys",
+      "name": "API keys",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "workspaceId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "prefix",
+          "type": "string",
+          "required": true,
+          "size": 12
+        },
+        {
+          "key": "keyHash",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "scopes",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "projects.read",
+            "projects.write"
+          ],
+          "array": true
+        },
+        {
+          "key": "createdBy",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "lastUsedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "revokedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "key_unique",
+          "type": "unique",
+          "attributes": [
+            "keyHash"
+          ]
+        },
+        {
+          "key": "ws_created",
+          "type": "key",
+          "attributes": [
+            "workspaceId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    }
+  ],
+  "serverKey": {
+    "scopes": [
+      "documents.read",
+      "documents.write",
+      "teams.read",
+      "teams.write"
+    ]
+  },
+  "env": [
+    {
+      "name": "NEXT_PUBLIC_APP_URL",
+      "secret": false,
+      "required": true,
+      "default": "http://localhost:3000",
+      "description": {
+        "es": "URL pública de la app. Es la base de los enlaces de invitación y de las direcciones de vuelta de los pagos.",
+        "en": "Public URL of the app. It is the base of invitation links and of the payment return addresses."
+      }
+    },
+    {
+      "name": "WORKSPACES_PER_USER",
+      "secret": false,
+      "required": false,
+      "default": "5",
+      "description": {
+        "es": "Workspaces que una persona puede crear (los que creó y siguen existiendo). Pasado el límite, la API responde 403.",
+        "en": "Workspaces one person may create (those they created that still exist). Past the limit the API answers 403."
+      }
+    },
+    {
+      "name": "SAAS_WRITES_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "120",
+      "description": {
+        "es": "Escrituras que una cuenta puede hacer por minuto en cualquier ruta del servidor. Pasado el límite, la API responde 429.",
+        "en": "Writes one account may make per minute on any server route. Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "INVITES_PER_HOUR",
+      "secret": false,
+      "required": false,
+      "default": "20",
+      "description": {
+        "es": "Invitaciones que un workspace puede crear por hora. Pasado el límite, la API responde 429.",
+        "en": "Invitations one workspace may create per hour. Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "PENDING_INVITES_MAX",
+      "secret": false,
+      "required": false,
+      "default": "50",
+      "description": {
+        "es": "Invitaciones pendientes que un workspace puede tener a la vez (cada una ocupa un asiento).",
+        "en": "Pending invitations one workspace may hold at once (each holds a seat)."
+      }
+    },
+    {
+      "name": "INVITE_TTL_DAYS",
+      "secret": false,
+      "required": false,
+      "default": "7",
+      "description": {
+        "es": "Días que dura un enlace de invitación (hasta 30).",
+        "en": "Days an invitation link stays valid (at most 30)."
+      }
+    },
+    {
+      "name": "API_REQUESTS_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "600",
+      "description": {
+        "es": "Llamadas por minuto que una clave de API de un workspace puede hacer a /api/v1. Pasado el límite, responde 429.",
+        "en": "Calls per minute one workspace API key may make to /api/v1. Past the limit it answers 429."
+      }
+    },
+    {
+      "name": "BILLING_PROVIDER",
+      "secret": false,
+      "required": false,
+      "default": "none",
+      "description": {
+        "es": "Proveedor de pagos: none (sin pagos, todos en Gratis), demo (de prueba, no cobra), stripe o dlocalgo. Cualquier otro valor detiene la app. Las cuentas son tuyas; Zarpa no cobra nada por ti.",
+        "en": "Payment provider: none (billing off, everyone on Free), demo (for trying, never charges), stripe or dlocalgo. Any other value stops the app. The accounts are yours; Zarpa charges nothing for you."
+      }
+    },
+    {
+      "name": "ALLOW_DEMO_BILLING",
+      "secret": false,
+      "required": false,
+      "default": "0",
+      "description": {
+        "es": "Con 1, el proveedor de demostración funciona aunque la app corra en producción (solo para pruebas desechables: regala planes). Déjalo en 0.",
+        "en": "With 1, the demo provider works even when the app runs in production (throwaway tests only: it gives plans away). Keep it at 0."
+      }
+    },
+    {
+      "name": "INVITES_REQUIRE_VERIFIED_EMAIL",
+      "secret": false,
+      "required": false,
+      "default": "0",
+      "description": {
+        "es": "Con 1, aceptar una invitación exige el correo verificado. Actívalo cuando tu proyecto envíe correos.",
+        "en": "With 1, accepting an invitation needs a verified email. Turn it on when your project sends mail."
+      }
+    },
+    {
+      "name": "STRIPE_SECRET_KEY",
+      "secret": true,
+      "required": false,
+      "description": {
+        "es": "Clave secreta de tu cuenta de Stripe (solo con BILLING_PROVIDER=stripe).",
+        "en": "Secret key of your Stripe account (only with BILLING_PROVIDER=stripe)."
+      }
+    },
+    {
+      "name": "STRIPE_WEBHOOK_SECRET",
+      "secret": true,
+      "required": false,
+      "description": {
+        "es": "Secreto de firma del webhook de Stripe que apunta a /api/billing/webhooks/stripe.",
+        "en": "Signing secret of the Stripe webhook pointed at /api/billing/webhooks/stripe."
+      }
+    },
+    {
+      "name": "STRIPE_PRICE_PRO",
+      "secret": false,
+      "required": false,
+      "description": {
+        "es": "Id del precio mensual de Stripe del plan Pro.",
+        "en": "Stripe monthly price id of the Pro plan."
+      }
+    },
+    {
+      "name": "STRIPE_PRICE_BUSINESS",
+      "secret": false,
+      "required": false,
+      "description": {
+        "es": "Id del precio mensual de Stripe del plan Business.",
+        "en": "Stripe monthly price id of the Business plan."
+      }
+    },
+    {
+      "name": "DLOCALGO_API_KEY",
+      "secret": true,
+      "required": false,
+      "description": {
+        "es": "API key de tu cuenta de dLocal Go (solo con BILLING_PROVIDER=dlocalgo).",
+        "en": "API key of your dLocal Go account (only with BILLING_PROVIDER=dlocalgo)."
+      }
+    },
+    {
+      "name": "DLOCALGO_SECRET_KEY",
+      "secret": true,
+      "required": false,
+      "description": {
+        "es": "Secret key de tu cuenta de dLocal Go; firma las notificaciones.",
+        "en": "Secret key of your dLocal Go account; it signs the notifications."
+      }
+    },
+    {
+      "name": "DLOCALGO_COUNTRY",
+      "secret": false,
+      "required": false,
+      "default": "EC",
+      "description": {
+        "es": "País de cobro de dLocal Go (código de dos letras).",
+        "en": "dLocal Go charging country (two-letter code)."
+      }
+    }
+  ],
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo Owner",
+        "email": "demo@example.com"
+      },
+      {
+        "id": "ana",
+        "name": "Ana Torres",
+        "email": "ana@example.com"
+      },
+      {
+        "id": "luis",
+        "name": "Luis Mena",
+        "email": "luis@example.com"
+      }
+    ],
+    "teams": [
+      {
+        "id": "acme",
+        "name": "Acme Studio",
+        "members": [
+          {
+            "userId": "demo",
+            "roles": [
+              "ws-owner"
+            ]
+          },
+          {
+            "userId": "ana",
+            "roles": [
+              "ws-admin"
+            ]
+          },
+          {
+            "userId": "luis",
+            "roles": [
+              "ws-member"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "northwind",
+        "name": "Northwind Labs",
+        "members": [
+          {
+            "userId": "demo",
+            "roles": [
+              "ws-owner"
+            ]
+          }
+        ]
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "nextjs",
+    "port": 3000
+  }
+}

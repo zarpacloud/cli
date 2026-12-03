@@ -1,0 +1,123 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "pizarra",
+  "name": {
+    "es": "Pizarra colaborativa",
+    "en": "Collaborative whiteboard",
+    "pt": "Quadro colaborativo",
+    "zh": "协作白板",
+    "ja": "共同編集ホワイトボード"
+  },
+  "description": {
+    "es": "Pizarra a mano alzada basada en Excalidraw (MIT): dibuja solo en tu navegador o comparte un enlace y dibujen juntos en vivo, con cursores, por una sala de Zarpa. Las escenas e imágenes se guardan en Zarpa cifradas de extremo a extremo.",
+    "en": "A hand-drawn whiteboard based on Excalidraw (MIT): draw alone in your browser, or share a link and draw together live, with cursors, through a Zarpa room. Scenes and images are stored in Zarpa, end-to-end encrypted.",
+    "pt": "Quadro desenhado à mão baseado no Excalidraw (MIT): desenhe sozinho no navegador ou compartilhe um link e desenhem juntos ao vivo, com cursores, por uma sala do Zarpa. Cenas e imagens ficam no Zarpa com criptografia de ponta a ponta.",
+    "zh": "基于 Excalidraw（MIT）的手绘风格白板：可以在浏览器中独自绘图，也可以分享链接，通过 Zarpa 房间实时协作并显示光标。场景和图片以端到端加密方式保存在 Zarpa。",
+    "ja": "Excalidraw（MIT）をベースにした手描き風ホワイトボード。ブラウザで一人で描くことも、リンクを共有して Zarpa のルームでカーソル付きのリアルタイム共同編集もできます。シーンと画像はエンドツーエンド暗号化して Zarpa に保存されます。"
+  },
+  "category": "tool",
+  "accent": "#6741D9",
+  "requires": [
+    "db",
+    "auth",
+    "storage",
+    "rooms",
+    "sites"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "elements",
+      "name": "Board elements (encrypted, one copy per writer)",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [
+        "create(\"users\")"
+      ],
+      "attributes": [
+        {
+          "key": "board",
+          "type": "string",
+          "required": true,
+          "size": 40
+        },
+        {
+          "key": "iv",
+          "type": "string",
+          "required": true,
+          "size": 32
+        },
+        {
+          "key": "data",
+          "type": "string",
+          "required": false,
+          "size": 16384
+        },
+        {
+          "key": "data2",
+          "type": "string",
+          "required": false,
+          "size": 16384
+        },
+        {
+          "key": "data3",
+          "type": "string",
+          "required": false,
+          "size": 16384
+        },
+        {
+          "key": "data4",
+          "type": "string",
+          "required": false,
+          "size": 16384
+        }
+      ],
+      "indexes": [
+        {
+          "key": "board",
+          "type": "key",
+          "attributes": [
+            "board"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    }
+  ],
+  "buckets": [
+    {
+      "id": "scene-files",
+      "name": "Scene images (encrypted)",
+      "public": false,
+      "fileSecurity": true,
+      "permissions": [
+        "create(\"users\")"
+      ],
+      "maximumFileSize": 10485760,
+      "allowedFileExtensions": [
+        "bin"
+      ]
+    }
+  ],
+  "site": {
+    "id": "pizarra",
+    "name": "Pizarra",
+    "framework": "vite"
+  },
+  "clientKey": {
+    "required": false
+  },
+  "seed": {
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "vite",
+    "port": 5174
+  }
+}

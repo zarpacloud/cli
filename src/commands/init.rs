@@ -22,7 +22,7 @@ use crate::endpoint::{Endpoint, TrustSource, TrustedEndpoint};
 use crate::envfile::{Credentials, EnvEntry, ProjectFile, read_env_local, write_env_local};
 use crate::exit;
 use crate::http::{ApiError, Secret};
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, Mode};
 use crate::project::{KeySource, ProjectApi};
 use crate::seed::{self, SeedReport};
 use crate::source::{Source, copy_template, template_name_ok};
@@ -100,7 +100,7 @@ fn definitely_not_created(e: &ApiError) -> bool {
 /// Capabilities the engine lacks, as the exit-3 failure.
 fn check_capabilities(m: &Manifest, endpoint: &Endpoint, tail: &str, err: &mut dyn Write) -> Result<(), Failure> {
     let caps = capabilities::fetch_with_warnings(endpoint, err).map_err(runtime)?;
-    let requires: Vec<String> = m.requires.iter().map(|c| c.as_str().to_string()).collect();
+    let requires: Vec<String> = m.requirements().iter().map(|c| c.as_str().to_string()).collect();
     let missing = caps.missing(&requires);
     if missing.is_empty() {
         return Ok(());
@@ -122,9 +122,9 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
     }
     let root = Source::resolve(args.source.as_deref()).open().map_err(|e| runtime_chain(&e))?;
     let template_dir = root.template_dir(id).map_err(|e| usage(format!("{e:#}")))?;
-    let m = read_manifest(&template_dir.join("zarpa.json"))?;
-    if m.id != id {
-        return Err(usage(format!("templates/{id}/zarpa.json declares id \"{}\"; they must match", m.id)));
+    let m = read_manifest(&template_dir.join("zarpa.json"), Mode::Template)?;
+    if m.template_id() != id {
+        return Err(usage(format!("templates/{id}/zarpa.json declares id \"{}\"; they must match", m.template_id())));
     }
     let trusted = trusted_endpoint(args.endpoint.as_deref(), &env)?;
     let proofs = proofs(&env)?;
@@ -181,7 +181,7 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
         }
         .write(&dest)
     };
-    let info = match console.create_project(&me.org_id, &project_id, &m.name.en) {
+    let info = match console.create_project(&me.org_id, &project_id, m.name.as_ref().map_or(id, |n| n.en.as_str())) {
         Ok(info) => info,
         Err(e) if definitely_not_created(&e) => {
             // Refused before anything was stored: leave no half-made folder
@@ -255,9 +255,9 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
 /// happens before any request.
 fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Failure> {
     let dest = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
-    let m = read_manifest(&dest.join("zarpa.json"))?;
-    if let Some(t) = args.template.as_deref().filter(|t| *t != m.id) {
-        return Err(usage(format!("this folder holds template {}, not {}", m.id, term::line(t))));
+    let m = read_manifest(&dest.join("zarpa.json"), Mode::Template)?;
+    if let Some(t) = args.template.as_deref().filter(|t| *t != m.template_id()) {
+        return Err(usage(format!("this folder holds template {}, not {}", m.template_id(), term::line(t))));
     }
     let trusted = trusted_endpoint(args.endpoint.as_deref(), &env)?;
     let file = ProjectFile::read(&dest).map_err(|e| usage(format!("{e:#}")))?;
@@ -321,7 +321,7 @@ fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write
                     "project {} does not exist (or this token cannot reach it): its create never finished. \
                      zarpa init --resume never creates projects; remove this folder and run zarpa init --template {} again",
                     term::line(&wanted),
-                    m.id
+                    m.template_id()
                 ),
             ));
         }
@@ -446,7 +446,7 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
         (Some(k), None) => {
             let key = c
                 .console
-                .create_runtime_key(c.project, &format!("{}-server", m.id), &k.scopes, SERVER_KEY_DAYS)
+                .create_runtime_key(c.project, &format!("{}-server", m.template_id()), &k.scopes, SERVER_KEY_DAYS)
                 .map_err(runtime)?;
             creds.set_server_key(c.project, &key).map_err(|e| runtime_chain(&e))?;
             Some(key)
@@ -510,7 +510,7 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
 /// made (same name), else a new one. `None`, with a warning, on an engine
 /// without publishable keys (before gap 8): the app then works as before.
 fn publishable_key(c: &Ctx<'_>, err: &mut dyn Write) -> Result<Option<String>, Failure> {
-    let name = format!("{}-web", c.m.id);
+    let name = format!("{}-web", c.m.template_id());
     let Some(keys) = c.console.client_keys(c.project).map_err(runtime)? else {
         writeln!(
             err,

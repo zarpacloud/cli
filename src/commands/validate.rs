@@ -1,6 +1,8 @@
-//! `zarpa validate [PATH]`: checks a `zarpa.json` against the template contract.
+//! `zarpa validate [PATH] [--template]`: checks a `zarpa.json` against the
+//! contract, as a project's own file or, with `--template`, as a template
+//! (the template metadata is then required in every schema version).
 use crate::exit;
-use crate::manifest::{self, Issue};
+use crate::manifest::{self, Issue, Mode};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -10,15 +12,15 @@ pub const DEFAULT_PATH: &str = "zarpa.json";
 /// Prints `path: message` per issue on `out`, a summary on `err`, and
 /// returns the exit code: `OK`, or `USAGE` for a missing file or an invalid
 /// manifest, or `RUNTIME` for any other read error.
-pub fn run(path: &Path, out: &mut impl Write, err: &mut impl Write) -> i32 {
-    match check(path, out, err) {
+pub fn run(path: &Path, mode: Mode, out: &mut impl Write, err: &mut impl Write) -> i32 {
+    match check(path, mode, out, err) {
         Ok(code) => code,
         // Output itself failed (closed pipe): nothing left to report to.
         Err(_) => exit::RUNTIME,
     }
 }
 
-fn check(path: &Path, out: &mut impl Write, err: &mut impl Write) -> io::Result<i32> {
+fn check(path: &Path, mode: Mode, out: &mut impl Write, err: &mut impl Write) -> io::Result<i32> {
     let shown = path.display();
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -29,9 +31,12 @@ fn check(path: &Path, out: &mut impl Write, err: &mut impl Write) -> io::Result<
         }
     };
     let issues = match serde_json::from_str(&text) {
-        Ok(raw) => match manifest::validate(&raw) {
+        Ok(raw) => match manifest::validate(&raw, mode) {
             Ok(m) => {
-                writeln!(out, "{shown}: template \"{}\" is valid", m.id)?;
+                match m.id.as_deref() {
+                    Some(id) => writeln!(out, "{shown}: template \"{}\" is valid", crate::term::line(id))?,
+                    None => writeln!(out, "{shown}: valid (schemaVersion {})", m.schema_version())?,
+                }
                 return Ok(exit::OK);
             }
             Err(issues) => issues,

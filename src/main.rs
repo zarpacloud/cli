@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use zarpa_cli::commands::site::{SiteAction, SiteArgs};
 use zarpa_cli::commands::{CliEnv, deploy, doctor, init, mcp, site, templates, validate};
 use zarpa_cli::locale::Locale;
+use zarpa_cli::manifest::Mode;
 
 #[derive(Parser)]
 #[command(name = "zarpa", version, about = "Create and check Zarpa projects from templates")]
@@ -22,11 +23,14 @@ const ENDPOINT_HELP: &str = "Engine URL trusted with ZARPA_TOKEN (else ZARPA_END
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check a zarpa.json template manifest.
+    /// Check a zarpa.json manifest (a project's own file, or a template with --template).
     Validate {
         /// Manifest to check.
         #[arg(default_value = validate::DEFAULT_PATH)]
         path: PathBuf,
+        /// Check it as a template: id, name, description, category, accent, requires and app are required.
+        #[arg(long)]
+        template: bool,
     },
     /// List the available templates.
     Templates {
@@ -173,7 +177,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
     let code = match cli.command {
-        Command::Validate { path } => validate::run(&path, &mut out, &mut err),
+        Command::Validate { path, template } => {
+            let mode = if template { Mode::Template } else { Mode::Project };
+            validate::run(&path, mode, &mut out, &mut err)
+        }
         Command::Templates { source, json } => {
             templates::run(&templates::TemplatesArgs { source, json }, Locale::from_env(), &mut out, &mut err)
         }

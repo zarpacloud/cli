@@ -1,0 +1,301 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "publicador",
+  "name": {
+    "es": "Publicador social",
+    "en": "Social scheduler",
+    "pt": "Agendador social",
+    "zh": "社交发布排程",
+    "ja": "SNS 予約投稿"
+  },
+  "description": {
+    "es": "Programador de publicaciones basado en CogSend (MIT): escribe, elige cuentas de Mastodon o Bluesky y una hora; una función de Zarpa publica cada minuto. Las credenciales se guardan cifradas y el navegador nunca las ve.",
+    "en": "Post scheduler based on CogSend (MIT): write, pick Mastodon or Bluesky accounts and a time; a Zarpa function publishes every minute. Credentials are stored encrypted and never reach the browser.",
+    "pt": "Agendador de posts baseado no CogSend (MIT): escreva, escolha contas do Mastodon ou Bluesky e um horário; uma função do Zarpa publica a cada minuto. As credenciais ficam cifradas e nunca chegam ao navegador.",
+    "zh": "基于 CogSend（MIT）的定时发布工具：撰写内容、选择 Mastodon 或 Bluesky 账号和时间，Zarpa 函数每分钟发布。凭据加密保存，浏览器永远看不到。",
+    "ja": "CogSend（MIT）をベースにした予約投稿アプリ。本文を書き、Mastodon または Bluesky のアカウントと時刻を選ぶと、Zarpa の関数が毎分投稿します。認証情報は暗号化して保存され、ブラウザには渡りません。"
+  },
+  "category": "automation",
+  "accent": "#1C1917",
+  "requires": [
+    "db",
+    "auth",
+    "functions",
+    "cron",
+    "sites"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "posts",
+      "name": "Posts (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "text",
+          "type": "string",
+          "required": true,
+          "size": 5000
+        },
+        {
+          "key": "scheduledAt",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "status",
+          "type": "string",
+          "required": true,
+          "size": 16
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_user",
+          "type": "key",
+          "attributes": [
+            "userId",
+            "scheduledAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "targets",
+      "name": "Post × account deliveries (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "postId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "connectionId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "platform",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "status",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "scheduledAt",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "remoteUrl",
+          "type": "string",
+          "required": false,
+          "size": 2048
+        },
+        {
+          "key": "error",
+          "type": "string",
+          "required": false,
+          "size": 1024
+        },
+        {
+          "key": "attempts",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100
+        },
+        {
+          "key": "claimedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "due",
+          "type": "key",
+          "attributes": [
+            "status",
+            "scheduledAt"
+          ]
+        },
+        {
+          "key": "by_post",
+          "type": "key",
+          "attributes": [
+            "postId"
+          ]
+        },
+        {
+          "key": "by_user",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ]
+        },
+        {
+          "key": "stale",
+          "type": "key",
+          "attributes": [
+            "status",
+            "claimedAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "connections",
+      "name": "Connected accounts (credentials encrypted) (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "userId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "platform",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "label",
+          "type": "string",
+          "required": true,
+          "size": 128
+        },
+        {
+          "key": "handle",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "secret",
+          "type": "string",
+          "required": true,
+          "size": 16384
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_user",
+          "type": "key",
+          "attributes": [
+            "userId"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "claims",
+      "name": "Publish claims, one per target and attempt (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "targetId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "attempt",
+          "type": "integer",
+          "required": true,
+          "min": 1,
+          "max": 100
+        },
+        {
+          "key": "claimedAt",
+          "type": "datetime",
+          "required": true
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_target",
+          "type": "key",
+          "attributes": [
+            "targetId"
+          ]
+        }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "id": "publisher",
+      "name": "Publisher",
+      "path": "functions/publisher",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": [],
+      "schedule": "* * * * *",
+      "timeout": 55
+    }
+  ],
+  "site": {
+    "id": "publicador",
+    "name": "Publicador",
+    "framework": "sveltekit",
+    "adapter": "ssr",
+    "installCommand": "npm install --omit=dev --no-audit --no-fund --maxsockets=4 && npm cache clean --force && npm install --no-audit --no-fund --maxsockets=4 && npm cache clean --force"
+  },
+  "serverKey": {
+    "scopes": [
+      "documents.read",
+      "documents.write",
+      "rows.read",
+      "rows.write"
+    ]
+  },
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com"
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "sveltekit",
+    "port": 5175
+  }
+}

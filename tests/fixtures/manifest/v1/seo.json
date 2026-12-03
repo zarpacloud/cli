@@ -1,0 +1,423 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "seo",
+  "name": {
+    "es": "SEO",
+    "en": "SEO",
+    "pt": "SEO",
+    "zh": "SEO",
+    "ja": "SEO"
+  },
+  "description": {
+    "es": "Investigación SEO basada en OpenSEO (MIT): palabras clave, palabras guardadas con etiquetas, resumen de dominios y backlinks, con datos de DataForSEO pagados con tu propia clave (que nunca llega al navegador) o datos de muestra para probar. Una función de Zarpa hace cada consulta; un trabajo diario limpia la caché.",
+    "en": "SEO research based on OpenSEO (MIT): keyword research, saved keywords with tags, domain overview and backlinks, with DataForSEO data paid with your own key (it never reaches the browser) or sample data to try it. A Zarpa function runs every lookup; a daily job cleans the cache.",
+    "pt": "Pesquisa de SEO baseada no OpenSEO (MIT): palavras-chave, palavras salvas com etiquetas, visão geral de domínios e backlinks, com dados da DataForSEO pagos com a sua própria chave (que nunca chega ao navegador) ou dados de exemplo para testar. Uma função do Zarpa faz cada consulta; uma tarefa diária limpa o cache.",
+    "zh": "基于 OpenSEO（MIT）的 SEO 研究：关键词研究、带标签的已保存关键词、域名概览和外链，数据来自 DataForSEO，用你自己的密钥付费（密钥从不到达浏览器），也可用示例数据试用。每次查询由 Zarpa 函数执行；每日任务清理缓存。",
+    "ja": "OpenSEO（MIT）をベースにした SEO リサーチ。キーワード調査、タグ付きの保存キーワード、ドメイン概要、被リンク。データは自分のキーで支払う DataForSEO（キーはブラウザに届きません）、または試用のサンプルデータ。検索はすべて Zarpa の関数が実行し、毎日のジョブがキャッシュを整理します。"
+  },
+  "category": "web",
+  "accent": "#3D5AA8",
+  "requires": [
+    "db",
+    "auth",
+    "storage",
+    "functions",
+    "cron",
+    "sites"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "projects",
+      "name": "Projects (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "organizationId",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 200
+        },
+        {
+          "key": "brandName",
+          "type": "string",
+          "required": false,
+          "size": 200
+        },
+        {
+          "key": "domain",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "locationCode",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "languageCode",
+          "type": "string",
+          "required": false,
+          "size": 16
+        },
+        {
+          "key": "archivedAt",
+          "type": "string",
+          "required": false,
+          "size": 40
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_organizationId",
+          "type": "key",
+          "attributes": [
+            "organizationId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "saved_keywords",
+      "name": "Saved keywords (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "projectId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "keyword",
+          "type": "string",
+          "required": true,
+          "size": 500
+        },
+        {
+          "key": "locationCode",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "key": "languageCode",
+          "type": "string",
+          "required": true,
+          "size": 16
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_projectId",
+          "type": "key",
+          "attributes": [
+            "projectId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "saved_keyword_tags",
+      "name": "Saved keyword tags (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "projectId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 100
+        },
+        {
+          "key": "normalizedName",
+          "type": "string",
+          "required": true,
+          "size": 100
+        },
+        {
+          "key": "color",
+          "type": "string",
+          "required": false,
+          "size": 32
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_projectId",
+          "type": "key",
+          "attributes": [
+            "projectId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "saved_keyword_tag_assignments",
+      "name": "Tags on saved keywords (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "projectId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "savedKeywordId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "tagId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_projectId",
+          "type": "key",
+          "attributes": [
+            "projectId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "by_tagId",
+          "type": "key",
+          "attributes": [
+            "tagId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keyword_metrics",
+      "name": "Keyword metrics (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "projectId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "keyword",
+          "type": "string",
+          "required": true,
+          "size": 500
+        },
+        {
+          "key": "locationCode",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "key": "languageCode",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "searchVolume",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "cpc",
+          "type": "float",
+          "required": false
+        },
+        {
+          "key": "competition",
+          "type": "float",
+          "required": false
+        },
+        {
+          "key": "keywordDifficulty",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "intent",
+          "type": "string",
+          "required": false,
+          "size": 64
+        },
+        {
+          "key": "monthlySearches",
+          "type": "string",
+          "required": false,
+          "size": 8000
+        },
+        {
+          "key": "fetchedAt",
+          "type": "string",
+          "required": true,
+          "size": 40
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_projectId",
+          "type": "key",
+          "attributes": [
+            "projectId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "usage",
+      "name": "DataForSEO calls per day and job claims (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "scope",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "day",
+          "type": "string",
+          "required": true,
+          "size": 10
+        },
+        {
+          "key": "calls",
+          "type": "integer",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_day",
+          "type": "key",
+          "attributes": [
+            "day"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    }
+  ],
+  "buckets": [
+    {
+      "id": "seo-cache",
+      "name": "DataForSEO answer cache (server only)",
+      "public": false,
+      "fileSecurity": false,
+      "permissions": [],
+      "maximumFileSize": 5242880,
+      "allowedFileExtensions": [
+        "json"
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "id": "seo-api",
+      "name": "SEO API",
+      "path": "functions/seo-api",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": [
+        "users"
+      ],
+      "timeout": 30
+    },
+    {
+      "id": "seo-maintenance",
+      "name": "SEO maintenance",
+      "path": "functions/seo-maintenance",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": [],
+      "schedule": "17 3 * * *",
+      "timeout": 60
+    }
+  ],
+  "site": {
+    "id": "seo",
+    "name": "SEO",
+    "framework": "other",
+    "outputDirectory": "./",
+    "fallbackFile": "index.html"
+  },
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com",
+        "labels": [
+          "seo"
+        ]
+      },
+      {
+        "id": "ana",
+        "name": "Ana Torres",
+        "email": "ana@example.com",
+        "labels": [
+          "seo"
+        ]
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "vite",
+    "port": 3001
+  }
+}

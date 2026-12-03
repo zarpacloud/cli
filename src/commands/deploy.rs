@@ -16,7 +16,7 @@ use crate::commands::doctor;
 use crate::console::ConsoleApi;
 use crate::exit;
 use crate::locale::Locale;
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, Mode};
 use crate::project::{KeySource, ProjectApi};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     if !args.site && (args.prebuilt.is_some() || args.preview) {
         return Err(usage("--prebuilt and --preview go with --site"));
     }
-    let m = read_manifest(&args.dir.join("zarpa.json"))?;
+    let m = read_manifest(&args.dir.join("zarpa.json"), Mode::Project)?;
     if args.functions && m.functions.is_empty() {
         return Err(usage("zarpa.json declares no functions"));
     }
@@ -84,7 +84,7 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     let caps = capabilities::fetch_with_warnings(&endpoint, err).map_err(runtime)?;
     let mut needs: Vec<String> = Vec::new();
     if args.schema {
-        needs.extend(m.requires.iter().map(|c| c.as_str().to_string()));
+        needs.extend(m.requirements().iter().map(|c| c.as_str().to_string()));
     }
     // An app with a server (adapter ssr) needs an engine that runs them.
     let ssr = args.site && m.site.as_ref().is_some_and(crate::manifest::Site::is_ssr);
@@ -97,7 +97,7 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     if !missing.is_empty() {
         return Err(Failure(
             exit::MISSING_CAPABILITIES,
-            format!("the engine at {endpoint} lacks {} required by template {}", missing.join(", "), m.id),
+            format!("the engine at {endpoint} lacks {} required by {}", missing.join(", "), required_by(&m)),
         ));
     }
 
@@ -162,4 +162,12 @@ fn deploy_schema(
         ));
     }
     Ok(())
+}
+
+/// How a failure names the manifest: its template, or the file.
+fn required_by(m: &Manifest) -> String {
+    match m.id.as_deref() {
+        Some(id) => format!("template {id}"),
+        None => "zarpa.json".into(),
+    }
 }

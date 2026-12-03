@@ -3,7 +3,12 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use zarpa_cli::commands::validate;
 use zarpa_cli::exit;
-use zarpa_cli::manifest::{AttrType, BUILTIN_ENV, Capability, Issue, RUNTIME_SCOPES, validate};
+use zarpa_cli::manifest::{self, AttrType, BUILTIN_ENV, Capability, Issue, Manifest, Mode, RUNTIME_SCOPES};
+
+/// These tests check the version 1 template contract, so as templates.
+fn validate(v: &Value) -> Result<Manifest, Vec<Issue>> {
+    manifest::validate(v, Mode::Template)
+}
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/manifests").join(name)
@@ -48,10 +53,10 @@ fn links() -> Value {
 #[test]
 fn valid_full_fixture_passes() {
     let m = validate(&load("valid_full.json")).expect("valid_full.json is valid");
-    assert_eq!(m.id, "acortador");
+    assert_eq!(m.template_id(), "acortador");
     assert_eq!(m.collections.len(), 2);
     assert_eq!(m.collections[0].attributes[0].kind, AttrType::String);
-    assert!(m.requires.contains(&Capability::Functions));
+    assert!(m.requires(Capability::Functions));
     assert!(m.collections[1].public);
 }
 
@@ -682,7 +687,7 @@ fn integral_floats_count_as_integers() {
     v["app"]["port"] = json!(3000.0);
     v["functions"][0]["timeout"] = json!(60.0);
     let m = validate(&v).expect("integral floats are integers");
-    assert_eq!((m.app.port, m.functions[0].timeout), (3000, Some(60)));
+    assert_eq!((m.app.as_ref().map(|a| a.port), m.functions[0].timeout), (Some(3000), Some(60)));
 }
 
 #[test]
@@ -698,7 +703,7 @@ fn template_root_and_nul_paths_are_refused() {
 
 fn run(path: &Path) -> (i32, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = validate::run(path, &mut out, &mut err);
+    let code = validate::run(path, Mode::Project, &mut out, &mut err);
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
 
@@ -938,4 +943,370 @@ fn app_framework_accepts_static_and_server_stacks() {
     }
     v["app"]["framework"] = json!("rails");
     assert!(validate(&v).is_err());
+}
+
+// ---- schema version 2 --------------------------------------------------------
+
+fn manifest_fixture(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/manifest").join(rel)
+}
+
+fn load_v2(name: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(manifest_fixture(&format!("v2/{name}"))).unwrap()).unwrap()
+}
+
+fn project_issues(v: &Value) -> Vec<Issue> {
+    manifest::validate(v, Mode::Project).expect_err("manifest should be invalid")
+}
+
+fn assert_project_issue(v: &Value, path: &str, needle: &str) {
+    let all = project_issues(v);
+    assert!(
+        all.iter().any(|i| i.path == path && i.message.contains(needle)),
+        "no issue at {path:?} mentioning {needle:?}; got {all:#?}"
+    );
+}
+
+/// The minimal version 2 site with these variables.
+fn site_with_vars(vars: Value) -> Value {
+    let mut v = load_v2("minimal_site.json");
+    v["site"]["variables"] = vars;
+    v
+}
+
+/// Every value `raw` states is in `back` unchanged; `back` only adds keys
+/// whose value is a default (`false`, `[]`, the default database).
+fn states_the_same(raw: &Value, back: &Value, at: &str) -> Result<(), String> {
+    match (raw, back) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (k, v) in a {
+                let w = b.get(k).ok_or(format!("{at}/{k} dropped"))?;
+                states_the_same(v, w, &format!("{at}/{k}"))?;
+            }
+            for (k, w) in b.iter().filter(|(k, _)| !a.contains_key(*k)) {
+                let default = *w == json!(false) || *w == json!([]) || *w == json!({"id": "main", "name": "Main"});
+                if !default {
+                    return Err(format!("{at}/{k} added with {w}"));
+                }
+            }
+            Ok(())
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+            a.iter().zip(b).enumerate().try_for_each(|(i, (x, y))| states_the_same(x, y, &format!("{at}/{i}")))
+        }
+        _ if raw == back => Ok(()),
+        _ => Err(format!("{at}: {raw} became {back}")),
+    }
+}
+
+#[test]
+fn v1_fixtures_still_validate_byte_identical() {
+    let dir = manifest_fixture("v1");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let before = std::fs::read(&path).unwrap();
+        let raw: Value = serde_json::from_slice(&before).unwrap();
+        let name = path.display();
+        for mode in [Mode::Project, Mode::Template] {
+            let m = manifest::validate(&raw, mode).unwrap_or_else(|e| panic!("{name} ({mode:?}): {e:#?}"));
+            assert_eq!(m.schema_version(), 1);
+            // Re-serialized, it states exactly what the file states, and it
+            // validates again to the same manifest.
+            let back = serde_json::to_value(&m).unwrap();
+            states_the_same(&raw, &back, "").unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(manifest::validate(&back, mode).unwrap(), m, "{name}");
+        }
+        // Checking never rewrites the file.
+        let (code, out, _) = run(&path);
+        assert_eq!(code, exit::OK, "{name}: {out}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");
+        seen += 1;
+    }
+    assert!(seen >= 14, "only {seen} template manifests in {}", dir.display());
+}
+
+#[test]
+fn v2_minimal_site_only_validates() {
+    let m = manifest::validate(&load_v2("minimal_site.json"), Mode::Project).expect("a site alone is valid");
+    assert_eq!(m.schema_version(), 2);
+    assert_eq!(m.id, None);
+    assert_eq!(m.template_id(), "");
+    assert_eq!(m.requirements(), vec![Capability::Sites]);
+    assert!(m.site_variables().is_empty() && m.rooms().is_empty() && m.platforms().is_empty());
+
+    let full = manifest::validate(&load_v2("full.json"), Mode::Project).expect("the full v2 example is valid");
+    assert_eq!(full.site_variables().len(), 6);
+    assert_eq!(full.function_variables("digest").len(), 1);
+    assert!(full.function_variables("nope").is_empty());
+    assert_eq!(full.rooms()[0].id, "scene-*");
+    assert_eq!(full.platforms().len(), 2);
+    assert_eq!(full.site.as_ref().unwrap().root.as_deref(), Some("apps/web"));
+    assert_eq!(full.functions[0].scopes.as_deref().map(<[String]>::len), Some(3));
+    // Implied by what is declared when `requires` is left out.
+    for cap in [Capability::Db, Capability::Functions, Capability::Rooms, Capability::Sites] {
+        assert!(full.requires(cap), "{cap:?}");
+    }
+    assert!(!full.requires(Capability::Storage));
+}
+
+#[test]
+fn v2_requires_metadata_only_in_template_mode() {
+    let v = load_v2("minimal_site.json");
+    assert!(manifest::validate(&v, Mode::Project).is_ok());
+    let all = manifest::validate(&v, Mode::Template).expect_err("a template needs its metadata");
+    for field in manifest::TEMPLATE_FIELDS {
+        assert!(
+            all.iter().any(|i| i.path.is_empty() && i.message.contains(&format!("\"{field}\""))),
+            "{field}: {all:#?}"
+        );
+    }
+    let template = load_v2("template.json");
+    let m = manifest::validate(&template, Mode::Template).expect("a v2 template with metadata is valid");
+    assert_eq!(m.template_id(), "blog");
+    // Version 1 always needs the metadata, in both modes (its schema is frozen).
+    let mut v1 = load("valid_min.json");
+    v1.as_object_mut().unwrap().remove("accent");
+    for mode in [Mode::Project, Mode::Template] {
+        assert!(manifest::validate(&v1, mode).is_err(), "{mode:?}");
+    }
+    // A template's declared requires are still checked against its blocks.
+    let mut missing = template.clone();
+    missing["requires"] = json!(["db", "auth", "storage"]);
+    let all = manifest::validate(&missing, Mode::Template).unwrap_err();
+    assert!(all.iter().any(|i| i.path == "/requires" && i.message.contains("\"sites\"")), "{all:#?}");
+}
+
+#[test]
+fn variable_secret_defaults_true_required_defaults_true() {
+    let v = site_with_vars(json!([
+        { "name": "STRIPE_KEY" },
+        { "name": "PUBLIC_TITLE", "secret": false, "required": false, "default": "Shop" }
+    ]));
+    let m = manifest::validate(&v, Mode::Project).unwrap();
+    let vars = m.site_variables();
+    assert!(vars[0].is_secret() && vars[0].is_required());
+    assert_eq!(vars[0].source(), None);
+    assert!(!vars[1].is_secret() && !vars[1].is_required());
+    // Omitted flags stay omitted when written back.
+    let back = serde_json::to_value(vars[0].clone()).unwrap();
+    assert_eq!(back, json!({ "name": "STRIPE_KEY" }));
+    // A secret under a browser prefix is refused (the default is secret).
+    for name in ["NEXT_PUBLIC_STRIPE", "PUBLIC_TOKEN_X", "VITE_KEY", "NUXT_PUBLIC_API"] {
+        assert_project_issue(&site_with_vars(json!([{ "name": name }])), "/site/variables/0", "sent to the browser");
+    }
+}
+
+#[test]
+fn default_refused_on_secret_variable() {
+    assert_project_issue(
+        &site_with_vars(json!([{ "name": "API_SECRET", "default": "abc" }])),
+        "/site/variables/0/default",
+        "secret",
+    );
+    assert_project_issue(
+        &site_with_vars(json!([{ "name": "API_SECRET", "secret": true, "default": "abc" }])),
+        "/site/variables/0/default",
+        "zarpa env set API_SECRET",
+    );
+    // A non-secret default is fine; one that looks like a real key is not.
+    assert!(
+        manifest::validate(
+            &site_with_vars(json!([{ "name": "MODE", "secret": false, "default": "x" }])),
+            Mode::Project
+        )
+        .is_ok()
+    );
+    assert_project_issue(
+        &site_with_vars(json!([{ "name": "PAY", "secret": false, "default": "sk_live_123" }])),
+        "/site/variables/0/default",
+        "real key",
+    );
+}
+
+#[test]
+fn one_source_at_most() {
+    let v = site_with_vars(json!([{ "name": "SESSION_SECRET", "generate": "hex32", "from": "serverKey" }]));
+    assert_project_issue(&v, "/site/variables/0", "generate and from");
+    let v = site_with_vars(json!([
+        { "name": "A_SECRET", "generate": "hex32" },
+        { "name": "B_SECRET", "from": "serverKey", "sameAs": "site:A_SECRET" }
+    ]));
+    assert_project_issue(&v, "/site/variables/1", "at most one source");
+    // A default next to a source is a second source.
+    let v = site_with_vars(json!([{ "name": "ENDPOINT", "secret": false, "from": "endpoint", "default": "x" }]));
+    assert_project_issue(&v, "/site/variables/0/default", "cannot also have a default");
+    // Generated values and the server key are always secret.
+    assert_project_issue(
+        &site_with_vars(json!([{ "name": "SALT", "secret": false, "generate": "hex32" }])),
+        "/site/variables/0/secret",
+        "always secret",
+    );
+    assert_project_issue(
+        &site_with_vars(json!([{ "name": "KEY", "secret": false, "from": "serverKey" }])),
+        "/site/variables/0/secret",
+        "server key",
+    );
+    // Zarpa's own names only for values Zarpa knows.
+    assert_project_issue(&site_with_vars(json!([{ "name": "ZARPA_THING" }])), "/site/variables/0/name", "\"from\"");
+    let ok = site_with_vars(json!([{ "name": "NEXT_PUBLIC_ZARPA_ENDPOINT", "secret": false, "from": "endpoint" }]));
+    assert!(manifest::validate(&ok, Mode::Project).is_ok());
+}
+
+#[test]
+fn same_as_must_point_to_declared_variable() {
+    let mut v = load_v2("full.json");
+    v["functions"][0]["variables"][0]["sameAs"] = json!("site:NOPE");
+    assert_project_issue(&v, "/functions/0/variables/0/sameAs", "does not name a declared variable");
+    v["functions"][0]["variables"][0]["sameAs"] = json!("function:other:DIGEST_SECRET");
+    assert_project_issue(&v, "/functions/0/variables/0/sameAs", "no function \"other\"");
+    v["functions"][0]["variables"][0]["sameAs"] = json!("function:digest:DIGEST_SECRET");
+    assert_project_issue(&v, "/functions/0/variables/0/sameAs", "itself");
+    // One hop: the target holds its own value.
+    v["functions"][0]["variables"][0]["sameAs"] = json!("site:DIGEST_SECRET");
+    v["site"]["variables"][1] = json!({ "name": "DIGEST_SECRET", "sameAs": "site:SESSION_SECRET" });
+    assert_project_issue(&v, "/functions/0/variables/0/sameAs", "itself sameAs");
+    // A shared value is as secret on both sides.
+    let mut v = load_v2("full.json");
+    v["functions"][0]["variables"][0] = json!({ "name": "TITLE", "secret": false, "sameAs": "site:DIGEST_SECRET" });
+    assert_project_issue(&v, "/functions/0/variables/0/sameAs", "both must be secret");
+    // Malformed references are refused by the schema.
+    let mut v = load_v2("full.json");
+    v["functions"][0]["variables"][0]["sameAs"] = json!("DIGEST_SECRET");
+    assert!(project_issues(&v).iter().any(|i| i.path == "/functions/0/variables/0/sameAs"));
+    // Duplicate names in one list.
+    let v = site_with_vars(json!([{ "name": "A_SECRET" }, { "name": "A_SECRET" }]));
+    assert_project_issue(&v, "/site/variables/1/name", "duplicate variable");
+}
+
+#[test]
+fn function_scopes_unknown_scope_refused() {
+    let mut v = load_v2("full.json");
+    v["functions"][0]["scopes"] = json!(["rows.read", "rows.everything"]);
+    assert_project_issue(&v, "/functions/0/scopes/1", "rows.everything");
+    // `account` is a user scope, never a key's.
+    v["functions"][0]["scopes"] = json!(["account"]);
+    assert_project_issue(&v, "/functions/0/scopes/0", "account");
+    // Every engine key scope and its aliases are accepted.
+    v["functions"][0]["scopes"] = json!(manifest::FUNCTION_SCOPES.to_vec());
+    assert!(manifest::validate(&v, Mode::Project).is_ok(), "{:#?}", manifest::validate(&v, Mode::Project).err());
+}
+
+#[test]
+fn rooms_permissions_only_read_and_update() {
+    let mut v = load_v2("full.json");
+    for (bad, path) in [
+        ("create(\"users\")", "/rooms/0/permissions/0"),
+        ("delete(\"users\")", "/rooms/0/permissions/0"),
+        ("write(\"users\")", "/rooms/0/permissions/0"),
+        ("read(\"nobody\")", "/rooms/0/permissions/0"),
+    ] {
+        v["rooms"][0]["permissions"] = json!([bad]);
+        assert_project_issue(&v, path, "only read");
+    }
+    v["rooms"][0]["permissions"] = json!(["read(\"team:crew\")", "update(\"user:ana\")", "read(\"any\")"]);
+    assert!(manifest::validate(&v, Mode::Project).is_ok());
+    // Ids: a room id or a prefix pattern, never `ws`, never twice.
+    v["rooms"] = json!([
+        { "id": "ws", "permissions": [] },
+        { "id": "lobby", "permissions": [] },
+        { "id": "lobby", "permissions": [] }
+    ]);
+    assert_project_issue(&v, "/rooms/0/id", "reserved");
+    assert_project_issue(&v, "/rooms/2/id", "duplicate");
+    v["rooms"] = json!([{ "id": "a*b", "permissions": [] }]);
+    assert!(project_issues(&v).iter().any(|i| i.path == "/rooms/0/id"));
+    v["rooms"] = json!([{ "id": "lobby", "permissions": [], "graceSeconds": 121 }]);
+    assert!(project_issues(&v).iter().any(|i| i.path == "/rooms/0/graceSeconds"));
+}
+
+#[test]
+fn v1_file_with_variables_refused_with_bump_hint() {
+    let mut v = load("valid_min.json");
+    v["requires"] = json!(["sites", "rooms"]);
+    v["site"] = json!({ "id": "web", "name": "Web", "framework": "vite", "variables": [{ "name": "A_SECRET" }] });
+    v["rooms"] = json!([{ "id": "lobby", "permissions": [] }]);
+    for mode in [Mode::Project, Mode::Template] {
+        let all = manifest::validate(&v, mode).unwrap_err();
+        for path in ["/site/variables", "/rooms"] {
+            assert!(
+                all.iter().any(|i| i.path == path && i.message.contains("\"schemaVersion\": 2")),
+                "{path}: {all:#?}"
+            );
+        }
+    }
+    let mut v = load("valid_full.json");
+    v["functions"][0]["scopes"] = json!(["rows.read"]);
+    assert_issue(&v, "/functions/0/scopes", "\"schemaVersion\": 2");
+    // A version this CLI does not know asks to update it.
+    let mut v = load_v2("minimal_site.json");
+    v["schemaVersion"] = json!(3);
+    assert_project_issue(&v, "/schemaVersion", "update zarpa");
+}
+
+#[test]
+fn server_key_accepts_users_status_read() {
+    let mut v = load_v2("template.json");
+    v["serverKey"] = json!({ "scopes": ["documents.read", "users.status.read"] });
+    let m = manifest::validate(&v, Mode::Template).expect("users.status.read is a v2 server key scope");
+    assert!(m.server_key.unwrap().scopes.contains(&"users.status.read".to_string()));
+    // users.read stays refused, with the narrower scope suggested.
+    v["serverKey"] = json!({ "scopes": ["users.read"] });
+    assert_issue_mode(&v, Mode::Template, "/serverKey/scopes/0", "users.status.read is enough");
+    // Version 1 is frozen.
+    let mut v1 = load("valid_min.json");
+    v1["requires"] = json!(["auth"]);
+    v1["serverKey"] = json!({ "scopes": ["users.status.read"] });
+    assert_issue(&v1, "/serverKey/scopes/0", "not allowed");
+    // The scope needs auth when requires is declared.
+    let mut v = load_v2("template.json");
+    v["requires"] = json!(["db", "storage", "sites"]);
+    v["serverKey"] = json!({ "scopes": ["users.status.read"] });
+    assert_issue_mode(&v, Mode::Template, "/requires", "users.status.read");
+}
+
+fn assert_issue_mode(v: &Value, mode: Mode, path: &str, needle: &str) {
+    let all = manifest::validate(v, mode).expect_err("manifest should be invalid");
+    assert!(
+        all.iter().any(|i| i.path == path && i.message.contains(needle)),
+        "no issue at {path:?} mentioning {needle:?}; got {all:#?}"
+    );
+}
+
+#[test]
+fn platforms_need_their_identifier() {
+    let mut v = load_v2("minimal_site.json");
+    v["platforms"] = json!([
+        { "type": "web" },
+        { "type": "ios", "hostname": "x.example.com" },
+        { "type": "web", "hostname": "https://shop.example.com/" },
+        { "type": "web", "hostname": "*.example.com" },
+        { "type": "web", "hostname": "*.EXAMPLE.com" }
+    ]);
+    assert_project_issue(&v, "/platforms/0", "needs \"hostname\"");
+    assert_project_issue(&v, "/platforms/1", "needs \"key\"");
+    assert_project_issue(&v, "/platforms/1/hostname", "has no \"hostname\"");
+    assert_project_issue(&v, "/platforms/2/hostname", "without scheme");
+    assert_project_issue(&v, "/platforms/4", "duplicate");
+}
+
+#[test]
+fn site_root_stays_inside_the_repository() {
+    for bad in ["../web", "/srv/web", "apps/../../x", "node_modules/app"] {
+        let mut v = load_v2("minimal_site.json");
+        v["site"]["root"] = json!(bad);
+        assert_project_issue(&v, "/site/root", "inside the repository");
+    }
+}
+
+#[test]
+fn validate_command_template_flag() {
+    let path = manifest_fixture("v2/minimal_site.json");
+    let (code, out, _) = run(&path);
+    assert_eq!(code, exit::OK);
+    assert!(out.contains("valid (schemaVersion 2)"), "{out}");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = validate::run(&path, Mode::Template, &mut out, &mut err);
+    assert_eq!(code, exit::USAGE);
+    assert!(String::from_utf8(out).unwrap().contains("a template needs \"id\""));
 }

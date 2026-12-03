@@ -12,7 +12,7 @@ use zarpa_cli::envfile::{Credentials, ProjectFile};
 use zarpa_cli::exit;
 use zarpa_cli::http::Secret;
 use zarpa_cli::locale::Locale;
-use zarpa_cli::manifest::{AttrType, Manifest, validate};
+use zarpa_cli::manifest::{AttrType, Manifest, Mode, validate};
 use zarpa_cli::project::{KeySource, ProjectApi};
 use zarpa_cli::proof::Proofs;
 use zarpa_cli::seed::{PASSWORD_LEN, SeedSet, apply_seed, load_seed, resolve_now};
@@ -26,7 +26,7 @@ fn notas_raw() -> Value {
 }
 
 fn notas() -> Manifest {
-    validate(&notas_raw()).expect("notas fixture is valid")
+    validate(&notas_raw(), Mode::Template).expect("notas fixture is valid")
 }
 
 /// The project exactly as `m` describes it (permissions as the engine
@@ -159,7 +159,7 @@ fn enum_elements_conflict() {
         .as_array_mut()
         .unwrap()
         .push(json!({ "key": "color", "type": "enum", "required": false, "elements": ["red", "blue"] }));
-    let m = validate(&raw).unwrap();
+    let m = validate(&raw, Mode::Template).unwrap();
     let mut remote = remote_like(&m);
     remote.collections.get_mut("tags").unwrap().attributes.get_mut("color").unwrap().elements = vec!["red".into()];
     let p = plan(&m, &remote);
@@ -398,7 +398,7 @@ fn execute_builds_requests_from_the_manifest() {
     });
     let mut raw = notas_raw();
     raw["collections"][0]["attributes"][1]["size"] = json!(5000.0);
-    let m = validate(&raw).unwrap();
+    let m = validate(&raw, Mode::Template).unwrap();
     let p = plan(&m, &RemoteSchema::default());
     assert_eq!(execute(&p, &m, &RemoteSchema::default(), &api(&server)).unwrap(), p.ops.len());
     db.assert_calls(1);
@@ -538,7 +538,7 @@ fn notas_with_team() -> Manifest {
     raw["seed"]["teams"] = json!([
         { "id": "acme", "name": "Acme", "members": [{ "userId": "demo", "roles": ["owner", "billing"] }] }
     ]);
-    validate(&raw).expect("notas with a team is valid")
+    validate(&raw, Mode::Template).expect("notas with a team is valid")
 }
 
 #[test]
@@ -666,7 +666,7 @@ fn seed_labels_are_set_on_vouched_users_only() {
         { "id": "other", "name": "Other", "email": "other@example.com", "labels": ["vip"] },
         { "id": "plain", "name": "Plain", "email": "plain@example.com" }
     ]);
-    let m = validate(&raw).unwrap();
+    let m = validate(&raw, Mode::Template).unwrap();
     let seed = load_seed(&notas_dir(), &m, datetime!(2026-11-30 12:00:00 UTC)).unwrap();
     let seed = SeedSet { documents: vec![], ..seed };
     let tmp = tempfile::tempdir().unwrap();
@@ -749,7 +749,7 @@ fn seed_labels_are_set_on_vouched_users_only() {
 fn seed_labels_missing_from_the_record_are_set_on_resume() {
     let mut raw = notas_raw();
     raw["seed"]["users"][0]["labels"] = json!(["admin"]);
-    let m = validate(&raw).unwrap();
+    let m = validate(&raw, Mode::Template).unwrap();
     let seed = load_seed(&notas_dir(), &m, datetime!(2026-11-30 12:00:00 UTC)).unwrap();
     let seed = SeedSet { documents: vec![], ..seed };
     let tmp = tempfile::tempdir().unwrap();
@@ -1279,7 +1279,7 @@ fn engine_reported_bounds_and_defaults_do_not_drift() {
         json!({ "key": "ratio", "type": "float", "required": false, "min": 0, "max": 1.5 }),
         json!({ "key": "since", "type": "datetime", "required": false, "default": "2026-01-01" }),
     ]);
-    let m = validate(&raw).unwrap();
+    let m = validate(&raw, Mode::Template).unwrap();
     let server = MockServer::start();
     mock_mint(&server);
     mock_schema(

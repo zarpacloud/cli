@@ -1,4 +1,12 @@
-//! The `zarpa.json` template contract.
+//! The `zarpa.json` contract, for templates and projects.
+//!
+//! `schemaVersion` 1 is the frozen template format: every template field is
+//! required and nothing new is accepted. Version 2 makes the template
+//! metadata optional (a linked folder has none; `zarpa validate --template`
+//! still asks for it) and adds site and function `variables`, function
+//! `scopes`, `rooms`, `platforms` and `site.root`. A version 1 file that uses
+//! a version 2 block is refused with a hint to bump `schemaVersion`, never
+//! silently ignored.
 //!
 //! [`validate`] runs two passes. The JSON Schema in `schema/zarpa.schema.json`
 //! (draft 2020-12, embedded at build time) checks shapes, types and ranges.
@@ -34,6 +42,85 @@ pub const RUNTIME_SCOPES: [&str; 8] = [
     "teams.read",
     "teams.write",
 ];
+
+/// The account-status scope (version 2 server keys and function keys): a
+/// user's status, labels and password-change time without contact data or
+/// credentials.
+pub const USERS_STATUS_READ: &str = "users.status.read";
+
+/// Scopes a version 2 server key may hold: [`RUNTIME_SCOPES`] and
+/// [`USERS_STATUS_READ`].
+pub const RUNTIME_SCOPES_V2: [&str; 9] = [
+    "documents.read",
+    "documents.write",
+    "rows.read",
+    "rows.write",
+    "files.read",
+    "files.write",
+    "teams.read",
+    "teams.write",
+    USERS_STATUS_READ,
+];
+
+/// Scopes a function's execution key may name (`functions[].scopes`): the
+/// engine's project key scopes, never `account` (a user scope). Mirror of
+/// `zarpa_auth::keys::Scope` plus its accepted aliases.
+pub const FUNCTION_SCOPES: [&str; 47] = [
+    "databases.read",
+    "databases.write",
+    "collections.read",
+    "collections.write",
+    "tables.read",
+    "tables.write",
+    "columns.read",
+    "columns.write",
+    "attributes.read",
+    "attributes.write",
+    "indexes.read",
+    "indexes.write",
+    "documents.read",
+    "documents.write",
+    "rows.read",
+    "rows.write",
+    "users.read",
+    "users.write",
+    USERS_STATUS_READ,
+    "sessions.read",
+    "sessions.write",
+    "teams.read",
+    "teams.write",
+    "buckets.read",
+    "buckets.write",
+    "files.read",
+    "files.write",
+    "functions.read",
+    "functions.write",
+    "executions.read",
+    "executions.write",
+    "execution.read",
+    "execution.write",
+    "sites.read",
+    "sites.write",
+    "rooms.read",
+    "rooms.write",
+    "providers.read",
+    "providers.write",
+    "messages.read",
+    "messages.write",
+    "tokens.read",
+    "tokens.write",
+    "project.oauth2.read",
+    "project.oauth2.write",
+    "oauth2.read",
+    "oauth2.write",
+];
+
+/// Highest `schemaVersion` this CLI reads.
+pub const SCHEMA_VERSION_MAX: u8 = 2;
+
+/// Name prefixes frameworks send to the browser at build time; a variable
+/// under one of them is public by design.
+pub const PUBLIC_PREFIXES: [&str; 5] = ["NEXT_PUBLIC_", "PUBLIC_", "VITE_", "NUXT_PUBLIC_", "EXPO_PUBLIC_"];
 
 /// Variables `zarpa init` writes itself; a template cannot redefine them.
 pub const BUILTIN_ENV: [&str; 7] = [
@@ -346,6 +433,12 @@ pub struct Function {
     /// Build commands run before the code is packaged (`npm install`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commands: Option<String>,
+    /// Version 2: the scopes of the function's execution key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<String>>,
+    /// Version 2: the function's variables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<Variable>,
 }
 
 /// Defaults of a framework's `ssr` adapter (an app with a server), mirror
@@ -525,6 +618,13 @@ pub struct Site {
     /// (`public` for a new app, the current list on update).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub static_directories: Option<Vec<String>>,
+    /// Version 2: the app's folder inside the repository (monorepos);
+    /// `.` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    /// Version 2: the site's variables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<Variable>,
 }
 
 /// A site's settings with the framework defaults applied.
@@ -606,6 +706,213 @@ pub struct EnvVar {
     pub description: EnvDescription,
 }
 
+/// A version 2 site variable.
+pub type SiteVariable = Variable;
+/// A version 2 function variable.
+pub type FunctionVariable = Variable;
+
+/// A variable of the site or of a function (version 2). Its value is never
+/// in the file, except a non-secret `default`; it comes from the person
+/// (`zarpa env set`), or from one source: `generate`, `from` or `sameAs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Variable {
+    pub name: String,
+    /// `true` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<bool>,
+    /// `true` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<VarDescription>,
+    /// Only for `secret: false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generate: Option<Gen>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Builtin>,
+    /// `site:NAME` or `function:<id>:NAME`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_as: Option<String>,
+}
+
+impl Variable {
+    /// Write-only and never printed (the default).
+    pub fn is_secret(&self) -> bool {
+        self.secret.unwrap_or(true)
+    }
+
+    /// Deploy stops while it has no value (the default).
+    pub fn is_required(&self) -> bool {
+        self.required.unwrap_or(true)
+    }
+
+    /// Where the value comes from, when not from the person. Validation
+    /// guarantees at most one source and a well-formed `sameAs`.
+    pub fn source(&self) -> Option<VarSource> {
+        if let Some(g) = self.generate {
+            return Some(VarSource::Generate(g));
+        }
+        if let Some(b) = self.from {
+            return Some(VarSource::From(b));
+        }
+        self.same_as.as_deref().and_then(VarRef::parse).map(VarSource::SameAs)
+    }
+}
+
+/// A variable's help text: one string, or Spanish and English.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum VarDescription {
+    Text(String),
+    Localized(EnvDescription),
+}
+
+/// A random value the CLI sets once and never prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gen {
+    /// 32 random bytes, hex.
+    Hex32,
+    /// 32 random bytes, base64url without padding.
+    Base64url32,
+}
+
+/// A value Zarpa knows about the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Builtin {
+    Endpoint,
+    ProjectId,
+    SiteUrl,
+    /// The app's publishable key (`zpk_`, public).
+    ClientKey,
+    /// The app's server key (`zk_`, secret).
+    ServerKey,
+}
+
+impl Builtin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Builtin::Endpoint => "endpoint",
+            Builtin::ProjectId => "projectId",
+            Builtin::SiteUrl => "siteUrl",
+            Builtin::ClientKey => "clientKey",
+            Builtin::ServerKey => "serverKey",
+        }
+    }
+}
+
+/// The declared variable a `sameAs` shares its value with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VarRef {
+    Site(String),
+    Function { id: String, name: String },
+}
+
+impl VarRef {
+    /// `site:NAME` or `function:<id>:NAME`.
+    pub fn parse(s: &str) -> Option<VarRef> {
+        if let Some(name) = s.strip_prefix("site:") {
+            return Some(VarRef::Site(name.to_string())).filter(|_| !name.is_empty() && !name.contains(':'));
+        }
+        let rest = s.strip_prefix("function:")?;
+        let (id, name) = rest.split_once(':')?;
+        (!id.is_empty() && !name.is_empty() && !name.contains(':'))
+            .then(|| VarRef::Function { id: id.to_string(), name: name.to_string() })
+    }
+}
+
+impl fmt::Display for VarRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VarRef::Site(name) => write!(f, "site:{name}"),
+            VarRef::Function { id, name } => write!(f, "function:{id}:{name}"),
+        }
+    }
+}
+
+/// A variable's source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VarSource {
+    Generate(Gen),
+    From(Builtin),
+    SameAs(VarRef),
+}
+
+/// Who writes a room's shared state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StateWriters {
+    Members,
+    Server,
+}
+
+/// A room rule (version 2, `rooms[]`), the body of `/v1/zarpa/rooms`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoomRule {
+    /// A room id, or a prefix pattern ending in `*`.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Only `read("<role>")` and `update("<role>")`.
+    pub permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_members: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grace_seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_writers: Option<StateWriters>,
+}
+
+/// A client platform kind, as the engine names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlatformType {
+    Web,
+    FlutterWeb,
+    Android,
+    Ios,
+    Other,
+}
+
+impl PlatformType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PlatformType::Web => "web",
+            PlatformType::FlutterWeb => "flutter-web",
+            PlatformType::Android => "android",
+            PlatformType::Ios => "ios",
+            PlatformType::Other => "other",
+        }
+    }
+
+    /// Browser platforms: matched by `hostname`.
+    pub fn is_web(self) -> bool {
+        matches!(self, PlatformType::Web | PlatformType::FlutterWeb)
+    }
+}
+
+/// A platform besides the project's own site hosts and localhost (version
+/// 2, `platforms[]`): a custom domain or a mobile app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlatformDecl {
+    #[serde(rename = "type")]
+    pub kind: PlatformType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Web kinds: an exact host or `*.domain`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+    /// `android`: the package name; `ios`: the bundle id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeedUser {
@@ -669,7 +976,9 @@ pub struct App {
     pub port: u16,
 }
 
-/// A validated `zarpa.json`.
+/// A validated `zarpa.json`. The template metadata (`id` to `requires`, and
+/// `app`) is always present in version 1 and in template mode; a version 2
+/// project file may leave it out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Manifest {
@@ -677,19 +986,26 @@ pub struct Manifest {
     #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
     pub json_schema: Option<String>,
     pub schema_version: u32,
-    pub id: String,
-    pub name: Localized,
-    pub description: Localized,
-    pub category: Category,
-    pub accent: String,
-    pub requires: Vec<Capability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Localized>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Localized>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<Category>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// Declared capabilities; see [`Manifest::requirements`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Vec<Capability>>,
     #[serde(default)]
     pub database: Database,
     #[serde(default)]
     pub collections: Vec<Collection>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buckets: Vec<Bucket>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub functions: Vec<Function>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<Site>,
@@ -697,22 +1013,104 @@ pub struct Manifest {
     pub server_key: Option<ServerKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_key: Option<ClientKeyDecl>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<EnvVar>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<Seed>,
-    pub app: App,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<App>,
+    /// Version 2: room rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rooms: Vec<RoomRule>,
+    /// Version 2: platforms besides the site hosts and localhost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub platforms: Vec<PlatformDecl>,
 }
 
 impl Manifest {
+    /// `1` or `2`.
+    pub fn schema_version(&self) -> u8 {
+        u8::try_from(self.schema_version).unwrap_or(u8::MAX)
+    }
+
+    /// The template id, or `""` for a project file without one.
+    pub fn template_id(&self) -> &str {
+        self.id.as_deref().unwrap_or("")
+    }
+
+    /// Whether the manifest needs `cap`: declared in `requires`, or, when
+    /// `requires` is omitted (version 2), implied by what it declares.
     pub fn requires(&self, cap: Capability) -> bool {
-        self.requires.contains(&cap)
+        self.requirements().contains(&cap)
+    }
+
+    /// The declared `requires`, else the capabilities the declared blocks
+    /// imply.
+    pub fn requirements(&self) -> Vec<Capability> {
+        if let Some(r) = &self.requires {
+            return r.clone();
+        }
+        let seed = self.seed.as_ref();
+        let implied = [
+            (!self.collections.is_empty(), Capability::Db),
+            (seed.is_some_and(|s| !s.users.is_empty() || !s.teams.is_empty()), Capability::Auth),
+            (!self.buckets.is_empty(), Capability::Storage),
+            (!self.functions.is_empty(), Capability::Functions),
+            (self.functions.iter().any(|f| f.schedule.is_some()), Capability::Cron),
+            (!self.rooms.is_empty(), Capability::Rooms),
+            (self.site.is_some(), Capability::Sites),
+        ];
+        implied.into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect()
+    }
+
+    /// The site's variables (version 2).
+    pub fn site_variables(&self) -> &[SiteVariable] {
+        self.site.as_ref().map_or(&[], |s| s.variables.as_slice())
+    }
+
+    /// The variables of function `id` (version 2); empty for an unknown id.
+    pub fn function_variables(&self, id: &str) -> &[FunctionVariable] {
+        self.functions.iter().find(|f| f.id == id).map_or(&[], |f| f.variables.as_slice())
+    }
+
+    /// Room rules (version 2).
+    pub fn rooms(&self) -> &[RoomRule] {
+        &self.rooms
+    }
+
+    /// Platforms besides the site hosts and localhost (version 2).
+    pub fn platforms(&self) -> &[PlatformDecl] {
+        &self.platforms
     }
 }
 
-/// Validates a parsed `zarpa.json`: schema first, then the semantic rules.
-/// Semantic rules only run on a manifest whose shape is already right.
-pub fn validate(raw: &Value) -> Result<Manifest, Vec<Issue>> {
+/// What a manifest is checked as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// A project's own file (`zarpa deploy`, `zarpa link`): in version 2
+    /// the template metadata is optional.
+    Project,
+    /// A template (`zarpa init`, `zarpa validate --template`, the templates
+    /// repository): the metadata is required in every version.
+    Template,
+}
+
+/// Template fields a version 2 manifest must carry in [`Mode::Template`].
+pub const TEMPLATE_FIELDS: [&str; 7] = ["id", "name", "description", "category", "accent", "requires", "app"];
+
+/// Keys only version 2 knows, as JSON Pointers relative to the manifest
+/// (`*` is any array index).
+const V2_ONLY: [&str; 6] =
+    ["/rooms", "/platforms", "/site/variables", "/site/root", "/functions/*/variables", "/functions/*/scopes"];
+
+/// Validates a parsed `zarpa.json`: the version first, then the schema,
+/// then the semantic rules. Semantic rules only run on a manifest whose
+/// shape is already right.
+pub fn validate(raw: &Value, mode: Mode) -> Result<Manifest, Vec<Issue>> {
+    let version_issues = version_issues(raw);
+    if !version_issues.is_empty() {
+        return Err(version_issues);
+    }
     let schema_issues: Vec<Issue> =
         VALIDATOR.iter_errors(raw).map(|e| Issue::new(e.instance_path().to_string(), e.to_string())).collect();
     if !schema_issues.is_empty() {
@@ -722,8 +1120,70 @@ pub fn validate(raw: &Value) -> Result<Manifest, Vec<Issue>> {
     // it is still reported as an issue, never a panic.
     let manifest: Manifest = serde_json::from_value(integral_floats_to_ints(raw))
         .map_err(|e| vec![Issue::new("", format!("manifest does not match the contract types: {e}"))])?;
-    let issues = semantic_issues(&manifest);
+    let mut issues = semantic_issues(&manifest);
+    if mode == Mode::Template {
+        issues.extend(template_issues(raw));
+    }
     if issues.is_empty() { Ok(manifest) } else { Err(issues) }
+}
+
+/// A `schemaVersion` newer than this CLI asks to update zarpa; a version 1
+/// file using a version 2 block asks to bump the version (an older CLI
+/// would refuse the file, never ignore the block).
+fn version_issues(raw: &Value) -> Vec<Issue> {
+    let Some(version) = raw.get("schemaVersion").and_then(Value::as_u64) else { return Vec::new() };
+    if version > u64::from(SCHEMA_VERSION_MAX) {
+        return vec![Issue::new(
+            "/schemaVersion",
+            format!(
+                "schemaVersion {version} is newer than this zarpa understands (up to {SCHEMA_VERSION_MAX}); \
+                 update zarpa (npx zarpa@latest)"
+            ),
+        )];
+    }
+    if version != 1 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for pointer in V2_ONLY {
+        for found in pointers(raw, pointer) {
+            let key = found.rsplit('/').next().unwrap_or_default().to_string();
+            out.push(Issue::new(
+                found,
+                format!("\"{key}\" needs \"schemaVersion\": 2; set it at the top of zarpa.json (version 1 is frozen)"),
+            ));
+        }
+    }
+    out
+}
+
+/// The concrete pointers matching `pattern` (`*` is every array index).
+fn pointers(raw: &Value, pattern: &str) -> Vec<String> {
+    let mut found = vec![(String::new(), raw)];
+    for part in pattern.split('/').skip(1) {
+        let mut next = Vec::new();
+        for (at, v) in found {
+            if part == "*" {
+                for (i, item) in v.as_array().into_iter().flatten().enumerate() {
+                    next.push((format!("{at}/{i}"), item));
+                }
+            } else if let Some(child) = v.get(part) {
+                next.push((format!("{at}/{part}"), child));
+            }
+        }
+        found = next;
+    }
+    found.into_iter().map(|(at, _)| at).collect()
+}
+
+/// Template mode: every metadata field present (version 1's schema already
+/// requires them).
+fn template_issues(raw: &Value) -> Vec<Issue> {
+    TEMPLATE_FIELDS
+        .iter()
+        .filter(|f| raw.get(**f).is_none())
+        .map(|f| Issue::new("", format!("a template needs \"{f}\"")))
+        .collect()
 }
 
 /// JSON Schema counts `3000.0` as an integer but serde does not; rewrite
@@ -752,6 +1212,10 @@ fn semantic_issues(m: &Manifest) -> Vec<Issue> {
     check_env(m, &mut out);
     check_server_key(m, &mut out);
     check_seed(m, &mut out);
+    check_variables(m, &mut out);
+    check_function_scopes(m, &mut out);
+    check_rooms(m, &mut out);
+    check_platforms(m, &mut out);
     out
 }
 
@@ -1045,6 +1509,11 @@ fn check_functions(m: &Manifest, out: &mut Vec<Issue>) {
 
 fn check_site(m: &Manifest, out: &mut Vec<Issue>) {
     let Some(s) = &m.site else { return };
+    if let Some(root) = &s.root
+        && (!inside_or_root(root) || Path::new(root).components().any(|c| c.as_os_str() == "node_modules"))
+    {
+        out.push(Issue::new("/site/root", format!("root \"{root}\" must be a folder inside the repository")));
+    }
     check_site_adapter(s, out);
     check_site_static_directories(s, out);
     for (field, v) in [("outputDirectory", &s.output_directory), ("fallbackFile", &s.fallback_file)] {
@@ -1128,6 +1597,10 @@ fn inside_or_root(p: &str) -> bool {
 
 /// Each declared resource needs the capability that serves it.
 fn check_requires(m: &Manifest, out: &mut Vec<Issue>) {
+    // A version 2 project file may leave `requires` out: it is implied.
+    if m.requires.is_none() {
+        return;
+    }
     let needs = [
         (!m.collections.is_empty(), Capability::Db, "collections are declared"),
         (!m.buckets.is_empty(), Capability::Storage, "buckets are declared"),
@@ -1141,6 +1614,12 @@ fn check_requires(m: &Manifest, out: &mut Vec<Issue>) {
             Capability::Auth,
             "the server key asks for teams scopes",
         ),
+        (
+            m.server_key.as_ref().is_some_and(|k| k.scopes.iter().any(|s| s == USERS_STATUS_READ)),
+            Capability::Auth,
+            "the server key asks for users.status.read",
+        ),
+        (!m.rooms.is_empty(), Capability::Rooms, "room rules are declared"),
     ];
     for (declared, cap, why) in needs {
         if declared && !m.requires(cap) {
@@ -1235,12 +1714,255 @@ fn is_public_secret_name(name: &str) -> bool {
 
 fn check_server_key(m: &Manifest, out: &mut Vec<Issue>) {
     let Some(key) = &m.server_key else { return };
+    // Version 1 is frozen: users.status.read is a version 2 scope.
+    let allowed: &[&str] = if m.schema_version() >= 2 { &RUNTIME_SCOPES_V2 } else { &RUNTIME_SCOPES };
     for (si, scope) in key.scopes.iter().enumerate() {
-        if !RUNTIME_SCOPES.contains(&scope.as_str()) {
+        if !allowed.contains(&scope.as_str()) {
+            let hint = if scope == "users.read" && allowed.contains(&USERS_STATUS_READ) {
+                " (users.read returns every user's email, phone and password hash; users.status.read is enough \
+                 to check that an account exists, is not blocked and kept its password)"
+            } else {
+                ""
+            };
             out.push(Issue::new(
                 format!("/serverKey/scopes/{si}"),
-                format!("scope {scope} is not allowed for a server key; use only {}", RUNTIME_SCOPES.join(", ")),
+                format!("scope {scope} is not allowed for a server key; use only {}{hint}", allowed.join(", ")),
             ));
+        }
+    }
+}
+
+/// The public build-time prefix `name` starts with, if any.
+fn public_prefix(name: &str) -> Option<&'static str> {
+    PUBLIC_PREFIXES.iter().copied().find(|p| name.starts_with(p))
+}
+
+/// Every variable list of the manifest with its JSON Pointer.
+fn variable_lists(m: &Manifest) -> Vec<(String, &[Variable])> {
+    let mut lists: Vec<(String, &[Variable])> = Vec::new();
+    if let Some(s) = &m.site {
+        lists.push(("/site/variables".into(), &s.variables));
+    }
+    for (fi, f) in m.functions.iter().enumerate() {
+        lists.push((format!("/functions/{fi}/variables"), &f.variables));
+    }
+    lists
+}
+
+/// The variable a `sameAs` reference names, if declared.
+fn resolve_ref<'a>(m: &'a Manifest, r: &VarRef) -> Option<&'a Variable> {
+    let (list, name) = match r {
+        VarRef::Site(name) => (m.site_variables(), name),
+        VarRef::Function { id, name } => (m.function_variables(id), name),
+    };
+    list.iter().find(|v| &v.name == name)
+}
+
+fn check_variables(m: &Manifest, out: &mut Vec<Issue>) {
+    for (list_at, vars) in variable_lists(m) {
+        let mut names = HashSet::new();
+        for (vi, v) in vars.iter().enumerate() {
+            let at = format!("{list_at}/{vi}");
+            unique(&mut names, "variable", &v.name, format!("{at}/name"), out);
+            check_variable(m, v, &list_at, &at, out);
+        }
+    }
+}
+
+fn check_variable(m: &Manifest, v: &Variable, list_at: &str, at: &str, out: &mut Vec<Issue>) {
+    let name = v.name.as_str();
+    let sources: Vec<&str> =
+        [("generate", v.generate.is_some()), ("from", v.from.is_some()), ("sameAs", v.same_as.is_some())]
+            .into_iter()
+            .filter(|(_, set)| *set)
+            .map(|(k, _)| k)
+            .collect();
+    if sources.len() > 1 {
+        out.push(Issue::new(
+            at,
+            format!("variable {name} sets {}; a variable has at most one source", sources.join(" and ")),
+        ));
+    }
+    if v.default.is_some() && !sources.is_empty() {
+        out.push(Issue::new(
+            format!("{at}/default"),
+            format!("variable {name} takes its value from {}; it cannot also have a default", sources[0]),
+        ));
+    }
+    let secret = v.is_secret();
+    if secret && v.default.is_some() {
+        out.push(Issue::new(
+            format!("{at}/default"),
+            format!(
+                "variable {name} is secret (the default) and cannot have a default value: a value in zarpa.json is \
+                 published with the code. Set \"secret\": false for a public setting, or set the value with zarpa env set {name}"
+            ),
+        ));
+    }
+    if v.default.as_deref().is_some_and(|d| KEY_PREFIXES.iter().any(|k| d.starts_with(k))) {
+        out.push(Issue::new(format!("{at}/default"), format!("the default of {name} looks like a real key")));
+    }
+    if is_zarpa_name(name) && v.from.is_none() {
+        out.push(Issue::new(
+            format!("{at}/name"),
+            format!(
+                "{name} uses the ZARPA_ / NEXT_PUBLIC_ZARPA_ prefix, which belongs to zarpa; pick another name, \
+                 or take the value Zarpa knows with \"from\""
+            ),
+        ));
+    }
+    match public_prefix(name) {
+        Some(prefix) if secret => out.push(Issue::new(
+            at,
+            format!(
+                "variable {name} is secret (the default), but {prefix} values are sent to the browser at build time; \
+                 drop the prefix, or set \"secret\": false if the value is public"
+            ),
+        )),
+        Some(prefix) => {
+            let rest = &name[prefix.len()..];
+            let clearly_public = rest.contains("PUBLISHABLE") || rest.ends_with("PUBLIC_KEY");
+            if !clearly_public && PUBLIC_NEVER_PARTS.iter().any(|p| rest.contains(p)) {
+                out.push(Issue::new(
+                    format!("{at}/name"),
+                    format!("{name} looks like a secret, but {prefix} values are sent to the browser; drop the prefix"),
+                ));
+            }
+        }
+        None if !secret && SECRET_NAME_PARTS.iter().any(|p| name.contains(p)) => out
+            .push(Issue::new(format!("{at}/secret"), format!("{name} looks like a secret; remove \"secret\": false"))),
+        None => {}
+    }
+    if !secret && (v.generate.is_some() || v.from == Some(Builtin::ServerKey)) {
+        let what = if v.generate.is_some() { "a generated value" } else { "the server key" };
+        out.push(Issue::new(
+            format!("{at}/secret"),
+            format!("variable {name} holds {what}, which is always secret; remove \"secret\": false"),
+        ));
+    }
+    if let Some(raw) = &v.same_as {
+        check_same_as(m, v, raw, list_at, at, out);
+    }
+}
+
+/// `sameAs` names a declared variable that holds its own value (one hop,
+/// so no chain or cycle), is not the variable itself, and is as secret.
+fn check_same_as(m: &Manifest, v: &Variable, raw: &str, list_at: &str, at: &str, out: &mut Vec<Issue>) {
+    let at = format!("{at}/sameAs");
+    let Some(r) = VarRef::parse(raw) else {
+        out.push(Issue::new(at, format!("sameAs \"{raw}\" must be site:NAME or function:<id>:NAME")));
+        return;
+    };
+    let Some(target) = resolve_ref(m, &r) else {
+        let hint = match &r {
+            VarRef::Site(_) if m.site.is_none() => " (there is no site)".to_string(),
+            VarRef::Function { id, .. } if !m.functions.iter().any(|f| &f.id == id) => {
+                format!(" (there is no function \"{id}\")")
+            }
+            _ => String::new(),
+        };
+        out.push(Issue::new(at, format!("sameAs \"{r}\" does not name a declared variable{hint}")));
+        return;
+    };
+    let own = match &r {
+        VarRef::Site(_) => list_at == "/site/variables",
+        VarRef::Function { id, .. } => m
+            .functions
+            .iter()
+            .position(|f| &f.id == id)
+            .is_some_and(|fi| list_at == format!("/functions/{fi}/variables")),
+    };
+    if own && target.name == v.name {
+        out.push(Issue::new(at, format!("variable {} cannot be sameAs itself", v.name)));
+    } else if target.same_as.is_some() {
+        out.push(Issue::new(
+            at,
+            format!(
+                "sameAs \"{r}\" names a variable that is itself sameAs another; point to the one holding the value"
+            ),
+        ));
+    } else if target.is_secret() != v.is_secret() {
+        out.push(Issue::new(
+            at,
+            format!("variable {} and \"{r}\" share one value, so both must be secret or both public", v.name),
+        ));
+    }
+}
+
+fn check_function_scopes(m: &Manifest, out: &mut Vec<Issue>) {
+    for (fi, f) in m.functions.iter().enumerate() {
+        for (si, scope) in f.scopes.iter().flatten().enumerate() {
+            if !FUNCTION_SCOPES.contains(&scope.as_str()) {
+                out.push(Issue::new(
+                    format!("/functions/{fi}/scopes/{si}"),
+                    format!("\"{scope}\" is not a project key scope Zarpa supports"),
+                ));
+            }
+        }
+    }
+}
+
+static ROOM_PERMISSION_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r#"^(read|update)\("{}"\)$"#, *ROLE)).expect("room permission regex"));
+
+fn check_rooms(m: &Manifest, out: &mut Vec<Issue>) {
+    let mut ids = HashSet::new();
+    for (ri, r) in m.rooms.iter().enumerate() {
+        let at = format!("/rooms/{ri}");
+        // Room ids are case-sensitive in the engine.
+        if !ids.insert(r.id.as_str()) {
+            out.push(Issue::new(format!("{at}/id"), format!("duplicate room rule \"{}\"", r.id)));
+        }
+        if r.id == "ws" {
+            out.push(Issue::new(format!("{at}/id"), "\"ws\" is reserved (the rooms WebSocket)"));
+        }
+        for (pi, p) in r.permissions.iter().enumerate() {
+            if !ROOM_PERMISSION_RE.is_match(p) {
+                out.push(Issue::new(
+                    format!("{at}/permissions/{pi}"),
+                    format!(
+                        "invalid room permission {p}; a room rule takes only read(\"role\") (join, receive) and \
+                         update(\"role\") (send, shared state)"
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+static HOSTNAME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+        .expect("hostname regex")
+});
+
+fn check_platforms(m: &Manifest, out: &mut Vec<Issue>) {
+    let mut seen = HashSet::new();
+    for (pi, p) in m.platforms.iter().enumerate() {
+        let at = format!("/platforms/{pi}");
+        let kind = p.kind.as_str();
+        let (needs, refuses) = match p.kind {
+            k if k.is_web() => (Some("hostname"), Some("key")),
+            PlatformType::Android | PlatformType::Ios => (Some("key"), Some("hostname")),
+            _ => (None, None),
+        };
+        let has = |f: &str| if f == "hostname" { p.hostname.is_some() } else { p.key.is_some() };
+        if let Some(f) = needs.filter(|f| !has(f)) {
+            out.push(Issue::new(&at, format!("a {kind} platform needs \"{f}\"")));
+        }
+        if let Some(f) = refuses.filter(|f| has(f)) {
+            out.push(Issue::new(format!("{at}/{f}"), format!("a {kind} platform has no \"{f}\"")));
+        }
+        if let Some(h) = &p.hostname
+            && !(HOSTNAME_RE.is_match(h) || h.parse::<std::net::IpAddr>().is_ok())
+        {
+            out.push(Issue::new(
+                format!("{at}/hostname"),
+                format!("hostname \"{h}\" must be a host such as shop.example.com or *.example.com, without scheme, port or path"),
+            ));
+        }
+        let ident = p.hostname.as_deref().or(p.key.as_deref()).unwrap_or("").to_ascii_lowercase();
+        if !ident.is_empty() && !seen.insert((kind, ident.clone())) {
+            out.push(Issue::new(at, format!("duplicate {kind} platform \"{ident}\"")));
         }
     }
 }
