@@ -63,6 +63,7 @@ fn value_of(r: &vars::Resolution, t: &Target, name: &str) -> String {
     match &r.to_set.iter().find(|s| &s.target == t && s.name == name).unwrap().value {
         VarValue::Now(s) => s.expose().to_string(),
         VarValue::SiteUrl => "<site url>".into(),
+        VarValue::Deferred(b) => format!("<made when written: {}>", b.as_str()),
     }
 }
 
@@ -96,9 +97,10 @@ fn from_endpoint_project_server_key_resolved() {
     let mut fake = Fake::default();
     let r = vars::resolve(&full(), &empty_engine(), &mut fake).unwrap();
     assert_eq!(value_of(&r, &site(), "NEXT_PUBLIC_ZARPA_ENDPOINT"), "https://api.example.com/v1");
-    assert_eq!(value_of(&r, &site(), "SERVER_API_KEY"), "zk_minted1");
+    // A server key is minted only when it is written, never during resolution.
+    assert_eq!(value_of(&r, &site(), "SERVER_API_KEY"), "<made when written: serverKey>");
     assert!(r.to_set.iter().find(|s| s.name == "SERVER_API_KEY").unwrap().secret);
-    assert_eq!(fake.minted, 1);
+    assert_eq!(fake.minted, 0);
     // Present: the secret key is never minted again; a public value in step is left alone.
     let mut engine = empty_engine();
     engine.get_mut(&site()).unwrap().extend([
@@ -120,16 +122,34 @@ fn from_endpoint_project_server_key_resolved() {
 fn same_as_shares_one_value_between_site_and_function() {
     let r = vars::resolve(&full(), &empty_engine(), &mut Fake::default()).unwrap();
     assert_eq!(value_of(&r, &site(), "DIGEST_SECRET"), value_of(&r, &digest(), "DIGEST_SECRET"));
-    // Only the site has it (secret, unreadable): the group gets a new shared value, and says so.
+}
+
+#[test]
+fn a_group_that_gains_a_member_never_regenerates_the_value() {
+    // The site's generated secret exists; the function joined the group
+    // later. The site's value is never touched; the new member is missing.
     let mut engine = empty_engine();
     engine.get_mut(&site()).unwrap().push(ev("DIGEST_SECRET", true, None));
     let r = vars::resolve(&full(), &engine, &mut Fake::default()).unwrap();
-    assert_eq!(value_of(&r, &site(), "DIGEST_SECRET"), value_of(&r, &digest(), "DIGEST_SECRET"));
-    assert!(r.notes.iter().any(|n| n.contains("DIGEST_SECRET")), "{:?}", r.notes);
-    // A function that does not exist yet is left for later.
+    assert!(!r.to_set.iter().any(|s| s.name == "DIGEST_SECRET"), "{:?}", r.to_set);
+    assert!(r.missing.contains(&(digest(), "DIGEST_SECRET".to_string())), "{:?}", r.missing);
+    assert!(r.notes.iter().any(|n| n.contains("zarpa env set DIGEST_SECRET")), "{:?}", r.notes);
+}
+
+#[test]
+fn partial_deploys_cannot_split_a_new_group() {
+    // The function does not exist yet: nothing is generated for the site
+    // alone (the two would end up with different values).
     let engine = EngineVars::from([(site(), vec![])]);
     let r = vars::resolve(&full(), &engine, &mut Fake::default()).unwrap();
-    assert!(!r.to_set.iter().any(|s| s.target == digest()));
+    assert!(!r.to_set.iter().any(|s| s.name == "DIGEST_SECRET"));
+    assert!(r.missing.contains(&(site(), "DIGEST_SECRET".to_string())));
+    assert!(r.notes.iter().any(|n| n.contains("deploy them together")), "{:?}", r.notes);
+    // Both exist (only one is being deployed): one value, written to both now.
+    let r = vars::resolve(&full(), &empty_engine(), &mut Fake::default()).unwrap();
+    let both: Vec<&vars::ToSet> = r.to_set.iter().filter(|s| s.name == "DIGEST_SECRET").collect();
+    assert_eq!(both.len(), 2);
+    assert_eq!(value_of(&r, &site(), "DIGEST_SECRET"), value_of(&r, &digest(), "DIGEST_SECRET"));
 }
 
 // ---- zarpa env ---------------------------------------------------------------

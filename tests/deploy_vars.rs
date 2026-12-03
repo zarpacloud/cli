@@ -456,3 +456,109 @@ fn platform_non_loopback_reports_approval() {
         "{out}"
     );
 }
+
+/// Site `web` and function `digest` share `SHARED_SECRET` (generated on the site).
+fn shared_group() -> Value {
+    json!({"schemaVersion": 2,
+        "site": {"id": "web", "name": "Web", "framework": "vite",
+                 "variables": [{"name": "SHARED_SECRET", "generate": "hex32"}]},
+        "functions": [{"id": "digest", "name": "Digest", "path": "fn/digest", "runtime": "node-22", "entrypoint": "index.js",
+                       "execute": ["users"], "variables": [{"name": "SHARED_SECRET", "sameAs": "site:SHARED_SECRET"}]}]})
+}
+
+fn mock_function_exists(server: &MockServer, vars: Value) {
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/digest");
+        then.status(200).json_body(json!({"$id": "digest", "deploymentId": "d1"}));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/digest/variables");
+        then.status(200).json_body(json!({"total": vars.as_array().unwrap().len(), "variables": vars}));
+    });
+}
+
+#[test]
+fn a_new_member_never_rotates_the_existing_site_secret() {
+    let server = engine();
+    mock_site(&server, json!([{"$id": "s1", "key": "SHARED_SECRET", "value": "", "secret": true}]));
+    mock_function_exists(&server, json!([]));
+    let writes = server.mock(|when, then| {
+        when.is_true(|r| r.method_str() != "GET" && r.uri().path().contains("/variables"));
+        then.status(500);
+    });
+    let run = linked(&server, &shared_group());
+    run.write("index.html", "<h1>hi</h1>");
+    let (code, out, err) = run.deploy(&server, DeployArgs { site: true, ..DeployArgs::default() });
+    // The site's own variable is set: the site deploys; nothing is rewritten.
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert_eq!(writes.calls(), 0, "the site's secret is never regenerated");
+    run.write("fn/digest/index.js", "export default 1");
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/runtimes");
+        then.status(200).json_body(json!({"total": 1, "runtimes": [{"$id": "node-22"}]}));
+    });
+    let (code, _, err) = run.deploy(&server, DeployArgs { functions: true, ..DeployArgs::default() });
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("SHARED_SECRET (function digest)") && err.contains("zarpa env set SHARED_SECRET"), "{err}");
+    assert_eq!(writes.calls(), 0);
+}
+
+#[test]
+fn a_new_shared_value_reaches_every_member_in_one_run() {
+    let server = engine();
+    let upload = mock_site(&server, json!([]));
+    mock_function_exists(&server, json!([]));
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let set = server.mock(|when, then| {
+        when.method(POST).is_true(|r| r.uri().path().ends_with("/variables")).is_true(recorder(&bodies));
+        then.status(201).json_body(json!({"$id": "v"}));
+    });
+    let run = linked(&server, &shared_group());
+    run.write("index.html", "<h1>hi</h1>");
+    // Only the site is deployed; the function exists, so it gets the same value now.
+    let (code, out, err) = run.deploy(&server, DeployArgs { site: true, ..DeployArgs::default() });
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    upload.assert();
+    assert_eq!(set.calls(), 2);
+    let values: Vec<String> = bodies
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|b| serde_json::from_str::<Value>(b).unwrap()["value"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(values[0], values[1]);
+    assert!(out.contains("function digest variable SHARED_SECRET: set"), "{out}");
+}
+
+#[test]
+fn a_server_key_is_minted_only_when_written() {
+    let server = engine();
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/runtimes");
+        then.status(200).json_body(json!({"total": 1, "runtimes": [{"$id": "node-22"}]}));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/admin");
+        then.status(404).json_body(json!({"type": "function_not_found"}));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/functions");
+        then.status(202).json_body(
+            json!({"message": "needs approval", "code": 202, "type": "approval_required", "approvalId": "apr_k"}),
+        );
+    });
+    let mint = server.mock(|when, then| {
+        when.method(POST).path("/v1/zarpa/console/projects/shop/keys");
+        then.status(201).json_body(json!({"secret": "zk_minted"}));
+    });
+    let m = json!({"schemaVersion": 2, "serverKey": {"scopes": ["documents.read"]},
+        "functions": [{"id": "admin", "name": "Admin", "path": "fn/admin", "runtime": "node-22", "entrypoint": "index.js",
+                       "execute": ["users"], "scopes": ["users.read"],
+                       "variables": [{"name": "SERVER_KEY", "from": "serverKey"}]}]});
+    let run = linked(&server, &m);
+    run.write("fn/admin/index.js", "export default 1");
+    let (code, out, err) = run.deploy(&server, DeployArgs { functions: true, ..DeployArgs::default() });
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("approval apr_k"), "{out}");
+    assert_eq!(mint.calls(), 0, "the function waits for approval: no key is minted and lost");
+}

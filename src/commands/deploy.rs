@@ -136,15 +136,40 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     let site_plan = if args.site { Some(site::prepare(&api, &m, &args.dir, args.prebuilt.as_deref())?) } else { None };
     // Every declared variable is checked before anything is written.
     let resolution = resolve_vars(&api, &console, &m, &project, args, out)?;
+    let mut known = DeployKnown { api: &api, console: &console, m: &m, project: &project, made: Default::default() };
     if args.schema {
         deploy_schema(&api, &console, &m, &project, &args.dir, env_locale, out)?;
         apply_rooms_and_platforms(&api, &console, &m, &project, out).map_err(|e| runtime_chain(&e))?;
     }
+    // A new shared value reaches the members not being deployed now (they
+    // exist) in this same run, so a group never ends up split.
+    let deployed = |t: &crate::vars::Target| match t {
+        crate::vars::Target::Site(_) => args.site,
+        crate::vars::Target::Function(_) => args.functions,
+    };
+    let mut others: Vec<crate::vars::Target> = Vec::new();
+    for s in resolution.to_set.iter().filter(|s| !deployed(&s.target)) {
+        if !others.contains(&s.target) {
+            others.push(s.target.clone());
+        }
+    }
+    for t in &others {
+        let url = match t {
+            crate::vars::Target::Site(_) => {
+                let path = t.path().map_err(runtime)?;
+                let cur =
+                    api.get_opt(path.trim_end_matches("/variables")).map_err(|e| hosting::engine(&t.label(), &e))?;
+                cur.map(|c| hosting::with_engine_port(hosting::s(&c, "url"), api.endpoint()))
+            }
+            crate::vars::Target::Function(_) => None,
+        };
+        write_vars(&api, &resolution.to_set, t, url.as_deref(), &mut known, out)?;
+    }
     if let Some(fns) = fns {
-        functions::deploy(&api, &endpoint, &project, fns, &resolution.to_set, args.wait, out)?;
+        functions::deploy(&api, &project, fns, &resolution.to_set, &mut known, args.wait, out)?;
     }
     if let Some(p) = site_plan {
-        site::deploy(&api, p, &resolution.to_set, args.preview, args.wait, out)?;
+        site::deploy(&api, p, &resolution.to_set, &mut known, args.preview, args.wait, out)?;
     }
     Ok(exit::OK)
 }
@@ -155,13 +180,18 @@ struct DeployKnown<'a> {
     console: &'a ConsoleApi,
     m: &'a Manifest,
     project: &'a str,
+    /// Values made in this run (one minted key for a whole group).
+    made: std::collections::HashMap<crate::manifest::Builtin, Secret>,
 }
 
 impl crate::vars::Known for DeployKnown<'_> {
     fn value(&mut self, b: crate::manifest::Builtin) -> anyhow::Result<crate::vars::VarValue> {
         use crate::manifest::Builtin;
         use crate::vars::VarValue;
-        Ok(match b {
+        if let Some(v) = self.made.get(&b) {
+            return Ok(VarValue::Now(v.clone()));
+        }
+        let made = match b {
             Builtin::Endpoint => VarValue::Now(Secret::new(self.api.endpoint().v1())),
             Builtin::ProjectId => VarValue::Now(Secret::new(self.project)),
             Builtin::SiteUrl => VarValue::SiteUrl,
@@ -188,7 +218,11 @@ impl crate::vars::Known for DeployKnown<'_> {
                 )?;
                 VarValue::Now(key)
             }
-        })
+        };
+        if let (VarValue::Now(v), Builtin::ServerKey | Builtin::ClientKey) = (&made, b) {
+            self.made.insert(b, v.clone());
+        }
+        Ok(made)
     }
 }
 
@@ -227,17 +261,20 @@ fn resolve_vars(
             None => {}
         }
     }
-    let mut known = DeployKnown { api, console, m, project };
+    let mut known = DeployKnown { api, console, m, project, made: Default::default() };
     let mut r = vars::resolve(m, &engine, &mut known).map_err(|e| runtime_chain(&e))?;
-    // Only the targets being deployed are written now.
+    // Only what blocks the targets being deployed stops this run.
     let deployed = |t: &Target| match t {
         Target::Site(_) => args.site,
         Target::Function(_) => args.functions,
     };
-    r.to_set.retain(|s| deployed(&s.target));
     r.missing.retain(|(t, _)| deployed(t));
     if !r.missing.is_empty() {
-        return Err(Failure(exit::USAGE, vars::missing_message(&r.missing)));
+        let mut msg = vars::missing_message(&r.missing);
+        for n in &r.notes {
+            msg.push_str(&format!("\nnote: {n}"));
+        }
+        return Err(Failure(exit::USAGE, msg));
     }
     for n in &r.notes {
         writeln!(out, "note: {}", crate::term::line(n)).map_err(runtime)?;
@@ -251,11 +288,12 @@ pub(crate) fn write_vars(
     vars: &[crate::vars::ToSet],
     target: &crate::vars::Target,
     site_url: Option<&str>,
+    known: &mut dyn crate::vars::Known,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     for v in vars.iter().filter(|v| &v.target == target) {
         let what = format!("{} variable {}", target.label(), v.name);
-        match crate::vars::write(api, v, site_url).map_err(|e| hosting::engine(&what, &e))? {
+        match crate::vars::write(api, v, site_url, Some(&mut *known)).map_err(|e| hosting::engine(&what, &e))? {
             crate::vars::Written::Set => writeln!(out, "{what}: set").map_err(runtime)?,
             crate::vars::Written::Unchanged => {}
             crate::vars::Written::Approval(id) => {

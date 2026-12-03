@@ -77,6 +77,8 @@ pub enum VarValue {
     Now(Secret),
     /// The site's URL, known once the site exists.
     SiteUrl,
+    /// Made when written (a minted server key, a publishable key).
+    Deferred(Builtin),
 }
 
 /// One variable to write on the engine.
@@ -163,14 +165,29 @@ pub fn generate(g: Gen) -> Secret {
     })
 }
 
-/// See the module docs.
+/// A declared variable with its target.
+type Member<'a> = (Target, &'a Variable);
+
+/// Builtins whose value is made by a write on the engine (a minted server
+/// key, a created publishable key): produced only when a variable is
+/// actually written, so nothing is minted and then lost.
+fn deferred(b: Builtin) -> bool {
+    matches!(b, Builtin::ServerKey | Builtin::ClientKey)
+}
+
+/// See the module docs. `engine` holds the targets that exist (or are
+/// being deployed now); a declared target missing from it does not exist
+/// yet.
 pub fn resolve(m: &Manifest, engine: &EngineVars, known: &mut dyn Known) -> anyhow::Result<Resolution> {
     let mut r = Resolution::default();
     let find = |t: &Target, name: &str| engine.get(t).and_then(|vs| vs.iter().find(|e| e.key == name));
     for group in groups(m) {
-        // Members on targets that do not exist yet are left for later.
-        let members: Vec<(Target, &Variable)> = group.into_iter().filter(|(t, _)| engine.contains_key(t)).collect();
-        let Some((_, root)) = members.first().cloned() else { continue };
+        let Some((_, root)) = group.first().cloned() else { continue };
+        let (members, absent): (Vec<Member>, Vec<Member>) =
+            group.into_iter().partition(|(t, _)| engine.contains_key(t));
+        if members.is_empty() {
+            continue;
+        }
         let missing: Vec<&(Target, &Variable)> = members.iter().filter(|(t, v)| find(t, &v.name).is_none()).collect();
         let set = |r: &mut Resolution, t: &Target, v: &Variable, value: VarValue| {
             r.to_set.push(ToSet {
@@ -182,9 +199,18 @@ pub fn resolve(m: &Manifest, engine: &EngineVars, known: &mut dyn Known) -> anyh
                 current: find(t, &v.name).and_then(|e| e.value.clone()),
             });
         };
+        let label = |list: &[&(Target, &Variable)]| {
+            list.iter().map(|(t, v)| format!("{} ({})", v.name, t.label())).collect::<Vec<_>>().join(", ")
+        };
         if let Some(b) = root.from {
-            // Non-secret values Zarpa knows are kept in step; secrets are
-            // only filled in.
+            // Values Zarpa knows: public ones are kept in step; secrets and
+            // values made by a write are only filled in.
+            if deferred(b) {
+                for (t, v) in &missing {
+                    set(&mut r, t, v, VarValue::Deferred(b));
+                }
+                continue;
+            }
             let value = if missing.is_empty() && root.is_secret() { None } else { Some(known.value(b)?) };
             for (t, v) in &members {
                 let Some(value) = &value else { break };
@@ -193,6 +219,7 @@ pub fn resolve(m: &Manifest, engine: &EngineVars, known: &mut dyn Known) -> anyh
                     (None, _) => true,
                     (Some(e), VarValue::Now(s)) => !v.is_secret() && e.value.as_deref() != Some(s.expose()),
                     (Some(_), VarValue::SiteUrl) => !v.is_secret(),
+                    (Some(_), VarValue::Deferred(_)) => false,
                 };
                 if stale {
                     set(&mut r, t, v, value.clone());
@@ -204,18 +231,39 @@ pub fn resolve(m: &Manifest, engine: &EngineVars, known: &mut dyn Known) -> anyh
             continue;
         }
         if let Some(g) = root.generate {
-            // One value for the whole group. A group that already has one
-            // somewhere cannot copy it (it is secret): every member gets a
-            // new one, and the person is told.
-            let partial = missing.len() < members.len();
-            let value = VarValue::Now(generate(g));
-            let targets: Vec<&(Target, &Variable)> = if partial { members.iter().collect() } else { missing.clone() };
-            for (t, v) in targets {
-                set(&mut r, t, v, value.clone());
+            let required: Vec<&(Target, &Variable)> =
+                missing.iter().copied().filter(|(_, v)| v.is_required()).collect();
+            if missing.len() < members.len() {
+                // The group has a value already: never generate another
+                // (that would overwrite a secret apps rely on). The new
+                // members are missing until the person sets one value for
+                // every member.
+                r.missing.extend(required.iter().map(|(t, v)| (t.clone(), v.name.clone())));
+                r.notes.push(format!(
+                    "{} share a generated value that is already set elsewhere and cannot be read back; run zarpa env \
+                     set {} to give all of them one new value (apps using the old one must accept the change)",
+                    label(&missing),
+                    root.name
+                ));
+                continue;
             }
-            if partial {
-                let names: Vec<String> = members.iter().map(|(t, v)| format!("{} ({})", v.name, t.label())).collect();
-                r.notes.push(format!("generated a new shared value for {}: one of them had none", names.join(", ")));
+            if !absent.is_empty() {
+                // A member's site or function does not exist yet: one value
+                // for all of them needs them deployed together.
+                r.missing.extend(required.iter().map(|(t, v)| (t.clone(), v.name.clone())));
+                let others: Vec<String> = absent.iter().map(|(t, _)| t.label()).collect();
+                r.notes.push(format!(
+                    "{} shares one generated value with {}, which does not exist yet: deploy them together \
+                     (zarpa deploy --site --functions) so every member gets the same value",
+                    root.name,
+                    others.join(", ")
+                ));
+                continue;
+            }
+            // A new group: one value, written to every member in this run.
+            let value = VarValue::Now(generate(g));
+            for (t, v) in &members {
+                set(&mut r, t, v, value.clone());
             }
             continue;
         }
@@ -276,11 +324,27 @@ pub enum Written {
     Approval(String),
 }
 
-/// Writes one variable (`site_url` resolves [`VarValue::SiteUrl`]).
-pub fn write(api: &ProjectApi, s: &ToSet, site_url: Option<&str>) -> Result<Written, ApiError> {
+/// Writes one variable (`site_url` resolves [`VarValue::SiteUrl`];
+/// `known` makes a [`VarValue::Deferred`] value now).
+pub fn write(
+    api: &ProjectApi,
+    s: &ToSet,
+    site_url: Option<&str>,
+    known: Option<&mut dyn Known>,
+) -> Result<Written, ApiError> {
     let value = match &s.value {
         VarValue::Now(v) => v.expose().to_string(),
         VarValue::SiteUrl => site_url.unwrap_or("").to_string(),
+        VarValue::Deferred(b) => {
+            let made = known
+                .ok_or_else(|| ApiError::local("argument_invalid", "no source for this value"))?
+                .value(*b)
+                .map_err(|e| ApiError::local("value_unavailable", format!("{e:#}")))?;
+            match made {
+                VarValue::Now(v) => v.expose().to_string(),
+                _ => return Err(ApiError::local("value_unavailable", "the value could not be made")),
+            }
+        }
     };
     if s.existing_id.is_some() && s.current.as_deref() == Some(value.as_str()) {
         return Ok(Written::Unchanged);

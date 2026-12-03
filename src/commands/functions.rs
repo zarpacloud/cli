@@ -8,7 +8,6 @@
 use super::hosting::{self, Packed, Wait, s};
 use super::{Failure, runtime, usage};
 use crate::console::seg;
-use crate::endpoint::Endpoint;
 use crate::exit;
 use crate::manifest::{Function, Manifest};
 use crate::project::{Method, ProjectApi};
@@ -129,14 +128,15 @@ pub(crate) fn upsert(api: &ProjectApi, f: &Function, path: &str) -> Result<Upser
 /// failure.
 pub(crate) fn deploy(
     api: &ProjectApi,
-    endpoint: &Endpoint,
     project: &str,
     prepared: Vec<Prepared>,
     vars: &[crate::vars::ToSet],
+    known: &mut dyn crate::vars::Known,
     wait: Wait,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     let io = |e: std::io::Error| runtime(e);
+    let endpoint = api.endpoint();
     for Prepared { f, packed } in prepared {
         let what = format!("function {}", f.id);
         let path = format!("/functions/{}", seg(&f.id).map_err(runtime)?);
@@ -156,7 +156,7 @@ pub(crate) fn deploy(
         };
         writeln!(out, "{what}: {done}").map_err(io)?;
         let target = crate::vars::Target::Function(f.id.clone());
-        super::deploy::write_vars(api, vars, &target, None, out)?;
+        super::deploy::write_vars(api, vars, &target, None, &mut *known, out)?;
         hosting::print_skipped(&what, &packed, out)?;
         let mut fields = vec![("entrypoint", f.entrypoint.clone()), ("activate", "true".to_string())];
         if let Some(c) = &f.commands {

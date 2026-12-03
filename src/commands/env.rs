@@ -156,7 +156,7 @@ fn env_cmd(
                     existing_id: existing.map(|e| e.id),
                     current: None,
                 };
-                let w = vars::write(&api, &s, None).map_err(|e| super::hosting::engine(&t.label(), &e))?;
+                let w = vars::write(&api, &s, None, None).map_err(|e| super::hosting::engine(&t.label(), &e))?;
                 done.push(json!({
                     "target": t.label(),
                     "secret": s.secret,

@@ -196,6 +196,7 @@ pub(crate) fn deploy(
     api: &ProjectApi,
     p: Prepared,
     vars: &[crate::vars::ToSet],
+    known: &mut dyn crate::vars::Known,
     preview: bool,
     wait: Wait,
     out: &mut dyn Write,
@@ -209,7 +210,7 @@ pub(crate) fn deploy(
     if vars.iter().any(|v| v.target == target) {
         let cur = api.get_opt(&path).map_err(|e| hosting::engine(&what, &e))?.unwrap_or_default();
         let url = hosting::with_engine_port(s(&cur, "url"), api.endpoint());
-        super::deploy::write_vars(api, vars, &target, Some(&url), out)?;
+        super::deploy::write_vars(api, vars, &target, Some(&url), known, out)?;
     }
     hosting::print_skipped(&what, &p.packed, out)?;
     let mut fields = p.fields.clone();
