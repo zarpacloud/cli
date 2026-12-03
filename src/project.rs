@@ -201,6 +201,63 @@ impl ProjectApi {
     /// naming the upload with `x-appwrite-id`. Returns the engine's answer
     /// to the last chunk (the deployment).
     pub fn upload(&self, path: &str, fields: &[(&str, String)], archive: &[u8]) -> Result<Value, ApiError> {
+        self.upload_part(path, fields, ("code", "code.tar.gz", "application/gzip"), archive)
+    }
+
+    /// Uploads a storage file keeping its id (`POST …/files` multipart,
+    /// chunked above 5 MiB like the SDKs). `409` counts as already there.
+    pub fn upload_file(
+        &self,
+        bucket: &str,
+        file_id: &str,
+        name: &str,
+        bytes: &[u8],
+        permissions: &[String],
+    ) -> Result<Created, ApiError> {
+        let mut fields = vec![("fileId", file_id.to_string())];
+        fields.extend(permissions.iter().map(|p| ("permissions[]", p.clone())));
+        let path = format!("/storage/buckets/{}/files", seg(bucket)?);
+        let file_name = if name.is_empty() { file_id } else { name };
+        match self.upload_part(&path, &fields, ("file", file_name, "application/octet-stream"), bytes) {
+            Ok(_) => Ok(Created::New),
+            Err(e) if e.already_exists() => Ok(Created::Existed),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// One page of a list route: at most `limit` items after `after`
+    /// (`cursorAfter`), from the answer's `field` list.
+    pub fn page(&self, path: &str, field: &str, after: Option<&str>, limit: usize) -> Result<Vec<Value>, ApiError> {
+        let mut query = vec![("queries[]", json!({"method": "limit", "values": [limit]}).to_string())];
+        if let Some(id) = after {
+            query.push(("queries[]", json!({"method": "cursorAfter", "values": [id]}).to_string()));
+        }
+        let v = http::json(self.send(Method::GET, path, &query, None)?)?;
+        v.get(field)
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or_else(|| ApiError::unexpected(format!("{path}: the answer has no \"{field}\" list")))
+    }
+
+    /// The `total` a list route reports (for a dry run).
+    pub fn total(&self, path: &str) -> Result<u64, ApiError> {
+        let query = [("queries[]", json!({"method": "limit", "values": [1]}).to_string())];
+        let v = http::json(self.send(Method::GET, path, &query, None)?)?;
+        Ok(v.get("total").and_then(Value::as_u64).unwrap_or(0))
+    }
+
+    /// A create call that tolerates an earlier run (`409 *_already_exists`).
+    pub fn create_at(&self, path: &str, body: &Value) -> Result<Created, ApiError> {
+        self.create(path, body)
+    }
+
+    fn upload_part(
+        &self,
+        path: &str,
+        fields: &[(&str, String)],
+        (part_name, file_name, mime): (&str, &str, &str),
+        archive: &[u8],
+    ) -> Result<Value, ApiError> {
         let total = archive.len();
         let chunks = total.div_ceil(UPLOAD_CHUNK).max(1);
         let mut upload_id: Option<String> = None;
@@ -215,8 +272,8 @@ impl ProjectApi {
                     form = form.text(k.to_string(), v.clone());
                 }
                 let code = reqwest::blocking::multipart::Part::bytes(part.to_vec())
-                    .file_name("code.tar.gz")
-                    .mime_str("application/gzip")
+                    .file_name(file_name.to_string())
+                    .mime_str(mime)
                     .map_err(|e| ApiError::local("argument_invalid", e.to_string()))?;
                 let mut rb = self
                     .http
@@ -227,7 +284,7 @@ impl ProjectApi {
                     .header("X-Appwrite-Key", key.expose())
                     .header("X-SDK-Language", "cli")
                     .header(reqwest::header::ACCEPT, "application/json")
-                    .multipart(form.part("code", code));
+                    .multipart(form.part(part_name.to_string(), code));
                 if chunks > 1 {
                     rb = rb.header(reqwest::header::CONTENT_RANGE, format!("bytes {start}-{}/{total}", end - 1));
                 }
@@ -285,7 +342,7 @@ impl ProjectApi {
 
     /// Every item of a list route, page by page (`limit` + `cursorAfter` on
     /// `id_field`), until a page comes back empty or `total` is reached.
-    fn list_all(&self, path: &str, field: &str, id_field: &str) -> Result<Vec<Value>, ApiError> {
+    pub fn list_all(&self, path: &str, field: &str, id_field: &str) -> Result<Vec<Value>, ApiError> {
         let mut out: Vec<Value> = Vec::new();
         for _ in 0..MAX_PAGES {
             let mut query = vec![("queries[]", json!({"method": "limit", "values": [PAGE]}).to_string())];

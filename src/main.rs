@@ -108,6 +108,11 @@ enum Command {
         #[command(subcommand)]
         action: DbCommand,
     },
+    /// Move a project from another backend into this folder's Zarpa project.
+    Import {
+        #[command(subcommand)]
+        source: ImportCommand,
+    },
     /// Functions: download a deployment's code.
     Fn {
         #[command(subcommand)]
@@ -296,6 +301,44 @@ enum RestoreCommand {
         yes: bool,
         #[command(flatten)]
         target: DbTarget,
+    },
+}
+
+#[derive(Subcommand)]
+enum ImportCommand {
+    /// From Appwrite (Cloud or self-hosted): schema, users with password hashes, teams, documents,
+    /// files and code. The source key comes from APPWRITE_API_KEY, a hidden prompt or stdin.
+    Appwrite {
+        /// The Appwrite endpoint, e.g. https://cloud.appwrite.io/v1.
+        #[arg(long)]
+        endpoint: String,
+        /// The Appwrite project id.
+        #[arg(long)]
+        project: String,
+        /// Only these parts: schema,users,teams,data,files,code.
+        #[arg(long)]
+        only: Option<String>,
+        /// Continue an import that stopped (nothing is copied twice).
+        #[arg(long)]
+        resume: bool,
+        /// Only report what would be copied.
+        #[arg(long)]
+        dry_run: bool,
+        /// Import after the report without asking.
+        #[arg(long)]
+        yes: bool,
+        /// Refused: a key on the command line stays in shell history.
+        #[arg(long, hide = true)]
+        key: Option<String>,
+        /// Project folder (the target is its linked Zarpa project).
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        /// The Zarpa project to import into (default: this folder's).
+        #[arg(long)]
+        target_project: Option<String>,
+        /// The Zarpa engine (default: the one you trust).
+        #[arg(long)]
+        zarpa_endpoint: Option<String>,
     },
 }
 
@@ -564,6 +607,39 @@ fn main() -> ExitCode {
                 },
             };
             db::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
+        }
+        Command::Import {
+            source:
+                ImportCommand::Appwrite {
+                    endpoint,
+                    project,
+                    only,
+                    resume,
+                    dry_run,
+                    yes,
+                    key,
+                    dir,
+                    target_project,
+                    zarpa_endpoint,
+                },
+        } => {
+            use std::io::IsTerminal;
+            let stdin = std::io::stdin();
+            let args = zarpa_cli::commands::import::ImportArgs {
+                endpoint,
+                project,
+                only,
+                resume,
+                dry_run,
+                yes,
+                dir,
+                target_project,
+                zarpa_endpoint,
+                key_on_argv: key.is_some(),
+                key_env: std::env::var(zarpa_cli::commands::import::KEY_ENV).ok(),
+                tty: stdin.is_terminal(),
+            };
+            zarpa_cli::commands::import::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
         }
         Command::Fn { action: FnCommand::Download { id, deployment, out: dest, archive, dir, project, endpoint } } => {
             let args = zarpa_cli::commands::download::DownloadArgs {

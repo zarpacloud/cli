@@ -64,6 +64,13 @@ impl ProjectFile {
     }
 }
 
+/// Writes `<dir>/.zarpa/<name>` (creating `.zarpa/`), never through a
+/// link, replaced through a fresh temp file.
+pub fn write_zarpa_file(dir: &Path, name: &str, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
+    let zarpa = zarpa_dir(dir)?;
+    replace_file(&zarpa, name, bytes, mode)
+}
+
 /// Creates `<dir>/.zarpa` if needed and returns it; refuses a `.zarpa` that
 /// is a symlink or not a directory (a planted link would steer writes).
 fn zarpa_dir(dir: &Path) -> anyhow::Result<PathBuf> {

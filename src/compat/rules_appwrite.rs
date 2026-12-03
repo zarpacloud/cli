@@ -84,7 +84,7 @@ pub fn apply(pkg: &Pkg, files: &[(String, String)], m: &Matrix, r: &mut Report) 
     }
     let mut steps = vec![
         "Create a Zarpa project and point the SDK at it: the endpoint and project id (and keys) change, the code does not".into(),
-        "Move the schema and data with zarpa import appwrite when it is available, or recreate the collections in zarpa.json".into(),
+        "Move the schema, users (with their password hashes), teams, documents and files with zarpa import appwrite --endpoint <url> --project <id> (it reports first, then copies)".into(),
     ];
     if unsupported > 0 {
         steps.push(format!("Rewrite the {unsupported} call(s) Zarpa does not serve (listed above)"));

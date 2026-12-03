@@ -13,6 +13,7 @@ pub mod fixes;
 pub mod fixhint;
 pub mod git;
 pub mod http;
+pub mod import;
 pub mod interrupt;
 pub mod locale;
 pub mod localscan;

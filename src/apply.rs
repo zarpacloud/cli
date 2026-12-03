@@ -184,7 +184,7 @@ fn not_available(v: &Value) -> Option<String> {
     }
 }
 
-fn remote_collection(raw: &Value) -> anyhow::Result<RemoteCollection> {
+pub fn remote_collection(raw: &Value) -> anyhow::Result<RemoteCollection> {
     let mut c = RemoteCollection {
         name: text(raw, "name")?,
         permissions: strings(raw, "$permissions"),
@@ -264,7 +264,7 @@ fn remote_index(i: &Value) -> Result<Index, String> {
     Ok(Index { key, kind, attributes: strings(i, "attributes"), orders })
 }
 
-fn remote_bucket(raw: &Value) -> anyhow::Result<RemoteBucket> {
+pub fn remote_bucket(raw: &Value) -> anyhow::Result<RemoteBucket> {
     Ok(RemoteBucket {
         name: text(raw, "name")?,
         permissions: strings(raw, "$permissions"),
