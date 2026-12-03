@@ -215,3 +215,55 @@ fn token_self_shapes_and_statuses() {
         assert_eq!(got.ok(), want, "{status}");
     }
 }
+
+#[test]
+fn login_asks_narrow_by_default_and_all_projects_only_explicitly() {
+    let narrow = Request::default().body("h");
+    assert!(narrow.get("allProjects").is_none());
+    assert_eq!(narrow["projectIds"], json!([]));
+    let all = Request { all_projects: true, ..Request::default() };
+    assert_eq!(all.body("h")["allProjects"], true);
+    assert!(Request { project_ids: vec!["p".into()], ..all.clone() }.check().is_err());
+    assert!(Request { new_project: Some("x".into()), ..all }.check().is_err());
+
+    // A folder linked to a project (with the user's proof): the login asks
+    // for that project only.
+    let server = MockServer::start();
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::parse(&server.base_url()).unwrap();
+    zarpa_cli::envfile::ProjectFile {
+        endpoint: endpoint.base().into(),
+        project_id: "shop".into(),
+        org_id: "org_ana".into(),
+        pending: false,
+    }
+    .write(folder.path())
+    .unwrap();
+    zarpa_cli::proof::Proofs::new(&home.path().join("zarpa"))
+        .record("shop", "org_ana", &endpoint, folder.path())
+        .unwrap();
+    let start = server.mock(|when, then| {
+        when.method(POST).path("/v1/zarpa/console/device/code").json_body_includes(r#"{"projectIds": ["shop"]}"#);
+        then.status(200).json_body(fixture("device_code_200.json"));
+    });
+    reply(&server, POST, "/device/token", "device_token_200.json");
+    let a = LoginArgs { dir: folder.path().to_path_buf(), ..args(&server) };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(login::run(&a, env_of(home.path()), &mut out, &mut err), exit::OK, "{}", String::from_utf8_lossy(&err));
+    start.assert();
+    // --all-projects sends the explicit flag.
+    let s2 = MockServer::start();
+    let all_mock = s2.mock(|when, then| {
+        when.method(POST)
+            .path("/v1/zarpa/console/device/code")
+            .json_body_includes(r#"{"allProjects": true, "projectIds": []}"#);
+        then.status(200).json_body(fixture("device_code_200.json"));
+    });
+    reply(&s2, POST, "/device/token", "device_token_200.json");
+    let home2 = tempfile::tempdir().unwrap();
+    let a = LoginArgs { all_projects: true, dir: folder.path().to_path_buf(), ..args(&s2) };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(login::run(&a, env_of(home2.path()), &mut out, &mut err), exit::OK);
+    all_mock.assert();
+}

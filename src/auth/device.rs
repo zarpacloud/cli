@@ -53,8 +53,12 @@ pub enum Intent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub scopes: Vec<String>,
-    /// Empty: the person picks (or allows every project).
+    /// The projects the token may reach. Empty without `all_projects`: a
+    /// narrow request, the person picks projects on the approval page.
     pub project_ids: Vec<String>,
+    /// Every project the member reaches, asked for explicitly
+    /// (`--all-projects`); the engine never reads an empty list as "all".
+    pub all_projects: bool,
     /// `link --new <name>`: a project the approval creates.
     pub new_project: Option<String>,
     pub days: u32,
@@ -68,6 +72,7 @@ impl Default for Request {
         Request {
             scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
             project_ids: Vec::new(),
+            all_projects: false,
             new_project: None,
             days: DEFAULT_DAYS,
             intent: Intent::Login,
@@ -92,6 +97,9 @@ impl Request {
                 return Err(format!("unknown scope {}; use {}", term::line(s), SCOPES.join(", ")));
             }
         }
+        if self.all_projects && (!self.project_ids.is_empty() || self.new_project.is_some()) {
+            return Err("--all-projects cannot be combined with --project or a new project".into());
+        }
         if !(1..=MAX_DAYS).contains(&self.days) {
             return Err(format!("--days must be between 1 and {MAX_DAYS}"));
         }
@@ -109,6 +117,9 @@ impl Request {
             "days": self.days,
             "intent": match self.intent { Intent::Login => "login", Intent::Link => "link" },
         });
+        if self.all_projects {
+            b["allProjects"] = json!(true);
+        }
         if let Some(name) = &self.new_project {
             b["newProject"] = json!({ "name": name });
         }

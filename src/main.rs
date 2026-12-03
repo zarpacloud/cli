@@ -49,9 +49,13 @@ enum Command {
         /// you can lower them when approving).
         #[arg(long, value_delimiter = ',')]
         scopes: Vec<String>,
-        /// Limit the token to this project (repeat for more); default: chosen when approving.
-        #[arg(long = "project")]
+        /// Limit the token to this project (repeat for more). Default: this folder's linked
+        /// project, else the projects you pick when approving.
+        #[arg(long = "project", conflicts_with = "all_projects")]
         projects: Vec<String>,
+        /// Ask for every project you reach (never the default).
+        #[arg(long)]
+        all_projects: bool,
         /// Days the token lives (1-90, default 30).
         #[arg(long)]
         days: Option<u32>,
@@ -228,12 +232,13 @@ fn main() -> ExitCode {
             let mode = if template { Mode::Template } else { Mode::Project };
             validate::run(&path, mode, &mut out, &mut err)
         }
-        Command::Login { endpoint, no_browser, scopes, projects, days, json } => login::run(
+        Command::Login { endpoint, no_browser, scopes, projects, all_projects, days, json } => login::run(
             &login::LoginArgs {
                 endpoint,
                 no_browser,
                 scopes,
                 projects,
+                all_projects,
                 days,
                 json,
                 store: std::env::var(zarpa_cli::auth::STORE_ENV).ok(),

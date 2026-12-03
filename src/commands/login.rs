@@ -29,8 +29,13 @@ pub struct LoginArgs {
     pub no_browser: bool,
     /// Empty: `read, write, doctor, deploy` (the person may lower them).
     pub scopes: Vec<String>,
-    /// Empty: the person picks the projects on the approval page.
+    /// Empty: this folder's linked project, else a narrow request where the
+    /// person picks the projects on the approval page.
     pub projects: Vec<String>,
+    /// Ask for every project the member reaches (explicit, never implied).
+    pub all_projects: bool,
+    /// The folder whose linked project a narrow login asks for.
+    pub dir: std::path::PathBuf,
     pub days: Option<u32>,
     pub json: bool,
     /// `ZARPA_CREDENTIALS_STORE`.
@@ -46,6 +51,8 @@ impl Default for LoginArgs {
             no_browser: false,
             scopes: Vec::new(),
             projects: Vec::new(),
+            all_projects: false,
+            dir: std::path::PathBuf::from("."),
             days: None,
             json: false,
             store: None,
@@ -83,7 +90,19 @@ fn login(args: &LoginArgs, env: &CliEnv, out: &mut dyn Write, err: &mut dyn Writ
     let config_dir = env.config_dir.clone().ok_or_else(|| {
         plain(usage("cannot find your user config folder, where zarpa keeps your login; set HOME or XDG_CONFIG_HOME"))
     })?;
-    let mut req = Request { intent: Intent::Login, project_ids: args.projects.clone(), ..Request::default() };
+    let mut req = Request {
+        intent: Intent::Login,
+        project_ids: args.projects.clone(),
+        all_projects: args.all_projects,
+        ..Request::default()
+    };
+    if req.project_ids.is_empty() && !req.all_projects {
+        // Narrow by default: the project this folder is linked to, when the
+        // user's own proof vouches for it on this engine.
+        if let Some(p) = linked_project(&args.dir, &endpoint, env) {
+            req.project_ids = vec![p];
+        }
+    }
     if !args.scopes.is_empty() {
         req.scopes = args.scopes.iter().flat_map(|s| s.split(',')).map(|s| s.trim().to_string()).collect();
         req.scopes.retain(|s| !s.is_empty());
@@ -180,4 +199,15 @@ fn login(args: &LoginArgs, env: &CliEnv, out: &mut dyn Write, err: &mut dyn Writ
         );
     }
     Ok(exit::OK)
+}
+
+/// The project `.zarpa/project.json` names in `dir`, when it is for
+/// `endpoint` and the user's proof (outside the folder) vouches for it.
+fn linked_project(dir: &std::path::Path, endpoint: &crate::endpoint::Endpoint, env: &CliEnv) -> Option<String> {
+    let file = crate::envfile::ProjectFile::read(dir).ok()??;
+    if file.pending || crate::endpoint::Endpoint::parse(&file.endpoint).ok().as_ref() != Some(endpoint) {
+        return None;
+    }
+    let proofs = crate::proof::Proofs::new(env.config_dir.as_deref()?);
+    proofs.vouches(&file.project_id, &file.org_id, endpoint, dir).ok()?.then_some(file.project_id)
 }
