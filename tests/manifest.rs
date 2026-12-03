@@ -856,6 +856,48 @@ fn site_server_apps() {
     assert_issue(&site(json!({"framework": "node", "adapter": "ssr", "startCommand": long})), "/site/startCommand", "");
 }
 
+/// H8b: `staticDirectories` only for a node app, checked as the engine does.
+#[test]
+fn site_static_directories() {
+    let node = |dirs: Value| {
+        with_site(json!({"id": "web", "name": "Web", "framework": "node", "adapter": "ssr",
+                         "startCommand": "node app.js", "staticDirectories": dirs}))
+    };
+    let set = validate(&node(json!(["./public/", "assets/img"]))).expect("valid dirs").site.unwrap().settings();
+    assert_eq!(set.static_directories, Some(vec!["public".to_string(), "assets/img".to_string()]), "plain form");
+    let set = validate(&node(json!([]))).expect("none: everything through the app").site.unwrap().settings();
+    assert_eq!(set.static_directories, Some(vec![]));
+    // Omitted: left to the engine (`public` for a new app).
+    let mut v = node(json!([]));
+    v["site"].as_object_mut().unwrap().remove("staticDirectories");
+    assert_eq!(validate(&v).unwrap().site.unwrap().settings().static_directories, None);
+
+    for (bad, needle) in [
+        (json!(["./"]), "root"),
+        (json!(["."]), "plain relative path"),
+        (json!(["../secrets"]), "plain relative path"),
+        (json!(["public/../.."]), "plain relative path"),
+        (json!(["/srv/public"]), "relative path inside"),
+        (json!(["pub\\lic"]), "relative path inside"),
+        (json!(["node_modules/pkg/dist"]), "node_modules"),
+        (json!(["public", "public/img"]), "overlaps"),
+        (json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"]), ""),
+    ] {
+        assert_issue(&node(bad.clone()), "/site/staticDirectories", needle);
+    }
+    for fw in [
+        json!({"framework": "nextjs", "adapter": "ssr"}),
+        json!({"framework": "sveltekit", "adapter": "ssr"}),
+        json!({"framework": "vite"}),
+    ] {
+        let mut s = json!({"id": "web", "name": "Web", "staticDirectories": ["public"]});
+        for (k, x) in fw.as_object().unwrap() {
+            s[k] = x.clone();
+        }
+        assert_issue(&with_site(s), "/site/staticDirectories", "only a node app");
+    }
+}
+
 #[test]
 fn site_frameworks_match_the_schema() {
     let schema: Value = serde_json::from_str(zarpa_cli::manifest::SCHEMA).unwrap();

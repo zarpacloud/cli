@@ -222,7 +222,7 @@
           "default": false
         },
         "schedule": { "description": "Cron expression (5 fields).", "type": "string", "minLength": 1, "maxLength": 128 },
-        "events": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 256 } },
+        "events": { "type": "array", "uniqueItems": true, "items": { "type": "string", "maxLength": 258 } },
         "timeout": { "description": "Seconds.", "type": "integer", "minimum": 1, "maximum": 900 },
         "commands": { "description": "Build commands run before the code is packaged, e.g. npm install.", "type": "string", "maxLength": 8192 }
       }
@@ -243,7 +243,8 @@
         "buildCommand": { "type": "string", "maxLength": 8192 },
         "outputDirectory": { "description": "Folder that is served, relative to the uploaded files (./ = all of them); with adapter ssr, the server bundle.", "type": "string", "maxLength": 255 },
         "fallbackFile": { "description": "File served for unknown paths (single-page apps), e.g. index.html.", "type": "string", "maxLength": 255 },
-        "startCommand": { "description": "adapter ssr only: the command that starts the server on $PORT, run in the server bundle. Defaults: nextjs node server.js, sveltekit node build/index.js; node needs one.", "type": "string", "minLength": 1, "maxLength": 4096 }
+        "startCommand": { "description": "adapter ssr only: the command that starts the server on $PORT, run in the server bundle. Defaults: nextjs node server.js, sveltekit node build/index.js; node needs one.", "type": "string", "minLength": 1, "maxLength": 4096 },
+        "staticDirectories": { "description": "framework node with adapter ssr only: folders of the server bundle served as files at the site's root, without the app (every file under them is public). Omitted: public for a new app. [] serves everything through the app.", "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 258 } }
       }
     },
     "envVar": {

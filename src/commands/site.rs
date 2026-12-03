@@ -131,6 +131,10 @@ fn managed(site: &Site) -> Map<String, Value> {
     if site.is_ssr() {
         m.insert("startCommand".into(), json!(set.start_command));
     }
+    // Only a node app declares its own; omitted, the engine's default holds.
+    if let Some(dirs) = set.static_directories.filter(|_| site.is_ssr() && site.framework == "node") {
+        m.insert("staticDirectories".into(), json!(dirs));
+    }
     m
 }
 
@@ -197,7 +201,8 @@ pub(crate) fn deploy(
     if s(&dep, "status") != "ready" {
         return Err(hosting::build_failed(&what, &dep));
     }
-    let preview_url = s(&dep, "previewUrl").to_string();
+    let ep = api.endpoint();
+    let preview_url = hosting::with_engine_port(s(&dep, "previewUrl"), ep);
     if preview {
         writeln!(out, "{what}: preview ready (not activated: the default host still serves the active deployment)")
             .map_err(io)?;
@@ -211,7 +216,7 @@ pub(crate) fn deploy(
             .map_err(|e| hosting::engine(&format!("{what}: activating {id}"), &e))?;
     }
     writeln!(out, "{what}: live, active deployment {}", term::line(&id)).map_err(io)?;
-    writeln!(out, "  url: {}", term::line(s(&site, "url"))).map_err(io)?;
+    writeln!(out, "  url: {}", term::line(&hosting::with_engine_port(s(&site, "url"), ep))).map_err(io)?;
     writeln!(out, "  preview: {}", term::line(&preview_url)).map_err(io)?;
     Ok(())
 }
@@ -295,7 +300,7 @@ fn site_cmd(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
                 "site {} ({}): {}",
                 term::line(&site_id),
                 term::line(s(&site, "framework")),
-                term::line(s(&site, "url"))
+                term::line(&hosting::with_engine_port(s(&site, "url"), &target.endpoint))
             )
             .map_err(io)?;
             if deps.is_empty() {
@@ -309,7 +314,7 @@ fn site_cmd(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
                     term::line(s(d, "$id")),
                     term::line(s(d, "status")),
                     term::line(s(d, "$createdAt")),
-                    term::line(s(d, "previewUrl"))
+                    term::line(&hosting::with_engine_port(s(d, "previewUrl"), &target.endpoint))
                 )
                 .map_err(io)?;
             }
@@ -325,7 +330,8 @@ fn site_cmd(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
                 .map_err(|e| hosting::engine(&format!("{what}: activating {target_id}"), &e))?;
             let from = if active.is_empty() { "none".to_string() } else { term::line(&active) };
             writeln!(out, "{what}: active deployment {from} -> {}", term::line(&target_id)).map_err(io)?;
-            writeln!(out, "  url: {}", term::line(s(&site, "url"))).map_err(io)?;
+            writeln!(out, "  url: {}", term::line(&hosting::with_engine_port(s(&site, "url"), &target.endpoint)))
+                .map_err(io)?;
         }
         SiteAction::Open { deployment, browser } => {
             let url = match deployment {
@@ -339,7 +345,7 @@ fn site_cmd(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
                     s(&dep, "previewUrl").to_string()
                 }
             };
-            let url = web_url(&url).ok_or_else(|| {
+            let url = web_url(&hosting::with_engine_port(&url, &target.endpoint)).ok_or_else(|| {
                 runtime(format!(
                     "{what}: the engine gave no http(s) address for it (is its user-content domain set up?)"
                 ))

@@ -189,7 +189,23 @@ pub fn function_url(endpoint: &Endpoint, project: &str, id: &str, function: &Val
         "" => format!("{}/v1/zarpa/fn/{project}/{id}", endpoint.base()),
         host => {
             let scheme = if endpoint.base().starts_with("http://") { "http" } else { "https" };
-            format!("{scheme}://{host}/")
+            with_engine_port(&format!("{scheme}://{host}/"), endpoint)
         }
+    }
+}
+
+/// A host address the engine gave (a site or function host) with the
+/// engine's own port. A dev engine serves those hosts on its port (for
+/// example `http://web-x.sites.localhost:8796`) but names them without
+/// one. Only an `http(s)` address with no port of its own and the
+/// endpoint's scheme gets it; anything else is returned as given.
+pub fn with_engine_port(raw: &str, endpoint: &Endpoint) -> String {
+    let (Ok(mut u), Ok(e)) = (url::Url::parse(raw), url::Url::parse(endpoint.base())) else {
+        return raw.to_string();
+    };
+    // `port()` is `None` for a scheme's default port.
+    match e.port() {
+        Some(p) if u.port().is_none() && u.scheme() == e.scheme() && u.set_port(Some(p)).is_ok() => u.to_string(),
+        _ => raw.to_string(),
     }
 }

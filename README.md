@@ -206,6 +206,19 @@ Next.js, `build/client` for SvelteKit). The output can therefore be the
 project folder (`./`), and the upload rules below still leave out
 `.zarpa/`, `.env*` and the other secret files.
 
+A `node` app chooses its own static folders with `staticDirectories`. Each
+is a folder of the bundle, and its files are served at the site's root
+without reaching the app. Up to 8 plain relative paths are allowed, for
+example `["public"]`. The bundle root, `..`, `node_modules` and a folder
+inside another are refused, as is the field on any other framework. When
+you leave it out, a new app gets `["public"]` and an update keeps the
+current list. Every file under those folders is public, and the app's
+middleware (auth, headers) never sees those requests. To route everything
+through the app, set `"staticDirectories": []`.
+
+Against a dev engine on its own port (for example `http://localhost:8796`),
+the printed site and function addresses carry that port.
+
 What is uploaded is read once. The key scan reads those same bytes, and the
 archive is built from them. Upload rules:
 

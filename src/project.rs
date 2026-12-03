@@ -63,6 +63,11 @@ impl ProjectApi {
         ProjectApi { endpoint, project_id: project_id.into(), source, current: Mutex::new(None), http: Http::new() }
     }
 
+    /// The engine this client talks to.
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
     pub fn project_id(&self) -> &str {
         &self.project_id
     }

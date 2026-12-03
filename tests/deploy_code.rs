@@ -237,8 +237,9 @@ fn creates_then_updates_idempotently() {
     assert_eq!(code, exit::OK, "{out}\n{err}");
     assert!(out.contains("function hello: created"), "{out}");
     assert!(out.contains("function hello build: building") && out.contains("function hello build: ready"), "{out}");
-    // A loopback engine (plain http) serves its function hosts over http too.
-    assert!(out.contains("url: http://hello-x1.fn.test/"), "{out}");
+    // A loopback engine (plain http) serves its function hosts over http
+    // too, on its own port.
+    assert!(out.contains(&format!("url: http://hello-x1.fn.test:{}/", server.port())), "{out}");
     create.assert_calls(1);
     upload1.assert_calls(1);
     put.assert_calls(0);
@@ -1145,4 +1146,71 @@ fn ssr_refuses_prebuilt_and_old_engines() {
     assert_eq!(code, exit::MISSING_CAPABILITIES, "{err}");
     assert!(err.contains("lacks site-apps"), "{err}");
     writes.assert_calls(0);
+}
+
+/// H8b: a node app's `staticDirectories` are sent in their plain form;
+/// omitted, the body leaves them to the engine's default.
+#[test]
+fn node_app_sends_static_directories() {
+    for (dirs, want) in [(Some(json!(["./public/", "assets"])), Some(json!(["public", "assets"]))), (None, None)] {
+        let server = ssr_server(&DEPLOY_SCOPES);
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/sites/web").is_true(first_call_to("/v1/sites/web"));
+            then.status(404).json_body(json!({"type": "site_not_found"}));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/sites/web");
+            then.status(200).json_body(site_json("d1"));
+        });
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let create = server.mock(|when, then| {
+            when.method(POST).path("/v1/sites").is_true(recorder(&bodies));
+            then.status(201).json_body(site_json(""));
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/sites/web/deployments");
+            then.status(202).json_body(json!({"$id": "d1", "status": "ready", "previewUrl": PREVIEW_URL}));
+        });
+        let mut m = manifest(ssr_site("node", Some("node app.js")));
+        if let Some(d) = &dirs {
+            m["site"]["staticDirectories"] = d.clone();
+        }
+        let dir = project_dir(&server, &m);
+        write(dir.path(), "app.js", "x");
+        let (code, out, err) = deploy_run(dir.path(), Some(&server), site_deploy(None, false));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        create.assert_calls(1);
+        let body: Value = serde_json::from_slice(&bodies.lock().unwrap()[0]).unwrap();
+        assert_eq!(body.get("staticDirectories"), want.as_ref(), "{body}");
+    }
+}
+
+/// A dev engine serves site hosts on its own port: the printed addresses
+/// carry it (a host the engine names with a port, or of another scheme,
+/// is printed as given).
+#[test]
+fn dev_site_addresses_carry_the_engine_port() {
+    let server = site_server(&DEPLOY_SCOPES);
+    let mut site = site_json("d1");
+    site["url"] = json!("http://web-abc123.sites.localhost");
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web");
+        then.status(200).json_body(site);
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/web/deployments");
+        then.status(202)
+            .json_body(json!({"$id": "d1", "status": "ready", "previewUrl": "http://web-d1.sites.localhost:9999"}));
+    });
+    let dir = project_dir(&server, &manifest(web_site("vite")));
+    write(dir.path(), "dist/index.html", "<h1>hi</h1>");
+    let (code, out, err) = deploy_run(dir.path(), Some(&server), site_deploy(Some(dir.path().join("dist")), false));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let port = server.port();
+    assert!(out.contains(&format!("url: http://web-abc123.sites.localhost:{port}/")), "{out}");
+    assert!(out.contains("preview: http://web-d1.sites.localhost:9999\n"), "{out}");
+
+    let (code, out, err) = site_run(dir.path(), Some(&server), SiteAction::Open { deployment: None, browser: false });
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert_eq!(out.trim(), format!("http://web-abc123.sites.localhost:{port}/"));
 }

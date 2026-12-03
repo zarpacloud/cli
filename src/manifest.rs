@@ -407,6 +407,8 @@ const SVELTEKIT_SSR: SiteSsr = SiteSsr {
 };
 
 /// Any Node server listening on `PORT`; its start command is its own.
+/// Its static directories are the site's `staticDirectories` (the engine
+/// gives a new app `public` when they are omitted).
 const NODE_SSR: SiteSsr =
     SiteSsr { install_command: "npm install", build_command: "", output_directory: "./", start_command: "" };
 
@@ -431,6 +433,47 @@ pub const SITE_FRAMEWORKS: [SiteFramework; 14] = [
 
 /// Longest start command, in bytes (the engine's runner limit).
 pub const START_COMMAND_MAX: usize = 4096;
+
+/// Most static directories a `node` app declares (the engine's limit).
+pub const MAX_STATIC_DIRECTORIES: usize = 8;
+/// Longest static directory, in bytes (the engine's limit).
+pub const STATIC_DIRECTORY_MAX: usize = 256;
+
+/// Checks a `node` app's `staticDirectories` as the engine does
+/// (`zarpa_sites::frameworks::check_static_directories`) and returns them
+/// in their plain form (no `./`, no trailing `/`). Every file under them
+/// is public, so each must be a plain relative path inside the bundle:
+/// not its root (that holds the server), no `.`, `..` or empty segment,
+/// no backslash or control character, never under `node_modules`, and no
+/// directory inside another.
+pub fn check_static_directories(dirs: &[String]) -> Result<Vec<String>, String> {
+    if dirs.len() > MAX_STATIC_DIRECTORIES {
+        return Err(format!("at most {MAX_STATIC_DIRECTORIES} directories"));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(dirs.len());
+    for raw in dirs {
+        let d = raw.trim();
+        let d = d.strip_prefix("./").unwrap_or(d).trim_end_matches('/');
+        if d.is_empty() {
+            return Err("the bundle's root cannot be a static directory (it holds the server)".into());
+        }
+        if d.len() > STATIC_DIRECTORY_MAX || d.starts_with('/') || d.contains('\\') || d.chars().any(char::is_control) {
+            return Err(format!("{raw:?} must be a relative path inside the deployment"));
+        }
+        if d.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+            return Err(format!("{raw:?} must be a plain relative path (no `.`, `..` or empty segment)"));
+        }
+        if d.split('/').any(|c| c == "node_modules") {
+            return Err(format!("{raw:?} is under node_modules, which is never published"));
+        }
+        let inside = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/"));
+        if let Some(o) = out.iter().find(|o| inside(d, o) || inside(o, d)) {
+            return Err(format!("{raw:?} overlaps {o:?}"));
+        }
+        out.push(d.to_string());
+    }
+    Ok(out)
+}
 
 /// How a site is served: `static` files (the default), or `ssr`, an app
 /// whose server the engine runs (`nextjs`, `sveltekit`, `node`).
@@ -477,6 +520,11 @@ pub struct Site {
     /// `ssr` only: the command that starts the server on `$PORT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_command: Option<String>,
+    /// `node` apps only: folders of the bundle served as files at the
+    /// site's root, without the app. Omitted: the engine's default
+    /// (`public` for a new app, the current list on update).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_directories: Option<Vec<String>>,
 }
 
 /// A site's settings with the framework defaults applied.
@@ -489,6 +537,9 @@ pub struct SiteSettings {
     pub fallback_file: String,
     /// Empty for a static site.
     pub start_command: String,
+    /// A `node` app's own static directories, in plain form; `None` leaves
+    /// them to the engine.
+    pub static_directories: Option<Vec<String>>,
 }
 
 impl Site {
@@ -519,6 +570,11 @@ impl Site {
             output_directory: pick(&self.output_directory, output),
             fallback_file: pick(&self.fallback_file, d.fallback_file),
             start_command,
+            // Validation refuses an invalid list; it is sent as given then.
+            static_directories: self
+                .static_directories
+                .as_ref()
+                .map(|v| check_static_directories(v).unwrap_or_else(|_| v.clone())),
         }
     }
 }
@@ -990,6 +1046,7 @@ fn check_functions(m: &Manifest, out: &mut Vec<Issue>) {
 fn check_site(m: &Manifest, out: &mut Vec<Issue>) {
     let Some(s) = &m.site else { return };
     check_site_adapter(s, out);
+    check_site_static_directories(s, out);
     for (field, v) in [("outputDirectory", &s.output_directory), ("fallbackFile", &s.fallback_file)] {
         if let Some(p) = v
             && !inside_or_root(p)
@@ -1040,6 +1097,23 @@ fn check_site_adapter(s: &Site, out: &mut Vec<Issue>) {
             "/site/startCommand",
             format!("startCommand must be 1-{START_COMMAND_MAX} bytes on one line without control characters"),
         ));
+    }
+}
+
+/// `staticDirectories`: only a `node` app (`adapter: ssr`) declares its
+/// own; Next.js and SvelteKit have fixed ones. An empty list is allowed
+/// anywhere, as the engine does.
+fn check_site_static_directories(s: &Site, out: &mut Vec<Issue>) {
+    let Some(dirs) = &s.static_directories else { return };
+    let at = "/site/staticDirectories";
+    if !(s.is_ssr() && s.framework == "node") {
+        if !dirs.is_empty() {
+            out.push(Issue::new(at, "only a node app (\"adapter\": \"ssr\") declares staticDirectories"));
+        }
+        return;
+    }
+    if let Err(e) = check_static_directories(dirs) {
+        out.push(Issue::new(at, e));
     }
 }
 
