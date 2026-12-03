@@ -163,6 +163,28 @@ impl ProjectApi {
         http::json(self.send(Method::GET, path, query, None)?)
     }
 
+    /// `GET` of a binary answer (a deployment's code), at most `max` bytes.
+    pub fn get_bytes(&self, path: &str, query: &[(&str, String)], max: u64) -> Result<Vec<u8>, ApiError> {
+        use std::io::Read as _;
+        let resp = self.send(Method::GET, path, query, None)?;
+        let mut buf = Vec::new();
+        resp.take(max + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| ApiError::local("network_error", format!("reading the download failed: {e}")))?;
+        if buf.len() as u64 > max {
+            return Err(ApiError::local("download_too_large", format!("the download is larger than {max} bytes")));
+        }
+        Ok(buf)
+    }
+
+    /// `DELETE`, with the answer's JSON body when there is one (a `202`
+    /// that waits for approval carries its `approvalId`).
+    pub fn delete_answer(&self, path: &str) -> Result<Option<Value>, ApiError> {
+        let resp = self.send(Method::DELETE, path, &[], None)?;
+        let text = resp.text().unwrap_or_default();
+        Ok(serde_json::from_str(&text).ok())
+    }
+
     /// `DELETE`; the answer's body is ignored.
     pub fn delete(&self, path: &str) -> Result<(), ApiError> {
         self.send(Method::DELETE, path, &[], None).map(drop)

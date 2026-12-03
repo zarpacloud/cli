@@ -102,6 +102,17 @@ enum Command {
         #[command(subcommand)]
         action: EnvCommand,
     },
+    /// Functions: download a deployment's code.
+    Fn {
+        #[command(subcommand)]
+        action: FnCommand,
+    },
+    /// Compare the project's schema with zarpa.json (diff, exit 1 on drift) or remove what
+    /// zarpa.json lacks (prune; with an agent token each removal waits for approval).
+    Schema {
+        #[command(subcommand)]
+        action: SchemaCommand,
+    },
     /// Revoke the saved login on the engine (with the keys it minted) and forget it here.
     Logout {
         #[arg(long, help = ENDPOINT_HELP)]
@@ -218,6 +229,61 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum FnCommand {
+    /// Download a function deployment's code (default: the active one) into a new folder.
+    Download {
+        /// Function id.
+        id: String,
+        #[arg(long)]
+        deployment: Option<String>,
+        /// New folder to unpack into (default ./<function>-<deployment>).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Also keep the .tar.gz next to the folder.
+        #[arg(long)]
+        archive: bool,
+        /// Project folder.
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long, help = ENDPOINT_HELP)]
+        endpoint: Option<String>,
+    },
+}
+
+/// Flags of `zarpa schema`.
+#[derive(clap::Args)]
+struct SchemaTarget {
+    /// Project folder.
+    #[arg(long, default_value = ".")]
+    dir: PathBuf,
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long, help = ENDPOINT_HELP)]
+    endpoint: Option<String>,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum SchemaCommand {
+    /// What zarpa.json adds, what differs and what only the project has (exit 1 when they differ).
+    Diff {
+        #[command(flatten)]
+        target: SchemaTarget,
+    },
+    /// Remove indexes, attributes, collections and buckets zarpa.json lacks (their data too).
+    Prune {
+        /// Remove without asking.
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        target: SchemaTarget,
+    },
+}
+
 /// Flags every `zarpa env` subcommand takes.
 #[derive(clap::Args)]
 struct EnvTarget {
@@ -297,6 +363,20 @@ enum SiteCommand {
         /// Deployment to activate.
         #[arg(long)]
         to: Option<String>,
+        #[command(flatten)]
+        target: SiteTarget,
+    },
+    /// Download a deployment's code (default: the active one) into a new folder.
+    Download {
+        /// Deployment id.
+        #[arg(long)]
+        deployment: Option<String>,
+        /// New folder to unpack into (default ./<site>-<deployment>).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Also keep the .tar.gz next to the folder.
+        #[arg(long)]
+        archive: bool,
         #[command(flatten)]
         target: SiteTarget,
     },
@@ -384,6 +464,36 @@ fn main() -> ExitCode {
             };
             envcmd::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
         }
+        Command::Fn { action: FnCommand::Download { id, deployment, out: dest, archive, dir, project, endpoint } } => {
+            let args = zarpa_cli::commands::download::DownloadArgs {
+                kind: zarpa_cli::commands::download::Kind::Function(id),
+                deployment,
+                out: dest,
+                archive,
+                dir,
+                project,
+                endpoint,
+            };
+            zarpa_cli::commands::download::run(&args, CliEnv::from_process(), &mut out, &mut err)
+        }
+        Command::Schema { action } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::schema::{self, SchemaAction, SchemaArgs};
+            let (action, yes, t) = match action {
+                SchemaCommand::Diff { target } => (SchemaAction::Diff, false, target),
+                SchemaCommand::Prune { yes, target } => (SchemaAction::Prune, yes, target),
+            };
+            let args = SchemaArgs {
+                action,
+                dir: t.dir,
+                project: t.project,
+                endpoint: t.endpoint,
+                json: t.json,
+                yes,
+                interactive: std::io::stdin().is_terminal() && !t.json,
+            };
+            schema::run(&args, CliEnv::from_process(), &mut out, &mut err)
+        }
         Command::Logout { endpoint, local, json } => {
             logout::run(&logout::LogoutArgs { endpoint, local, json }, CliEnv::from_process(), &mut out, &mut err)
         }
@@ -438,6 +548,20 @@ fn main() -> ExitCode {
                 SiteCommand::Rollback { to, target } => (SiteAction::Rollback { to }, target),
                 SiteCommand::Open { deployment, no_browser, target } => {
                     (SiteAction::Open { deployment, browser: !no_browser }, target)
+                }
+                SiteCommand::Download { deployment, out: dest, archive, target } => {
+                    let args = zarpa_cli::commands::download::DownloadArgs {
+                        kind: zarpa_cli::commands::download::Kind::Site(target.site),
+                        deployment,
+                        out: dest,
+                        archive,
+                        dir: target.dir,
+                        project: target.project,
+                        endpoint: target.endpoint,
+                    };
+                    let code = zarpa_cli::commands::download::run(&args, CliEnv::from_process(), &mut out, &mut err);
+                    let _ = out.flush();
+                    return ExitCode::from(u8::try_from(code).unwrap_or(1));
                 }
             };
             let args = SiteArgs { action, site: t.site, dir: t.dir, endpoint: t.endpoint, project: t.project };

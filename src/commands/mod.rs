@@ -3,6 +3,7 @@
 //! tests drive it without touching the real environment.
 pub mod deploy;
 pub mod doctor;
+pub mod download;
 pub mod env;
 pub(crate) mod functions;
 pub mod hosting;
@@ -11,6 +12,7 @@ pub mod link;
 pub mod login;
 pub mod logout;
 pub mod mcp;
+pub mod schema;
 pub mod site;
 pub mod templates;
 pub mod validate;
