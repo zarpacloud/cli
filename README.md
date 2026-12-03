@@ -28,9 +28,48 @@ command runs.
 
 ## Authentication
 
-The CLI reads the agent token from the `ZARPA_TOKEN` environment variable.
-There is no token flag. Create a token in the Zarpa console. It acts with at
-most the role of the member who made it.
+Log in once from a browser:
+
+```sh
+zarpa login
+```
+
+The CLI prints an address and a code (and opens the browser; `--no-browser`
+only prints them). Check that the console shows the same code as your
+terminal, then approve. Approve only a login you started yourself. On the
+approval page you can lower the scopes, pick the projects and shorten the
+lifetime; nothing can be raised above what the CLI asked for, and a token
+never holds `destructive`. Flags: `--scopes read,write,doctor,deploy`
+(default all four), `--project <id>` (repeat for more), `--days N` (1-90,
+default 30), `--endpoint <url>`, and `--json`, which prints
+`{"verificationUri", "userCode", "expiresIn"}` first, so an agent can relay
+it, and the result last.
+
+The agent token you get is saved in the OS credential store (macOS Keychain,
+Windows Credential Manager, the Linux Secret Service). Where none answers
+(headless Linux, WSL, containers) it goes to
+`~/.config/zarpa/credentials.json`, mode 0600 in a 0700 folder; zarpa refuses
+that file when it is a link, another user's or readable by others.
+`ZARPA_CREDENTIALS_STORE=keychain|file` forces one. The token is never
+printed, never written to a project folder and never part of `--json`
+output. The login's details (organization, token id, scopes, projects,
+expiry) go to `~/.config/zarpa/config.json` for `whoami` and expiry warnings.
+
+```sh
+zarpa whoami [--offline] [--json]   # which token, organization, scopes, projects, expiry
+zarpa logout [--local]              # revoke the token (and the keys it minted) on the engine, then forget it
+```
+
+Logging in makes that engine the trusted one (see below) and revokes your
+previous login there: one token per engine. A saved login is only ever sent
+to the engine it was made for. Fewer than 7 days left prints one warning;
+after it expires, run `zarpa login` again. `zarpa mcp` uses the same login,
+so agent configurations carry no token:
+`claude mcp add zarpa -- npx -y zarpa mcp`.
+
+CI and scripts set `ZARPA_TOKEN` to an agent token made in the console
+instead; it is used before a saved login. There is no token flag. A token
+acts with at most the role of the member who approved it.
 
 ```sh
 export ZARPA_TOKEN=zat_...
@@ -43,7 +82,7 @@ The token goes to the first of these that is set:
 1. `--endpoint <url>`
 2. `ZARPA_ENDPOINT`
 3. `{"endpoint": "<url>"}` in `$XDG_CONFIG_HOME/zarpa/config.json` (default
-   `~/.config/zarpa/config.json`)
+   `~/.config/zarpa/config.json`), which `zarpa login` writes
 4. `https://api.zarpa.run`
 
 A project folder never chooses the engine. When `.zarpa/project.json` names
@@ -55,7 +94,8 @@ for `localhost`, `127.0.0.0/8` and `::1`.
 ## Commands
 
 ```sh
-zarpa validate [PATH]             # check a zarpa.json manifest (default ./zarpa.json)
+zarpa login | logout | whoami     # see Authentication
+zarpa validate [PATH] [--template] # check a zarpa.json manifest (default ./zarpa.json); --template needs the template fields
 zarpa templates [--json]          # list the available templates
 zarpa init --template <id>        # a new app folder and project from a template
 zarpa init --resume               # finish an init that stopped (run inside its folder)

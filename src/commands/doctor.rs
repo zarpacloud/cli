@@ -154,7 +154,7 @@ pub fn run(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wr
 
 fn doctor(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write) -> Result<i32, Failure> {
     let target = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
-    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    let token = env.token_for(&target.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     // Read-only: `--project` is a one-off read here and records nothing.
     let console = ConsoleApi::new(target.endpoint, token);
     let report = collect(&console, &target.project, &args.dir)?;

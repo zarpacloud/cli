@@ -18,6 +18,7 @@ fn token() -> String {
 fn env(server: Option<&MockServer>, with_token: bool, config: &Path) -> CliEnv {
     CliEnv {
         token: if with_token { Secret::token(&token()) } else { Err(anyhow::anyhow!("ZARPA_TOKEN is not set")) },
+        token_endpoint: None,
         endpoint: server.map(|s| s.base_url()),
         config_dir: Some(config.to_path_buf()),
         locale: Locale::En,

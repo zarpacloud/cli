@@ -261,7 +261,7 @@ fn site_cmd(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
             .ok_or_else(|| usage("zarpa.json declares no site; pass --site <id>"))?,
     };
     let target = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
-    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    let token = env.token_for(&target.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     let caps = capabilities::fetch_with_warnings(&target.endpoint, err).map_err(runtime)?;
     if !caps.features.contains("sites") {
         return Err(Failure(
@@ -393,13 +393,13 @@ pub(crate) fn previous_ready(deps: &[Value], active: &str) -> Result<String, Fai
 
 /// `raw` when it is an absolute `http(s)` URL (what the engine returns for
 /// site hosts); anything else is never handed to the system opener.
-fn web_url(raw: &str) -> Option<String> {
+pub(crate) fn web_url(raw: &str) -> Option<String> {
     let u = url::Url::parse(raw).ok()?;
     matches!(u.scheme(), "http" | "https").then(|| u.to_string())
 }
 
 /// Opens `url` in the default browser, without a shell.
-fn open_browser(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_browser(url: &str) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = Command::new("open");

@@ -480,27 +480,51 @@ pub const ENDPOINT_ENV: &str = "ZARPA_ENDPOINT";
 
 /// User-level settings outside any project (`$XDG_CONFIG_HOME/zarpa/config.json`,
 /// else `~/.config/zarpa/config.json`). A cloned repo cannot write here,
-/// so its endpoint can be trusted with the agent token.
+/// so its endpoint can be trusted with the agent token. `zarpa login`
+/// writes the endpoint it logged in to (an explicit act of trust) and the
+/// login's details, which are not secret: the token itself lives in the
+/// OS credential store or in `credentials.json` (`crate::auth::store`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UserConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    /// Saved logins by engine base URL ([`crate::endpoint::Endpoint::base`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub logins: std::collections::BTreeMap<String, crate::auth::Meta>,
 }
+
+/// File name of [`UserConfig`] in the user config folder.
+pub const CONFIG_FILE: &str = "config.json";
 
 impl UserConfig {
     /// The user config folder from the environment, if one can be found.
     pub fn dir_from_env() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
+        Self::dir_from(&|k| std::env::var(k).ok())
+    }
+
+    /// The user config folder from `XDG_CONFIG_HOME`, else `HOME/.config`,
+    /// as `var` reads them.
+    pub fn dir_from(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+        let base = var("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
+            .or_else(|| var("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
         Some(base.join("zarpa"))
+    }
+
+    /// Writes `<dir>/config.json` (mode 0600 in a private folder), never
+    /// through a symbolic link.
+    pub fn write(&self, dir: &Path) -> anyhow::Result<()> {
+        crate::auth::store::private_dir(dir)?;
+        let mut text = serde_json::to_string_pretty(self)?;
+        text.push('\n');
+        replace_file(dir, CONFIG_FILE, text.as_bytes(), 0o600)
     }
 
     /// Reads `<dir>/config.json`; default when it does not exist.
     pub fn read(dir: &Path) -> anyhow::Result<UserConfig> {
-        let path = dir.join("config.json");
+        let path = dir.join(CONFIG_FILE);
         match std::fs::read_to_string(&path) {
             Ok(t) => {
                 serde_json::from_str(&t).with_context(|| format!("{} is not a valid zarpa config", path.display()))

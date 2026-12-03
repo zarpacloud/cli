@@ -4,21 +4,22 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use zarpa_cli::commands::site::{SiteAction, SiteArgs};
-use zarpa_cli::commands::{CliEnv, deploy, doctor, init, mcp, site, templates, validate};
+use zarpa_cli::commands::{CliEnv, deploy, doctor, init, login, logout, mcp, site, templates, validate, whoami};
 use zarpa_cli::locale::Locale;
 use zarpa_cli::manifest::Mode;
 
 #[derive(Parser)]
 #[command(name = "zarpa", version, about = "Create and check Zarpa projects from templates")]
-#[command(after_help = "The agent token is read from ZARPA_TOKEN, never from a flag.")]
+#[command(after_help = "Log in once with zarpa login (a browser approval; the token is kept in the OS credential \
+                         store, never printed). CI and scripts set ZARPA_TOKEN instead; a token is never a flag.")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
 }
 
-/// Engine URL to trust with ZARPA_TOKEN (else ZARPA_ENDPOINT, ~/.config/zarpa/config.json,
+/// Engine URL to trust with the token (else ZARPA_ENDPOINT, ~/.config/zarpa/config.json,
 /// or https://api.zarpa.run). A .zarpa/project.json naming another engine is refused.
-const ENDPOINT_HELP: &str = "Engine URL trusted with ZARPA_TOKEN (else ZARPA_ENDPOINT, ~/.config/zarpa/config.json, \
+const ENDPOINT_HELP: &str = "Engine URL trusted with the token (else ZARPA_ENDPOINT, ~/.config/zarpa/config.json, \
                              or https://api.zarpa.run)";
 
 #[derive(Subcommand)]
@@ -31,6 +32,52 @@ enum Command {
         /// Check it as a template: id, name, description, category, accent, requires and app are required.
         #[arg(long)]
         template: bool,
+    },
+    /// Log in from a browser: approve this computer in the Zarpa console and the CLI keeps the token.
+    ///
+    /// Prints an address and a code (and opens the browser): check that the console shows the same
+    /// code, then approve. The token is saved in the OS credential store (else ~/.config/zarpa,
+    /// mode 0600; ZARPA_CREDENTIALS_STORE=keychain|file forces one) and never printed. Logging in
+    /// makes the endpoint the trusted one and revokes your previous login there.
+    Login {
+        #[arg(long, help = ENDPOINT_HELP)]
+        endpoint: Option<String>,
+        /// Only print the address; do not open a browser.
+        #[arg(long)]
+        no_browser: bool,
+        /// Scopes to ask for, comma-separated: read, write, doctor, deploy (default all four;
+        /// you can lower them when approving).
+        #[arg(long, value_delimiter = ',')]
+        scopes: Vec<String>,
+        /// Limit the token to this project (repeat for more); default: chosen when approving.
+        #[arg(long = "project")]
+        projects: Vec<String>,
+        /// Days the token lives (1-90, default 30).
+        #[arg(long)]
+        days: Option<u32>,
+        /// Print the address and code as a JSON line first and the result as JSON last.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Revoke the saved login on the engine (with the keys it minted) and forget it here.
+    Logout {
+        #[arg(long, help = ENDPOINT_HELP)]
+        endpoint: Option<String>,
+        /// Forget the login here even when the engine cannot be reached to revoke it.
+        #[arg(long)]
+        local: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show which token the CLI uses: organization, scopes, projects and expiry.
+    Whoami {
+        #[arg(long, help = ENDPOINT_HELP)]
+        endpoint: Option<String>,
+        /// Only the saved details; do not ask the engine.
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// List the available templates.
     Templates {
@@ -117,7 +164,7 @@ enum Command {
         action: SiteCommand,
     },
     /// MCP server over stdio for AI agents (Claude Code, Codex, Cursor): forwards every
-    /// message to the engine's MCP endpoint with ZARPA_TOKEN and adds two local tools,
+    /// message to the engine's MCP endpoint with your login (or ZARPA_TOKEN) and adds two local tools,
     /// deploy_dir and doctor_local, that read only below the directory it starts in.
     Mcp {
         #[arg(long, help = ENDPOINT_HELP)]
@@ -180,6 +227,27 @@ fn main() -> ExitCode {
         Command::Validate { path, template } => {
             let mode = if template { Mode::Template } else { Mode::Project };
             validate::run(&path, mode, &mut out, &mut err)
+        }
+        Command::Login { endpoint, no_browser, scopes, projects, days, json } => login::run(
+            &login::LoginArgs {
+                endpoint,
+                no_browser,
+                scopes,
+                projects,
+                days,
+                json,
+                store: std::env::var(zarpa_cli::auth::STORE_ENV).ok(),
+                ..login::LoginArgs::default()
+            },
+            CliEnv::from_process(),
+            &mut out,
+            &mut err,
+        ),
+        Command::Logout { endpoint, local, json } => {
+            logout::run(&logout::LogoutArgs { endpoint, local, json }, CliEnv::from_process(), &mut out, &mut err)
+        }
+        Command::Whoami { endpoint, offline, json } => {
+            whoami::run(&whoami::WhoamiArgs { endpoint, offline, json }, CliEnv::from_process(), &mut out, &mut err)
         }
         Command::Templates { source, json } => {
             templates::run(&templates::TemplatesArgs { source, json }, Locale::from_env(), &mut out, &mut err)

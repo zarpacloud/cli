@@ -94,6 +94,7 @@ fn run(dir: &Path, config: &Path, server: &MockServer) -> (i32, String, String) 
     };
     let env = CliEnv {
         token: Ok(Secret::new(format!("zat_{}", "d4".repeat(24)))),
+        token_endpoint: None,
         endpoint: Some(server.base_url()),
         config_dir: Some(config.to_path_buf()),
         locale: Locale::En,

@@ -43,6 +43,7 @@ const DEPLOY_SCOPES: [&str; 6] =
 fn env(server: Option<&MockServer>) -> CliEnv {
     CliEnv {
         token: Ok(token()),
+        token_endpoint: None,
         endpoint: server.map(MockServer::base_url),
         config_dir: Some(config_dir()),
         locale: Locale::En,

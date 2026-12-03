@@ -1,7 +1,7 @@
 //! `zarpa mcp`: a stdio MCP server for agents that launch local servers
 //! (Claude Code, Codex, Cursor). It is a bridge: every message read from
 //! stdin (newline-delimited JSON-RPC) is forwarded unchanged to the engine's
-//! remote endpoint (`POST <endpoint>/v1/zarpa/mcp`) with `ZARPA_TOKEN`, and
+//! remote endpoint (`POST <endpoint>/v1/zarpa/mcp`) with the agent token, and
 //! the answer is written to stdout. One implementation of every tool lives
 //! on the server; the bridge adds two that need the local disk:
 //!
@@ -13,7 +13,8 @@
 //!   server's `fn op=deploy`, inline.
 //! - `doctor_local`: that key scan alone.
 //!
-//! Rules: the token comes only from `ZARPA_TOKEN` and is never written to
+//! Rules: the token comes from `ZARPA_TOKEN`, else from the saved login of
+//! `zarpa login` (so agent configs carry no token), and is never written to
 //! stdout or stderr; the endpoint is the one the user trusts (flag,
 //! `ZARPA_ENDPOINT`, user config), never one a project file names; stdout
 //! carries JSON-RPC messages only, one per line, and every log goes to
@@ -94,7 +95,7 @@ pub fn run(args: &McpArgs, env: CliEnv, input: &mut dyn BufRead, out: &mut dyn W
             return exit::USAGE;
         }
     };
-    let token = match env.token {
+    let token = match env.token_for(&endpoint) {
         Ok(t) => Some(t),
         Err(e) => {
             // Served anyway: every request gets this error, so the agent shows it.
@@ -191,7 +192,8 @@ impl Bridge<'_> {
     fn forward(&mut self, raw: &str, msg: &Value) -> Result<Value, String> {
         let Some(token) = &self.token else {
             return Err(
-                "ZARPA_TOKEN is not set (or is not an agent token): create one in the Zarpa console and export it."
+                "Not logged in: run zarpa login in a terminal (or set ZARPA_TOKEN to an agent token), then restart \
+                 this MCP server."
                     .into(),
             );
         };

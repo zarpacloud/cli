@@ -129,7 +129,7 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
     let trusted = trusted_endpoint(args.endpoint.as_deref(), &env)?;
     let proofs = proofs(&env)?;
     let locale = env.locale;
-    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    let token = env.token_for(&trusted.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     let dest = args.dir.clone().unwrap_or_else(|| PathBuf::from(id));
     // Checked again by the copy; here so a busy folder fails before any request.
     if std::fs::read_dir(&dest).is_ok_and(|mut d| d.next().is_some()) {
@@ -303,7 +303,7 @@ fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write
         }
     };
     let locale = env.locale;
-    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    let token = env.token_for(&trusted.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     check_capabilities(&m, &trusted.endpoint, "Nothing was changed.", err)?;
     let console = ConsoleApi::new(trusted.endpoint.clone(), token);
 

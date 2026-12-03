@@ -673,6 +673,7 @@ mod init_cmd {
     fn env(server: &MockServer) -> CliEnv {
         CliEnv {
             token: Ok(token()),
+            token_endpoint: None,
             endpoint: Some(server.base_url()),
             config_dir: Some(config_dir()),
             locale: Locale::En,
@@ -1196,7 +1197,13 @@ mod doctor_cmd {
     use zarpa_cli::locale::Locale;
 
     fn env(server: &MockServer, locale: Locale) -> CliEnv {
-        CliEnv { token: Ok(token()), endpoint: Some(server.base_url()), config_dir: Some(config_dir()), locale }
+        CliEnv {
+            token: Ok(token()),
+            token_endpoint: None,
+            endpoint: Some(server.base_url()),
+            config_dir: Some(config_dir()),
+            locale,
+        }
     }
 
     /// A folder whose project the user chose (proof in the test's config).
@@ -1279,7 +1286,13 @@ mod doctor_cmd {
             then.status(200).json_body(json!({"findings": []}));
         });
         let dir = project_dir(&other);
-        let e = CliEnv { token: Ok(token()), endpoint: None, config_dir: Some(config_dir()), locale: Locale::En };
+        let e = CliEnv {
+            token: Ok(token()),
+            token_endpoint: None,
+            endpoint: None,
+            config_dir: Some(config_dir()),
+            locale: Locale::En,
+        };
         let (code, _, err) = run_doctor(dir.path(), true, e);
         assert_eq!(code, exit::USAGE, "{err}");
         stolen.assert_calls(0);
@@ -1307,6 +1320,7 @@ mod resume_cmd {
     fn env(server: &MockServer) -> CliEnv {
         CliEnv {
             token: Ok(token()),
+            token_endpoint: None,
             endpoint: Some(server.base_url()),
             config_dir: Some(config_dir()),
             locale: Locale::En,

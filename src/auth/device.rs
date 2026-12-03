@@ -1,0 +1,304 @@
+//! The device-code login (RFC 8628) against the engine's console routes:
+//!
+//! 1. `POST /v1/zarpa/console/device/code` with what the CLI asks for
+//!    (scopes, projects, days, intent) and who asks (client, version, a
+//!    host label): `{device_code, user_code, verification_uri,
+//!    verification_uri_complete, expires_in, interval}`.
+//! 2. The person opens the verification page, checks that the code there is
+//!    the one in their terminal, and approves (or lowers, or denies) the
+//!    grant in the console.
+//! 3. The CLI polls `POST /v1/zarpa/console/device/token {device_code}`
+//!    every `interval` seconds: `400 device_authorization_pending` (wait),
+//!    `400 device_slow_down` (wait 5 s longer from now on), `400
+//!    device_code_expired`, `403 device_access_denied`, or, once, the token
+//!    `{token, tokenId, expiresAt, org: {id, name}, scopes, projectIds}`.
+//!
+//! The `device_code` is what the token is fetched with, so it is kept as a
+//! [`Secret`] and never printed; the `user_code` is meant to be seen.
+use super::{Meta, StoreKind};
+use crate::endpoint::Endpoint;
+use crate::http::{self, ApiError, Http, Secret};
+use crate::term;
+use serde_json::{Value, json};
+use std::io::Write;
+use std::time::Duration;
+
+/// Client name the engine shows on the approval page.
+pub const CLIENT: &str = "zarpa-cli";
+/// Days a token lives when not asked otherwise (the console's default).
+pub const DEFAULT_DAYS: u32 = 30;
+/// Longest life of an agent token, in days.
+pub const MAX_DAYS: u32 = 90;
+/// Scopes an agent token may hold. `destructive` never: those operations
+/// always wait for a person's approval.
+pub const SCOPES: [&str; 4] = ["read", "write", "doctor", "deploy"];
+/// Extra wait after `slow_down` (RFC 8628 §3.5).
+pub const SLOW_DOWN_STEP: Duration = Duration::from_secs(5);
+/// Poll interval when the engine names none (RFC 8628 §3.2).
+pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Why the login is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    /// `zarpa login`.
+    Login,
+    /// `zarpa link`: the console offers this folder's project, or a new one.
+    Link,
+}
+
+/// What the CLI asks the person to grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub scopes: Vec<String>,
+    /// Empty: the person picks (or allows every project).
+    pub project_ids: Vec<String>,
+    /// `link --new <name>`: a project the approval creates.
+    pub new_project: Option<String>,
+    pub days: u32,
+    pub intent: Intent,
+    /// The folder's name, shown on the approval page (display only).
+    pub folder: Option<String>,
+}
+
+impl Default for Request {
+    fn default() -> Request {
+        Request {
+            scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
+            project_ids: Vec::new(),
+            new_project: None,
+            days: DEFAULT_DAYS,
+            intent: Intent::Login,
+            folder: None,
+        }
+    }
+}
+
+impl Request {
+    /// Checks scopes and days before anything is sent.
+    pub fn check(&self) -> Result<(), String> {
+        if self.scopes.is_empty() {
+            return Err(format!("ask for at least one scope ({})", SCOPES.join(", ")));
+        }
+        for s in &self.scopes {
+            if s == "destructive" {
+                return Err("an agent token never holds destructive: those operations always wait for a person's \
+                            approval in the console"
+                    .into());
+            }
+            if !SCOPES.contains(&s.as_str()) {
+                return Err(format!("unknown scope {}; use {}", term::line(s), SCOPES.join(", ")));
+            }
+        }
+        if !(1..=MAX_DAYS).contains(&self.days) {
+            return Err(format!("--days must be between 1 and {MAX_DAYS}"));
+        }
+        Ok(())
+    }
+
+    fn body(&self, host: &str) -> Value {
+        let mut b = json!({
+            "client": CLIENT,
+            "version": env!("CARGO_PKG_VERSION"),
+            "host": host,
+            "scopes": self.scopes,
+            "projectIds": self.project_ids,
+            "days": self.days,
+            "intent": match self.intent { Intent::Login => "login", Intent::Link => "link" },
+        });
+        if let Some(name) = &self.new_project {
+            b["newProject"] = json!({ "name": name });
+        }
+        if let Some(f) = &self.folder {
+            b["folder"] = json!(f);
+        }
+        b
+    }
+}
+
+/// The engine's answer to the start of a login.
+#[derive(Debug, Clone)]
+pub struct Started {
+    pub device_code: Secret,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: Option<String>,
+    pub expires_in: Duration,
+    pub interval: Duration,
+}
+
+/// The token a login got, and its details.
+#[derive(Debug, Clone)]
+pub struct Granted {
+    pub token: Secret,
+    pub meta: Meta,
+}
+
+/// How a login ended without a token.
+#[derive(Debug)]
+pub enum LoginError {
+    /// The code expired before anyone approved it.
+    Expired,
+    /// The person denied it.
+    Denied,
+    Api(ApiError),
+}
+
+impl std::fmt::Display for LoginError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoginError::Expired => f.write_str("the login code expired before it was approved"),
+            LoginError::Denied => f.write_str("the login was denied in the console"),
+            LoginError::Api(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// Where a login writes and how it waits (tests pass a sleep that returns
+/// at once).
+pub struct Io<'a> {
+    pub out: &'a mut dyn Write,
+    pub err: &'a mut dyn Write,
+    /// `--json`: one JSON line on `out` with the address and code, first.
+    pub json: bool,
+    pub sleep: &'a mut dyn FnMut(Duration),
+}
+
+/// A short label of this machine for the approval page: its host name,
+/// letters, digits, `.`, `-` and `_` only, at most 64 characters.
+pub fn host_label() -> String {
+    let raw = hostname().unwrap_or_default();
+    let clean: String =
+        raw.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).take(64).collect();
+    if clean.is_empty() { "unknown".into() } else { clean }
+}
+
+#[cfg(unix)]
+fn hostname() -> Option<String> {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is valid for its length; gethostname writes at
+    // most that many bytes.
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    if rc != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8(buf[..end].to_vec()).ok()
+}
+
+#[cfg(not(unix))]
+fn hostname() -> Option<String> {
+    std::env::var("COMPUTERNAME").ok()
+}
+
+/// `POST /device/code`.
+pub fn start(http: &Http, endpoint: &Endpoint, req: &Request, host: &str) -> Result<Started, ApiError> {
+    let rb = http.client().post(endpoint.console("/device/code")).json(&req.body(host));
+    let v = http::json(http.send(rb)?)?;
+    let secs = |k: &str| v.get(k).and_then(Value::as_u64);
+    let user_code = http::str_field(&v, "/user_code")?;
+    let verification_uri = http::str_field(&v, "/verification_uri")?;
+    Ok(Started {
+        device_code: Secret::new(http::str_field(&v, "/device_code")?),
+        user_code,
+        verification_uri,
+        verification_uri_complete: v.get("verification_uri_complete").and_then(Value::as_str).map(str::to_string),
+        expires_in: Duration::from_secs(secs("expires_in").unwrap_or(600)),
+        interval: secs("interval").map_or(DEFAULT_INTERVAL, Duration::from_secs),
+    })
+}
+
+/// One poll's outcome.
+enum Poll {
+    Pending,
+    SlowDown,
+    Done(Box<Granted>),
+}
+
+fn poll(http: &Http, endpoint: &Endpoint, device_code: &Secret) -> Result<Poll, LoginError> {
+    let body = json!({
+        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+        "device_code": device_code.expose(),
+    });
+    let rb = http.client().post(endpoint.console("/device/token")).json(&body);
+    match http.send(rb) {
+        Ok(resp) => grant(http::json(resp).map_err(LoginError::Api)?).map(|g| Poll::Done(Box::new(g))),
+        // The engine's error types, and RFC 8628's names for the same.
+        Err(e) => match e.kind.as_str() {
+            "device_authorization_pending" | "authorization_pending" => Ok(Poll::Pending),
+            "device_slow_down" | "slow_down" => Ok(Poll::SlowDown),
+            "device_code_expired" | "expired_token" => Err(LoginError::Expired),
+            "device_access_denied" | "access_denied" => Err(LoginError::Denied),
+            _ => Err(LoginError::Api(e)),
+        },
+    }
+}
+
+/// Reads the token answer. The token is checked and wrapped at once; no
+/// error here repeats it.
+fn grant(v: Value) -> Result<Granted, LoginError> {
+    let token = v
+        .get("token")
+        .and_then(Value::as_str)
+        .and_then(|t| Secret::token(t).ok())
+        .ok_or_else(|| LoginError::Api(ApiError::unexpected("the engine's answer holds no agent token")))?;
+    let field = |p: &str| http::str_field(&v, p).map_err(LoginError::Api);
+    let meta = Meta {
+        org_id: field("/org/id")?,
+        org_name: v.pointer("/org/name").and_then(Value::as_str).map(str::to_string),
+        token_id: field("/tokenId")?,
+        expires_at: field("/expiresAt")?,
+        scopes: super::strings(&v, "scopes"),
+        project_ids: super::strings(&v, "projectIds"),
+        store: StoreKind::File,
+    };
+    Ok(Granted { token, meta })
+}
+
+/// Runs the whole login: start, tell the person where to approve (and open
+/// the browser when asked), then poll until approved, denied or expired.
+/// The token is returned, never printed.
+pub fn login(
+    http: &Http,
+    endpoint: &Endpoint,
+    req: &Request,
+    open_browser: bool,
+    io: &mut Io<'_>,
+) -> Result<Granted, LoginError> {
+    let started = start(http, endpoint, req, &host_label()).map_err(LoginError::Api)?;
+    let page = started.verification_uri_complete.clone().unwrap_or_else(|| started.verification_uri.clone());
+    // Engine strings reach the terminal escaped.
+    let (code, uri) = (term::line(&started.user_code), term::line(&started.verification_uri));
+    if io.json {
+        let first = json!({
+            "verificationUri": started.verification_uri,
+            "verificationUriComplete": started.verification_uri_complete,
+            "userCode": started.user_code,
+            "expiresIn": started.expires_in.as_secs(),
+        });
+        let _ = writeln!(io.out, "{first}");
+        let _ = io.out.flush();
+    } else {
+        let _ = writeln!(io.err, "To log in, open {uri}");
+        let _ = writeln!(io.err, "and check that it shows this code: {code}");
+        let _ = writeln!(io.err, "Approve it only if you started this login. Waiting for approval...");
+    }
+    let opened = open_browser
+        && crate::commands::site::web_url(&page).is_some_and(|u| crate::commands::site::open_browser(&u).is_ok());
+    if open_browser && !opened {
+        let _ = writeln!(io.err, "(could not open a browser; open the address above yourself)");
+    }
+    let mut interval = started.interval.max(Duration::from_secs(1));
+    let mut waited = Duration::ZERO;
+    loop {
+        if waited >= started.expires_in {
+            return Err(LoginError::Expired);
+        }
+        (io.sleep)(interval);
+        waited += interval;
+        match poll(http, endpoint, &started.device_code)? {
+            Poll::Pending => {}
+            Poll::SlowDown => interval += SLOW_DOWN_STEP,
+            Poll::Done(g) => return Ok(*g),
+        }
+    }
+}

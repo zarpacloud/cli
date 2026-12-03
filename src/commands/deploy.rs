@@ -79,7 +79,7 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     let target = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
     let (endpoint, project) = (target.endpoint.clone(), target.project.clone());
     let env_locale = env.locale;
-    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    let token = env.token_for(&endpoint).map_err(|e| usage(format!("{e:#}")))?;
 
     let caps = capabilities::fetch_with_warnings(&endpoint, err).map_err(runtime)?;
     let mut needs: Vec<String> = Vec::new();

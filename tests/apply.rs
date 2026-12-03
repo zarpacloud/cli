@@ -978,7 +978,13 @@ fn mock_doctor(server: &MockServer, findings: Value) -> Mock<'_> {
 
 /// The test's own user config folder: never the real `~/.config/zarpa`.
 fn env_with(trusted: Option<String>) -> DeployEnv {
-    DeployEnv { token: Ok(token()), endpoint: trusted, config_dir: Some(config_dir()), locale: Locale::En }
+    DeployEnv {
+        token: Ok(token()),
+        token_endpoint: None,
+        endpoint: trusted,
+        config_dir: Some(config_dir()),
+        locale: Locale::En,
+    }
 }
 
 /// Runs deploy with `--endpoint` = `flag` and `ZARPA_ENDPOINT` = `trusted`.
@@ -1176,6 +1182,7 @@ fn deploy_usage_errors_exit_2() {
     };
     let env = DeployEnv {
         token: Err(anyhow::anyhow!("ZARPA_TOKEN is not set")),
+        token_endpoint: None,
         endpoint: None,
         config_dir: None,
         locale: Locale::En,
@@ -1664,6 +1671,7 @@ fn user_config_outside_the_project_is_trusted() {
     Proofs::new(config.path()).record("shop", "org-1", &endpoint, dir.path()).unwrap();
     let env = DeployEnv {
         token: Ok(token()),
+        token_endpoint: None,
         endpoint: None,
         config_dir: Some(config.path().to_path_buf()),
         locale: Locale::En,

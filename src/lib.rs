@@ -1,11 +1,13 @@
 //! Library half of the `zarpa` CLI: the binary in `main.rs` only parses
 //! arguments and dispatches here, so tests exercise production code.
 pub mod apply;
+pub mod auth;
 pub mod capabilities;
 pub mod commands;
 pub mod console;
 pub mod endpoint;
 pub mod envfile;
+pub mod fixhint;
 pub mod http;
 pub mod interrupt;
 pub mod locale;

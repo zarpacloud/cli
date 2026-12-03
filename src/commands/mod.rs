@@ -6,10 +6,13 @@ pub mod doctor;
 pub(crate) mod functions;
 pub mod hosting;
 pub mod init;
+pub mod login;
+pub mod logout;
 pub mod mcp;
 pub mod site;
 pub mod templates;
 pub mod validate;
+pub mod whoami;
 
 use crate::console::ConsoleApi;
 use crate::endpoint::{Endpoint, TrustedEndpoint};
@@ -28,25 +31,87 @@ use std::path::{Path, PathBuf};
 /// project proofs live, and the language.
 #[derive(Debug)]
 pub struct CliEnv {
-    /// `ZARPA_TOKEN`, checked.
+    /// `ZARPA_TOKEN`, checked; else the saved login (`zarpa login`) of the
+    /// trusted endpoint.
     pub token: anyhow::Result<Secret>,
+    /// The engine base URL a saved login belongs to; `None` for
+    /// `ZARPA_TOKEN`. A saved token is never sent anywhere else.
+    pub token_endpoint: Option<String>,
     /// `ZARPA_ENDPOINT`.
     pub endpoint: Option<String>,
     /// User config folder (`~/.config/zarpa`), outside any project: the
-    /// trusted endpoint and the project proofs (`crate::proof`).
+    /// trusted endpoint, saved logins and the project proofs (`crate::proof`).
     pub config_dir: Option<PathBuf>,
     /// From `LANG`.
     pub locale: Locale,
 }
 
+/// Said when there is neither `ZARPA_TOKEN` nor a saved login.
+pub const NOT_LOGGED_IN: &str =
+    "not logged in: run zarpa login (CI and scripts set ZARPA_TOKEN to an agent token instead)";
+
 impl CliEnv {
+    /// From the process environment; an expiry warning goes to stderr.
     pub fn from_process() -> CliEnv {
-        CliEnv {
-            token: Secret::token_from_env(),
-            endpoint: std::env::var(ENDPOINT_ENV).ok(),
-            config_dir: UserConfig::dir_from_env(),
+        CliEnv::from_vars(&|k| std::env::var(k).ok(), &mut std::io::stderr())
+    }
+
+    /// From the variables `var` reads. The token is `ZARPA_TOKEN` when set,
+    /// else the saved login for the endpoint the user trusts (env, user
+    /// config, default): an expired one is an error, one close to expiry
+    /// prints one warning on `err`.
+    pub fn from_vars(var: &dyn Fn(&str) -> Option<String>, err: &mut dyn Write) -> CliEnv {
+        let config_dir = UserConfig::dir_from(var);
+        let endpoint = var(ENDPOINT_ENV);
+        let mut env = CliEnv {
+            token: Err(anyhow::anyhow!(NOT_LOGGED_IN)),
+            token_endpoint: None,
+            endpoint,
+            config_dir,
             locale: Locale::from_env(),
+        };
+        if let Some(raw) = var(crate::http::TOKEN_ENV) {
+            env.token = Secret::token(&raw);
+            return env;
         }
+        let Some(dir) = env.config_dir.clone() else { return env };
+        let Ok(trusted) = trusted_endpoint(None, &env) else { return env };
+        let base = trusted.endpoint.base().to_string();
+        match crate::auth::store::get(&dir, &trusted.endpoint) {
+            Ok(None) => {}
+            Err(e) => env.token = Err(e.context(format!("cannot read your saved login for {base}"))),
+            Ok(Some((token, meta))) => {
+                let now = time::OffsetDateTime::now_utc();
+                if meta.expiry(now) == crate::auth::Expiry::Expired {
+                    env.token = Err(anyhow::anyhow!(
+                        "your zarpa login for {base} expired on {}; run zarpa login",
+                        term::line(&meta.expires_at)
+                    ));
+                } else {
+                    if let Some(n) = meta.expiry_notice(&base, now) {
+                        let _ = writeln!(err, "{n}");
+                    }
+                    env.token = Ok(token);
+                }
+                env.token_endpoint = Some(base);
+            }
+        }
+        env
+    }
+
+    /// The token for a request to `endpoint`: `ZARPA_TOKEN` goes wherever
+    /// the user points it; a saved login only to its own engine.
+    pub fn token_for(&self, endpoint: &Endpoint) -> anyhow::Result<Secret> {
+        let token = self.token.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
+        if let Some(bound) = &self.token_endpoint
+            && Endpoint::parse(bound).ok().as_ref() != Some(endpoint)
+        {
+            anyhow::bail!(
+                "your saved login is for {bound}, not {endpoint}; run zarpa login --endpoint {endpoint} \
+                 (each engine gets its own login)"
+            );
+        }
+        Ok(token.clone())
     }
 }
 
