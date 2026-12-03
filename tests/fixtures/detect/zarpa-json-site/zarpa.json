@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "site": {
+    "id": "web",
+    "name": "Web",
+    "framework": "vite",
+    "outputDirectory": "./public"
+  }
+}

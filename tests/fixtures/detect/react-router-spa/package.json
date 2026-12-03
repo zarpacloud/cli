@@ -1,0 +1,13 @@
+{
+  "name": "app",
+  "private": true,
+  "scripts": {
+    "build": "react-router build"
+  },
+  "dependencies": {
+    "react-router": "7.1.0"
+  },
+  "devDependencies": {
+    "@react-router/dev": "7.1.0"
+  }
+}

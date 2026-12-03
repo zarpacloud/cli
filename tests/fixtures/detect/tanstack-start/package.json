@@ -1,0 +1,11 @@
+{
+  "name": "app",
+  "private": true,
+  "scripts": {
+    "build": "vinxi build"
+  },
+  "dependencies": {
+    "@tanstack/react-start": "1.90.0",
+    "react": "19.0.0"
+  }
+}

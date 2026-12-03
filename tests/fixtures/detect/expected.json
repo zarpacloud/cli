@@ -1,0 +1,889 @@
+{
+  "angular-ssr": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node dist/store/server/server.mjs",
+      "staticDirs": [
+        "dist/store/browser"
+      ]
+    },
+    "reason": "angular.json builds store with server rendering: a Node server with dist/store/browser served as files",
+    "rule": "angular",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "angular-static": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "fallback": "index.html",
+      "framework": "angular",
+      "install": "npm install",
+      "output": "./dist/shop/browser",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "angular.json builds shop as a static single-page app in dist/shop/browser",
+    "rule": "angular",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "astro-node": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node ./dist/server/entry.mjs",
+      "staticDirs": [
+        "dist/client"
+      ]
+    },
+    "reason": "astro.config.mjs sets output: 'server': a Node server with dist/client served as files",
+    "rule": "astro",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "astro-static": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "framework": "astro",
+      "install": "npm install",
+      "output": "./dist",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "Astro without server output: a static site in dist/",
+    "rule": "astro",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "astro-vercel": {
+    "fixes": [
+      {
+        "file": "astro.config.mjs",
+        "id": "astro_adapter_node",
+        "summary": "@astrojs/vercel builds for another host; switch to @astrojs/node with mode: 'standalone'"
+      }
+    ],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node ./dist/server/entry.mjs",
+      "staticDirs": [
+        "dist/client"
+      ]
+    },
+    "reason": "astro.config.mjs sets output: 'server': a Node server with dist/client served as files",
+    "rule": "astro",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "cra": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "fallback": "index.html",
+      "framework": "react",
+      "install": "npm install",
+      "output": "./build",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "react-scripts builds a static single-page app into build/",
+    "rule": "create_react_app",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "docusaurus": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "framework": "other",
+      "install": "npm install",
+      "output": "./build",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "Docusaurus builds a static site into build",
+    "rule": "static_generator",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "eleventy": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "framework": "other",
+      "install": "npm install",
+      "output": "./_site",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "Eleventy builds a static site into _site",
+    "rule": "static_generator",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "engines-old-pm-field": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "",
+      "framework": "node",
+      "install": "corepack pnpm install --frozen-lockfile",
+      "output": "./",
+      "packageManager": "pnpm",
+      "root": ".",
+      "start": "corepack pnpm run start",
+      "staticDirs": []
+    },
+    "reason": "package.json starts a Node server (express) with corepack pnpm run start",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": [
+      {
+        "id": "engines_node_incompatible",
+        "message": "package.json engines.node is \">=16 <20\", but Zarpa builds and runs Node 22; check that the app works on it"
+      }
+    ]
+  },
+  "expo-web": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npx expo export --platform web",
+      "fallback": "index.html",
+      "framework": "react-native",
+      "install": "npm install",
+      "output": "./dist",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "Expo with react-native-web exports a static web build into dist/",
+    "rule": "expo_web",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "express-port-literal": {
+    "fixes": [
+      {
+        "file": "server.js",
+        "id": "env_port",
+        "summary": "server.js:4 listens on 3000; Zarpa gives the port in PORT: use process.env.PORT ?? 3000"
+      }
+    ],
+    "plan": {
+      "adapter": "ssr",
+      "build": "",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "npm start",
+      "staticDirs": [
+        "public"
+      ]
+    },
+    "reason": "package.json starts a Node server (express) with npm start",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "fastify-main-env-port": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node src/app.js",
+      "staticDirs": []
+    },
+    "reason": "package.json starts a Node server (fastify) with node src/app.js",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "go": {
+    "fixes": [],
+    "plan": null,
+    "reason": "go.mod says this is a Go app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function",
+    "refusal": {
+      "id": "runtime_unsupported",
+      "message": "go.mod says this is a Go app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function"
+    },
+    "rule": "none",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "monorepo": {
+    "candidates": [
+      "apps/docs",
+      "apps/web"
+    ],
+    "fixes": [],
+    "plan": null,
+    "reason": "this is a monorepo root; choose the app with --root (apps/docs, apps/web)",
+    "rule": "monorepo",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "nestjs": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node dist/main",
+      "staticDirs": []
+    },
+    "reason": "package.json starts a Node server (@nestjs/core) with node dist/main",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "next-none-cjs-server-features": {
+    "fixes": [
+      {
+        "file": "next.config.cjs",
+        "id": "next_standalone",
+        "summary": "add output: 'standalone' so the build produces the server Zarpa runs"
+      }
+    ],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ && if [ -d public ]; then cp -r public .next/standalone/; fi",
+      "framework": "nextjs",
+      "install": "npm install",
+      "output": "./.next/standalone",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node server.js"
+    },
+    "reason": "Next.js without output runs a server (app/api/hello/route.ts needs it)",
+    "rule": "nextjs",
+    "sdks": [],
+    "source": "detected",
+    "variables": [
+      {
+        "name": "STRIPE_SECRET_KEY",
+        "secret": true,
+        "seenIn": [
+          "app/api/hello/route.ts:1"
+        ]
+      }
+    ],
+    "warnings": []
+  },
+  "next14-export-distdir": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "framework": "nextjs",
+      "install": "npm install",
+      "output": "./public-site",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "next.config.mjs sets output: 'export', a static site in public-site/",
+    "rule": "nextjs",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "next14-export-js": {
+    "fixes": [
+      {
+        "file": "next.config.js",
+        "id": "next_images_unoptimized",
+        "summary": "next/image needs a server to optimize images; a static export needs images: { unoptimized: true }"
+      }
+    ],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "framework": "nextjs",
+      "install": "npm ci",
+      "output": "./out",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "next.config.js sets output: 'export', a static site in out/",
+    "rule": "nextjs",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "next15-standalone-mjs": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "corepack pnpm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ && if [ -d public ]; then cp -r public .next/standalone/; fi",
+      "framework": "nextjs",
+      "install": "corepack pnpm install --frozen-lockfile",
+      "output": "./.next/standalone",
+      "packageManager": "pnpm",
+      "root": ".",
+      "start": "node server.js"
+    },
+    "reason": "next.config.mjs sets output: 'standalone', a Node server",
+    "rule": "nextjs",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "next16-none-ts": {
+    "fixes": [
+      {
+        "file": "next.config.ts",
+        "id": "next_standalone",
+        "summary": "add output: 'standalone' so the build produces the server Zarpa runs"
+      },
+      {
+        "alternative": true,
+        "file": "next.config.ts",
+        "id": "next_export",
+        "summary": "or add output: 'export': no server feature was found, so the app can be a cheaper static site"
+      }
+    ],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ && if [ -d public ]; then cp -r public .next/standalone/; fi",
+      "framework": "nextjs",
+      "install": "npm install",
+      "output": "./.next/standalone",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node server.js"
+    },
+    "reason": "Next.js without output runs a server by default",
+    "rule": "nextjs",
+    "sdks": [],
+    "source": "detected",
+    "variables": [
+      {
+        "name": "NEXT_PUBLIC_SITE_NAME",
+        "secret": false,
+        "seenIn": [
+          "app/page.tsx:1"
+        ]
+      }
+    ],
+    "warnings": []
+  },
+  "node-plain-index": {
+    "fixes": [
+      {
+        "file": "index.js",
+        "id": "env_port",
+        "summary": "index.js:1 listens on 8080; Zarpa gives the port in PORT: use process.env.PORT ?? 8080"
+      }
+    ],
+    "plan": {
+      "adapter": "ssr",
+      "build": "",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node index.js",
+      "staticDirs": []
+    },
+    "reason": "package.json starts a Node server with node index.js",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "nuxt-ssr": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node .output/server/index.mjs",
+      "staticDirs": [
+        ".output/public"
+      ]
+    },
+    "reason": "Nuxt renders on a Node server (Nitro's default preset) and serves .output/public as files",
+    "rule": "nuxt",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "nuxt-static": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run generate",
+      "framework": "nuxt",
+      "install": "npm install",
+      "output": "./.output/public",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "Nuxt with ssr: false: a static site in .output/public",
+    "rule": "nuxt",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "python": {
+    "fixes": [],
+    "plan": null,
+    "reason": "requirements.txt says this is a Python app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function",
+    "refusal": {
+      "id": "runtime_unsupported",
+      "message": "requirements.txt says this is a Python app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function"
+    },
+    "rule": "none",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "react-router-spa": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "fallback": "index.html",
+      "framework": "remix",
+      "install": "npm install",
+      "output": "./build/client",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "react-router.config.ts sets ssr: false: a static single-page app in build/client",
+    "rule": "react_router",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "react-router-ssr": {
+    "fixes": [
+      {
+        "file": "package.json",
+        "id": "add_serve_package",
+        "summary": "add @react-router/serve to dependencies: it is the server that runs the build"
+      }
+    ],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "npx react-router-serve ./build/server/index.js",
+      "staticDirs": [
+        "build/client"
+      ]
+    },
+    "reason": "React Router renders on the server: a Node server with build/client served as files",
+    "rule": "react_router",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "remix-vite-ssr": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "npx remix-serve ./build/server/index.js",
+      "staticDirs": [
+        "build/client"
+      ]
+    },
+    "reason": "Remix renders on the server: a Node server with build/client served as files",
+    "rule": "react_router",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "sdks": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ && if [ -d public ]; then cp -r public .next/standalone/; fi",
+      "framework": "nextjs",
+      "install": "npm install",
+      "output": "./.next/standalone",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node server.js"
+    },
+    "reason": "next.config.mjs sets output: 'standalone', a Node server",
+    "rule": "nextjs",
+    "sdks": [
+      {
+        "family": "appwrite",
+        "package": "appwrite",
+        "version": "16.0.0"
+      },
+      {
+        "family": "appwrite",
+        "package": "node-appwrite",
+        "version": "14.0.0"
+      },
+      {
+        "family": "supabase",
+        "package": "@supabase/supabase-js",
+        "version": "2.45.0"
+      },
+      {
+        "family": "firebase",
+        "package": "firebase",
+        "version": "11.0.0"
+      }
+    ],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "static-html": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "",
+      "framework": "other",
+      "install": "",
+      "output": "./",
+      "packageManager": "",
+      "root": "."
+    },
+    "reason": "index.html at the root and no package.json: the files are served as they are",
+    "rule": "static_html",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "sveltekit-auto": {
+    "fixes": [
+      {
+        "file": "svelte.config.js",
+        "id": "sveltekit_adapter_node",
+        "summary": "@sveltejs/adapter-auto builds for another host; switch to @sveltejs/adapter-node (dev dependency and svelte.config.js import)"
+      }
+    ],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build && npm prune --omit=dev",
+      "framework": "sveltekit",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node build/index.js"
+    },
+    "reason": "SvelteKit with @sveltejs/adapter-auto: it runs as a Node server once it uses adapter-node",
+    "rule": "sveltekit",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "sveltekit-node-env": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build && npm prune --omit=dev",
+      "framework": "sveltekit",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node build/index.js"
+    },
+    "reason": "svelte.config.js uses adapter-node: a Node server",
+    "rule": "sveltekit",
+    "sdks": [],
+    "source": "detected",
+    "variables": [
+      {
+        "name": "DATABASE_URL",
+        "secret": true,
+        "seenIn": [
+          ".env.example:2",
+          "src/lib/server/db.ts:1"
+        ]
+      },
+      {
+        "name": "MAIL_API_KEY",
+        "secret": true,
+        "seenIn": [
+          "src/hooks.server.ts:2"
+        ]
+      },
+      {
+        "name": "PUBLIC_SITE_URL",
+        "secret": false,
+        "seenIn": [
+          "src/lib/server/db.ts:4"
+        ]
+      },
+      {
+        "name": "SESSION_SECRET",
+        "secret": true,
+        "seenIn": [
+          "src/lib/server/db.ts:1"
+        ]
+      },
+      {
+        "name": "SMTP_PASSWORD",
+        "secret": true,
+        "seenIn": [
+          ".env.example:3"
+        ]
+      },
+      {
+        "name": "VITE_ANALYTICS_ID",
+        "secret": false,
+        "seenIn": [
+          "src/routes/+page.ts:1"
+        ]
+      },
+      {
+        "name": "WEBHOOK_TOKEN",
+        "secret": true,
+        "seenIn": [
+          "src/routes/x.js:1"
+        ]
+      }
+    ],
+    "warnings": []
+  },
+  "sveltekit-static": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "fallback": "200.html",
+      "framework": "sveltekit",
+      "install": "npm install",
+      "output": "./site",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "svelte.config.js uses adapter-static: a static site in site/",
+    "rule": "sveltekit",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "tanstack-start": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "npm run build",
+      "framework": "node",
+      "install": "npm install",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "node .output/server/index.mjs",
+      "staticDirs": [
+        ".output/public"
+      ]
+    },
+    "reason": "TanStack Start runs a Node server (.output/server) and serves .output/public as files",
+    "rule": "tanstack_start",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "vite-react-yarn": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "corepack yarn run build",
+      "fallback": "index.html",
+      "framework": "react",
+      "install": "corepack yarn install --frozen-lockfile",
+      "output": "./web-dist",
+      "packageManager": "yarn",
+      "root": "."
+    },
+    "reason": "Vite builds a static single-page app into web-dist/",
+    "rule": "vite",
+    "sdks": [],
+    "source": "detected",
+    "variables": [
+      {
+        "name": "VITE_MAPS_KEY",
+        "secret": false,
+        "seenIn": [
+          "src/main.tsx:1"
+        ]
+      }
+    ],
+    "warnings": []
+  },
+  "vite-svelte": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "fallback": "index.html",
+      "framework": "vite",
+      "install": "npm install",
+      "output": "./dist",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "Vite builds a static single-page app into dist/",
+    "rule": "vite",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "vite-vue-bun": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "bun run build",
+      "fallback": "index.html",
+      "framework": "vue",
+      "install": "bun install --frozen-lockfile",
+      "output": "./dist",
+      "packageManager": "bun",
+      "root": "."
+    },
+    "reason": "Vite builds a static single-page app into dist/",
+    "rule": "vite",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": [
+      {
+        "id": "bun_install",
+        "message": "bun.lock: the build installs with bun; check that your build image provides it"
+      }
+    ]
+  },
+  "vitepress": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "framework": "other",
+      "install": "npm install",
+      "output": "./docs/.vitepress/dist",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "VitePress builds a static site into docs/.vitepress/dist",
+    "rule": "static_generator",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "zarpa-json-site": {
+    "fixes": [],
+    "plan": {
+      "adapter": "static",
+      "build": "npm run build",
+      "fallback": "index.html",
+      "framework": "vite",
+      "install": "npm install",
+      "output": "./public",
+      "packageManager": "npm",
+      "root": "."
+    },
+    "reason": "zarpa.json declares the site; detection is skipped",
+    "rule": "zarpa_json",
+    "sdks": [],
+    "source": "zarpa.json",
+    "variables": [],
+    "warnings": []
+  }
+}

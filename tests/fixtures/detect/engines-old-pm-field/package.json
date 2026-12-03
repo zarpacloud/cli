@@ -1,0 +1,14 @@
+{
+  "name": "app",
+  "private": true,
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "4.21.0"
+  },
+  "engines": {
+    "node": ">=16 <20"
+  },
+  "packageManager": "pnpm@9.12.0"
+}

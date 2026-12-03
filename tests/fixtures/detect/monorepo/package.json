@@ -1,0 +1,11 @@
+{
+  "name": "app",
+  "private": true,
+  "devDependencies": {
+    "turbo": "2.3.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
