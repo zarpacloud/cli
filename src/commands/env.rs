@@ -164,6 +164,12 @@ fn env_cmd(
     if args.site.is_some() && args.function.is_some() {
         return Err(usage("pass --site or --function, not both"));
     }
+    // Refused before the value is typed: the engine would refuse the key anyway.
+    if let EnvAction::Set { name, .. } = &args.action
+        && let Some(why) = crate::manifest::engine_var_key_refusal(name)
+    {
+        return Err(usage(crate::manifest::reserved_var_message(&term::line(name), &why)));
+    }
     let m = read_manifest(&args.dir.join("zarpa.json"), Mode::Project)?;
     let target = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
     let token = env.token_for(&target.endpoint).map_err(|e| usage(format!("{e:#}")))?;

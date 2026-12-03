@@ -90,7 +90,7 @@ fn constants_match_the_contract() {
             "NEXT_PUBLIC_ZARPA_PROJECT",
             "NEXT_PUBLIC_ZARPA_DATABASE",
             "NEXT_PUBLIC_ZARPA_CLIENT_KEY",
-            "ZARPA_API_KEY",
+            "SERVER_API_KEY",
             "ZARPA_DEMO_EMAIL",
             "ZARPA_DEMO_PASSWORD"
         ]
@@ -1147,8 +1147,12 @@ fn one_source_at_most() {
         "/site/variables/0/secret",
         "server key",
     );
-    // Zarpa's own names only for values Zarpa knows.
-    assert_project_issue(&site_with_vars(json!([{ "name": "ZARPA_THING" }])), "/site/variables/0/name", "\"from\"");
+    // NEXT_PUBLIC_ZARPA_ names only for values Zarpa knows.
+    assert_project_issue(
+        &site_with_vars(json!([{ "name": "NEXT_PUBLIC_ZARPA_THING", "secret": false }])),
+        "/site/variables/0/name",
+        "\"from\"",
+    );
     let ok = site_with_vars(json!([{ "name": "NEXT_PUBLIC_ZARPA_ENDPOINT", "secret": false, "from": "endpoint" }]));
     assert!(manifest::validate(&ok, Mode::Project).is_ok());
 }
@@ -1309,4 +1313,83 @@ fn validate_command_template_flag() {
     let code = validate::run(&path, Mode::Template, &mut out, &mut err);
     assert_eq!(code, exit::USAGE);
     assert!(String::from_utf8(out).unwrap().contains("a template needs \"id\""));
+}
+
+// ---- reserved variable keys (engine `vars::validate_key`) -------------------
+
+#[test]
+fn engine_var_key_rule_lists_every_reserved_case() {
+    use manifest::engine_var_key_refusal as refusal;
+    // Reserved prefixes, in any case.
+    for key in [
+        "APPWRITE_X",
+        "appwrite_x",
+        "Appwrite_Function_Id",
+        "ZARPA_API_KEY",
+        "zarpa_api_key",
+        "Zarpa_Region",
+        "ZARPA_",
+        "OPEN_RUNTIMES_SECRET",
+        "open_runtimes_secret",
+        "Open_Runtimes_Entrypoint",
+    ] {
+        assert!(refusal(key).is_some_and(|w| w.contains("prefix")), "{key}");
+    }
+    // Reserved names, in any case.
+    for key in [
+        "NODE_OPTIONS",
+        "node_options",
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NODE_USE_ENV_PROXY",
+        "Node_Use_Env_Proxy",
+    ] {
+        assert!(refusal(key).is_some_and(|w| w.contains("reserved")), "{key}");
+    }
+    // The key shape.
+    for key in ["", "1ABC", "A-B", "A B", "Ñ", &"A".repeat(256)] {
+        assert!(refusal(key).is_some_and(|w| w.contains("255")), "{key:?}");
+    }
+    // Accepted: the replacements, and names that only contain a reserved word.
+    for key in [
+        "SERVER_API_KEY",
+        "_PRIVATE",
+        "a",
+        "NEXT_PUBLIC_ZARPA_ENDPOINT",
+        "PUBLIC_ZARPA_ENDPOINT",
+        "MY_ZARPA_KEY",
+        "NODE_ENV",
+        "NODE_OPTIONS_X",
+        "HTTP_PROXY_URL",
+        "APPWRITE",
+        "OPEN_RUNTIMES",
+        &"A".repeat(255),
+    ] {
+        assert_eq!(refusal(key), None, "{key}");
+    }
+}
+
+#[test]
+fn reserved_variable_keys_fail_validation_with_a_rename_hint() {
+    // A value Zarpa knows does not make a reserved key deployable.
+    let v = site_with_vars(json!([{ "name": "ZARPA_API_KEY", "from": "serverKey" }]));
+    assert_project_issue(&v, "/site/variables/0/name", "the engine refuses it");
+    assert_project_issue(&v, "/site/variables/0/name", "SERVER_API_KEY");
+    let v = site_with_vars(json!([{ "name": "APPWRITE_REGION", "secret": false, "default": "eu" }]));
+    assert_project_issue(&v, "/site/variables/0/name", "for example to REGION");
+    let v = site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--max-old-space-size=512" }]));
+    assert_project_issue(&v, "/site/variables/0/name", "pick another name");
+    // Function variables follow the same rule.
+    let mut v = load_v2("full.json");
+    v["functions"][0]["variables"][0] = json!({ "name": "OPEN_RUNTIMES_HOST", "secret": false, "default": "x" });
+    assert_project_issue(&v, "/functions/0/variables/0/name", "OPEN_RUNTIMES_");
+    // The replacement is accepted.
+    let ok = site_with_vars(json!([{ "name": "SERVER_API_KEY", "from": "serverKey" }]));
+    assert!(manifest::validate(&ok, Mode::Project).is_ok());
 }

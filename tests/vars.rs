@@ -249,6 +249,25 @@ fn env_set_refuses_value_argument() {
 }
 
 #[test]
+fn env_set_refuses_a_reserved_key_before_reading_the_value() {
+    let server = MockServer::start();
+    let any = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
+    });
+    let p = project(&server);
+    for name in ["ZARPA_API_KEY", "appwrite_x", "NODE_OPTIONS"] {
+        let (code, _, err) =
+            p.run(&server, EnvAction::Set { name: name.into(), value_on_argv: false }, false, "zk_never_read");
+        assert_eq!(code, exit::USAGE, "{name}");
+        assert!(err.contains("the engine refuses it"), "{err}");
+    }
+    let (_, _, err) = p.run(&server, EnvAction::Set { name: "ZARPA_API_KEY".into(), value_on_argv: false }, false, "");
+    assert!(err.contains("SERVER_API_KEY"), "{err}");
+    assert_eq!(any.calls(), 0);
+}
+
+#[test]
 fn env_set_reads_piped_stdin() {
     let server = MockServer::start();
     engine_with(&server, json!([]), json!([]));

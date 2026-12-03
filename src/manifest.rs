@@ -128,10 +128,63 @@ pub const BUILTIN_ENV: [&str; 7] = [
     "NEXT_PUBLIC_ZARPA_PROJECT",
     "NEXT_PUBLIC_ZARPA_DATABASE",
     "NEXT_PUBLIC_ZARPA_CLIENT_KEY",
-    "ZARPA_API_KEY",
+    "SERVER_API_KEY",
     "ZARPA_DEMO_EMAIL",
     "ZARPA_DEMO_PASSWORD",
 ];
+
+/// Key prefixes the engine reserves for site and function variables
+/// (platform and runtime settings), compared ignoring case. Same list as
+/// the engine's `zarpa-functions` `vars::validate_key`.
+pub const RESERVED_VAR_PREFIXES: [&str; 3] = ["APPWRITE_", "ZARPA_", "OPEN_RUNTIMES_"];
+/// Keys the engine reserves (they change how the runtime starts or reaches
+/// the network), compared ignoring case. Same list as the engine's.
+pub const RESERVED_VAR_NAMES: [&str; 6] =
+    ["NODE_OPTIONS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "NODE_USE_ENV_PROXY"];
+
+/// Why the engine refuses `key` as a site or function variable
+/// (`400 variable_invalid_key`), or `None` when it accepts it. Mirrors the
+/// engine exactly: 1 to 255 of `A-Z a-z 0-9 _`, not starting with a digit,
+/// and no reserved prefix or name in any case.
+pub fn engine_var_key_refusal(key: &str) -> Option<String> {
+    let b = key.as_bytes();
+    let shape = !b.is_empty()
+        && b.len() <= 255
+        && (b[0].is_ascii_alphabetic() || b[0] == b'_')
+        && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
+    if !shape {
+        return Some("is not 1 to 255 characters of A-Z, a-z, 0-9 and _ starting with a letter or _".into());
+    }
+    let upper = key.to_ascii_uppercase();
+    if let Some(p) = RESERVED_VAR_PREFIXES.iter().find(|p| upper.starts_with(*p)) {
+        return Some(format!("starts with {p}, a prefix the platform reserves for its own settings"));
+    }
+    if RESERVED_VAR_NAMES.contains(&upper.as_str()) {
+        return Some("is reserved: the runtime sets it to start the app and reach the network".into());
+    }
+    None
+}
+
+/// A name to use instead of a reserved one: `ZARPA_API_KEY` becomes
+/// `SERVER_API_KEY`, any other reserved prefix is dropped.
+fn unreserved_name(key: &str) -> Option<String> {
+    let upper = key.to_ascii_uppercase();
+    if upper == "ZARPA_API_KEY" {
+        return Some("SERVER_API_KEY".into());
+    }
+    let p = RESERVED_VAR_PREFIXES.iter().find(|p| upper.starts_with(*p))?;
+    let rest = &upper[p.len()..];
+    (!rest.is_empty() && engine_var_key_refusal(rest).is_none()).then(|| rest.to_string())
+}
+
+/// The `zarpa validate` message for a reserved variable key, with the fix.
+pub fn reserved_var_message(key: &str, why: &str) -> String {
+    let rename = match unreserved_name(key) {
+        Some(n) => format!("rename it, for example to {n}, and read that name in the app"),
+        None => "pick another name and read that name in the app".into(),
+    };
+    format!("variable {key} {why}, so the engine refuses it; {rename}")
+}
 
 /// Largest `size` a template may give a string attribute. Longer text belongs
 /// in storage; the engine allows more, the contract keeps rows small.
@@ -1449,7 +1502,7 @@ fn check_permissions(perms: &[String], public: bool, what: &str, id: &str, at: &
                 format!(
                     "{p}: the contract forbids public writes, so role \"{role}\" cannot {action} in {what} \"{id}\", \
                      even with \"public\": true (it only unlocks read(\"any\")). Write through a server route \
-                     that uses the project key (ZARPA_API_KEY) and validates the input, or grant {action} to \"users\""
+                     that uses the project key (SERVER_API_KEY) and validates the input, or grant {action} to \"users\""
                 ),
             ));
             continue;
@@ -1802,11 +1855,15 @@ fn check_variable(m: &Manifest, v: &Variable, list_at: &str, at: &str, out: &mut
     if v.default.as_deref().is_some_and(|d| KEY_PREFIXES.iter().any(|k| d.starts_with(k))) {
         out.push(Issue::new(format!("{at}/default"), format!("the default of {name} looks like a real key")));
     }
-    if is_zarpa_name(name) && v.from.is_none() {
+    // The engine's own key rule first: a name it refuses fails every
+    // deploy, whatever its source.
+    if let Some(why) = engine_var_key_refusal(name) {
+        out.push(Issue::new(format!("{at}/name"), reserved_var_message(name, &why)));
+    } else if is_zarpa_name(name) && v.from.is_none() {
         out.push(Issue::new(
             format!("{at}/name"),
             format!(
-                "{name} uses the ZARPA_ / NEXT_PUBLIC_ZARPA_ prefix, which belongs to zarpa; pick another name, \
+                "{name} uses the NEXT_PUBLIC_ZARPA_ prefix, which belongs to zarpa; pick another name, \
                  or take the value Zarpa knows with \"from\""
             ),
         ));
