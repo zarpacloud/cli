@@ -22,7 +22,11 @@ pub fn rule(ctx: &Ctx) -> Option<Found> {
     }
     let config = ctx.config("next.config");
     let text = config.as_ref().map_or("", |(_, t)| t.as_str());
-    let file = config.as_ref().map_or_else(|| "next.config.mjs".to_string(), |(f, _)| f.clone());
+    let file = config
+        .as_ref()
+        .map(|(f, _)| f.clone())
+        .or_else(|| ctx.config_name("next.config"))
+        .unwrap_or_else(|| "next.config.mjs".to_string());
     match string_prop(text, "output").as_deref() {
         Some("export") => {
             let out = string_prop(text, "distDir").unwrap_or_else(|| "out".into());

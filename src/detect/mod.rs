@@ -306,6 +306,16 @@ impl Ctx {
         })
     }
 
+    /// The first `stem.<ext>` config entry that exists in any form, a
+    /// symbolic link included (it is never read, but a fix must name it,
+    /// so writing to it is refused instead of creating a second config).
+    pub fn config_name(&self, stem: &str) -> Option<String> {
+        ["ts", "mts", "mjs", "js", "cjs", "cts"]
+            .iter()
+            .map(|ext| format!("{stem}.{ext}"))
+            .find(|n| std::fs::symlink_metadata(self.dir.join(n)).is_ok())
+    }
+
     /// Every source file below the folder (bounded walk, links never
     /// followed, [`SKIP_DIRS`] skipped), as `(relative path, text)`.
     pub fn sources(&self) -> Vec<(String, String)> {
