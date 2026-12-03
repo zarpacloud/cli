@@ -114,6 +114,9 @@ zarpa site download [--deployment <id>] [--out <dir>] [--archive]   # a deployme
 zarpa fn download <id> [--deployment <id>] [--out <dir>] [--archive]
 zarpa schema diff [--json]        # missing, changed and extra schema items; exit 1 when they differ
 zarpa schema prune [--yes]        # remove what zarpa.json lacks (with an agent token: one approval each)
+zarpa db snapshots [--json]       # daily, before-a-change and point-in-time snapshots
+zarpa db restore --snapshot <id> | --before <change id> | --at <time> [--yes]   # type the project id to confirm
+zarpa db restore status [<id>] | undo <id>   # pause, report; undo within 7 days
 ```
 
 Run `zarpa <command> --help` for every flag.

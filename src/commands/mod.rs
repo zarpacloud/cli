@@ -1,6 +1,7 @@
 //! Commands. Each `run` returns a process exit code (see `crate::exit`)
 //! and takes everything it reads from the environment as arguments, so
 //! tests drive it without touching the real environment.
+pub mod db;
 pub mod deploy;
 pub mod doctor;
 pub mod download;

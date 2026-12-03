@@ -102,6 +102,12 @@ enum Command {
         #[command(subcommand)]
         action: EnvCommand,
     },
+    /// The project database's snapshots and restores (restore asks for the typed project id;
+    /// with an agent token it waits for an owner's or admin's approval).
+    Db {
+        #[command(subcommand)]
+        action: DbCommand,
+    },
     /// Functions: download a deployment's code.
     Fn {
         #[command(subcommand)]
@@ -226,6 +232,66 @@ enum Command {
         /// Start directory (default: the current one).
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+}
+
+/// Flags every `zarpa db` subcommand takes.
+#[derive(clap::Args)]
+struct DbTarget {
+    /// Project folder.
+    #[arg(long, default_value = ".")]
+    dir: PathBuf,
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long, help = ENDPOINT_HELP)]
+    endpoint: Option<String>,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum DbCommand {
+    /// The project's snapshots: daily, before a change, and for a moment.
+    Snapshots {
+        #[command(flatten)]
+        target: DbTarget,
+    },
+    /// Restore the database from a snapshot, to before a change, or to a moment.
+    Restore {
+        #[command(subcommand)]
+        sub: Option<RestoreCommand>,
+        /// Snapshot id.
+        #[arg(long, conflicts_with_all = ["before", "at"])]
+        snapshot: Option<String>,
+        /// A change id from the console's timeline: restore to one second before it.
+        #[arg(long, conflicts_with = "at")]
+        before: Option<String>,
+        /// A moment (2026-12-03T14:32:00Z), within the plan's point-in-time window.
+        #[arg(long)]
+        at: Option<String>,
+        /// Skip typing the project id (scripts).
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        target: DbTarget,
+    },
+}
+
+#[derive(Subcommand)]
+enum RestoreCommand {
+    /// A restore's state, pause and report (default: the newest).
+    Status {
+        restore: Option<String>,
+        #[command(flatten)]
+        target: DbTarget,
+    },
+    /// Swap the database back to how it was before a restore (within 7 days).
+    Undo {
+        restore: Option<String>,
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        target: DbTarget,
     },
 }
 
@@ -463,6 +529,37 @@ fn main() -> ExitCode {
                 tty,
             };
             envcmd::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
+        }
+        Command::Db { action } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::db::{self, DbAction, DbArgs};
+            let (action, yes, t) = match action {
+                DbCommand::Snapshots { target } => (DbAction::Snapshots, false, target),
+                DbCommand::Restore { sub: Some(RestoreCommand::Status { restore, target }), .. } => {
+                    (DbAction::Status { restore }, false, target)
+                }
+                DbCommand::Restore { sub: Some(RestoreCommand::Undo { restore, yes, target }), .. } => {
+                    (DbAction::Undo { restore }, yes, target)
+                }
+                DbCommand::Restore { sub: None, snapshot, before, at, yes, target } => {
+                    (DbAction::Restore { snapshot, before, at }, yes, target)
+                }
+            };
+            let stdin = std::io::stdin();
+            let args = DbArgs {
+                action,
+                dir: t.dir,
+                project: t.project,
+                endpoint: t.endpoint,
+                json: t.json,
+                yes,
+                interactive: stdin.is_terminal() && !t.json,
+                wait: zarpa_cli::commands::hosting::Wait {
+                    interval: std::time::Duration::from_secs(3),
+                    timeout: std::time::Duration::from_secs(60 * 60),
+                },
+            };
+            db::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
         }
         Command::Fn { action: FnCommand::Download { id, deployment, out: dest, archive, dir, project, endpoint } } => {
             let args = zarpa_cli::commands::download::DownloadArgs {

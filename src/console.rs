@@ -116,6 +116,17 @@ impl ConsoleApi {
         http::json(self.http.send(rb)?)
     }
 
+    /// `GET <console path>`: the JSON answer.
+    pub fn get(&self, path: &str) -> Result<Value, ApiError> {
+        self.call(Method::GET, path, None)
+    }
+
+    /// `POST <console path>` with a JSON body: the JSON answer (a `202`
+    /// that waits for approval carries `approvalId`).
+    pub fn post(&self, path: &str, body: &Value) -> Result<Value, ApiError> {
+        self.call(Method::POST, path, Some(body))
+    }
+
     /// `GET /me`: the token's organization.
     pub fn me(&self) -> Result<Me, ApiError> {
         let v = self.call(Method::GET, "/me", None)?;
