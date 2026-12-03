@@ -1,0 +1,234 @@
+[
+  {
+    "id": "next_standalone",
+    "kind": "edit_file",
+    "summary": {
+      "en": "Add output: 'standalone' to next.config so the build makes the server the app runs on, then deploy again.",
+      "es": "Añade output: 'standalone' a next.config para que el build genere el servidor de la app y vuelve a desplegar."
+    }
+  },
+  {
+    "id": "next_export",
+    "kind": "edit_file",
+    "summary": {
+      "en": "Add output: 'export' to next.config to publish a static site, or deploy the app with a server.",
+      "es": "Añade output: 'export' a next.config para publicar un sitio estático, o despliega la app con servidor."
+    }
+  },
+  {
+    "id": "next_images_unoptimized",
+    "kind": "edit_file",
+    "summary": {
+      "en": "A static export cannot optimize images: set images: { unoptimized: true } in next.config.",
+      "es": "Un sitio estático no puede optimizar imágenes: pon images: { unoptimized: true } en next.config."
+    }
+  },
+  {
+    "id": "sveltekit_adapter_node",
+    "kind": "edit_file",
+    "summary": {
+      "en": "Use @sveltejs/adapter-node in svelte.config so the build makes a Node server, then deploy again.",
+      "es": "Usa @sveltejs/adapter-node en svelte.config para que el build genere un servidor Node y vuelve a desplegar."
+    }
+  },
+  {
+    "id": "astro_adapter_node",
+    "kind": "edit_file",
+    "summary": {
+      "en": "Add the @astrojs/node adapter (mode 'standalone') to astro.config so the build makes a Node server.",
+      "es": "Añade el adaptador @astrojs/node (modo 'standalone') a astro.config para que el build genere un servidor Node."
+    }
+  },
+  {
+    "id": "env_port",
+    "kind": "edit_file",
+    "summary": {
+      "en": "Make the server listen on process.env.PORT; the platform sets it and a fixed port is never reached.",
+      "es": "Haz que el servidor escuche en process.env.PORT; la plataforma lo define y un puerto fijo nunca recibe tráfico."
+    }
+  },
+  {
+    "id": "add_serve_package",
+    "kind": "edit_file",
+    "summary": {
+      "en": "Add the package that serves the build (such as @react-router/serve) to dependencies in package.json.",
+      "es": "Añade a dependencies en package.json el paquete que sirve el build (por ejemplo @react-router/serve)."
+    }
+  },
+  {
+    "id": "build_disk_full",
+    "kind": "edit_file",
+    "summary": {
+      "en": "The build ran out of disk space. Install with npm ci, keep build tools in devDependencies and check the output directory; or build on your machine and upload the result.",
+      "es": "El build se quedó sin espacio. Instala con npm ci, deja las herramientas de build en devDependencies y revisa la carpeta de salida; o compila en tu equipo y sube el resultado."
+    }
+  },
+  {
+    "id": "build_out_of_memory",
+    "kind": "set_variable",
+    "summary": {
+      "en": "The build ran out of memory. Limit the bundler with the site variable NODE_OPTIONS=--max-old-space-size=1536 and one build worker, or build on your machine and upload the result.",
+      "es": "El build se quedó sin memoria. Limita el empaquetador con la variable del sitio NODE_OPTIONS=--max-old-space-size=1536 y un solo proceso de build, o compila en tu equipo y sube el resultado."
+    }
+  },
+  {
+    "id": "build_tmp_noexec",
+    "kind": "set_variable",
+    "summary": {
+      "en": "Native build tools may not run from /tmp. Set the non-secret site variable SWC_NATIVE_BINDING_CACHE=/code/.swc-cache (or put the tool's cache inside the project folder) and deploy again.",
+      "es": "Las herramientas nativas de build no pueden ejecutarse desde /tmp. Define la variable no secreta del sitio SWC_NATIVE_BINDING_CACHE=/code/.swc-cache (o lleva su caché a la carpeta del proyecto) y vuelve a desplegar."
+    }
+  },
+  {
+    "id": "server_bundle_too_large",
+    "kind": "edit_file",
+    "summary": {
+      "en": "The server bundle is too big to run. Ship only what the server needs: output: 'standalone' for Next.js, build tools in devDependencies.",
+      "es": "El paquete del servidor es demasiado grande. Incluye solo lo que el servidor necesita: output: 'standalone' en Next.js y las herramientas de build en devDependencies."
+    }
+  },
+  {
+    "id": "app_not_listening",
+    "kind": "edit_file",
+    "summary": {
+      "en": "The app never opened its port. Listen on process.env.PORT and start within 18 seconds.",
+      "es": "La app nunca abrió su puerto. Escucha en process.env.PORT y arranca en menos de 18 segundos."
+    }
+  },
+  {
+    "id": "start_command_missing",
+    "kind": "edit_file",
+    "summary": {
+      "en": "A Node app needs a start command: add a start script to package.json or set startCommand in zarpa.json.",
+      "es": "Una app Node necesita un comando de inicio: añade el script start a package.json o define startCommand en zarpa.json."
+    }
+  },
+  {
+    "id": "plan_without_functions",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "This plan has no functions or apps with a server. Upgrade the plan, or publish the app as a static site.",
+      "es": "Este plan no incluye funciones ni apps con servidor. Mejora el plan o publica la app como sitio estático."
+    }
+  },
+  {
+    "id": "variables_missing",
+    "kind": "set_variable",
+    "summary": {
+      "en": "Set the required variables (zarpa env set NAME) and deploy again.",
+      "es": "Define las variables obligatorias (zarpa env set NOMBRE) y vuelve a desplegar."
+    }
+  },
+  {
+    "id": "runtime_unsupported",
+    "kind": "edit_file",
+    "summary": {
+      "en": "This runtime is not available here. Use node-22 or bun-1.3.",
+      "es": "Este runtime no está disponible aquí. Usa node-22 o bun-1.3."
+    }
+  },
+  {
+    "id": "platform_pending_approval",
+    "kind": "wait_approval",
+    "summary": {
+      "en": "Adding this web address is waiting for an owner or admin to approve it in the console; try again once it is approved.",
+      "es": "Añadir esta dirección web espera a que un propietario o administrador la apruebe en la consola; vuelve a intentarlo cuando esté aprobada."
+    }
+  },
+  {
+    "id": "unknown_origin",
+    "kind": "console",
+    "summary": {
+      "en": "Add this web address as a platform of the project: platforms in zarpa.json, or the console's Platforms page.",
+      "es": "Añade esta dirección web como plataforma del proyecto: platforms en zarpa.json o la página Plataformas de la consola."
+    }
+  },
+  {
+    "id": "secret_key_in_browser",
+    "kind": "console",
+    "summary": {
+      "en": "Secret keys (zk_) are for servers. In the browser use the publishable key (zpk_) or a user session, and move this call to your server.",
+      "es": "Las claves secretas (zk_) son para servidores. En el navegador usa la clave publicable (zpk_) o una sesión de usuario, y mueve esta llamada a tu servidor."
+    }
+  },
+  {
+    "id": "client_key_required",
+    "kind": "set_variable",
+    "summary": {
+      "en": "This project requires a publishable key: send its zpk_ key from the app's public config (header X-Zarpa-Client-Key).",
+      "es": "Este proyecto exige una clave publicable: envía su clave zpk_ desde la configuración pública de la app (cabecera X-Zarpa-Client-Key)."
+    }
+  },
+  {
+    "id": "scope_missing",
+    "kind": "console",
+    "summary": {
+      "en": "The key or login lacks the permission named here. Agents: sign in again asking for it. Keys: add it to the key in the console.",
+      "es": "La clave o el inicio de sesión no tiene el permiso indicado. Agentes: vuelve a iniciar sesión pidiéndolo. Claves: añádelo a la clave en la consola."
+    }
+  },
+  {
+    "id": "approval_required",
+    "kind": "wait_approval",
+    "summary": {
+      "en": "An owner or admin of the organization must approve this in the console; it runs once approved.",
+      "es": "Un propietario o administrador de la organización debe aprobarlo en la consola; se ejecuta al aprobarse."
+    }
+  },
+  {
+    "id": "token_expired",
+    "kind": "relogin",
+    "summary": {
+      "en": "The login expired or was revoked: run zarpa login again.",
+      "es": "El inicio de sesión caducó o fue revocado: ejecuta zarpa login de nuevo."
+    }
+  },
+  {
+    "id": "device_code_expired",
+    "kind": "relogin",
+    "summary": {
+      "en": "The sign-in code expired before it was approved: run zarpa login again.",
+      "es": "El código de inicio de sesión caducó antes de aprobarse: ejecuta zarpa login de nuevo."
+    }
+  },
+  {
+    "id": "device_access_denied",
+    "kind": "relogin",
+    "summary": {
+      "en": "The sign-in was denied in the browser: run zarpa login again if that was a mistake.",
+      "es": "El inicio de sesión se rechazó en el navegador: ejecuta zarpa login de nuevo si fue un error."
+    }
+  },
+  {
+    "id": "project_not_linked",
+    "kind": "run",
+    "summary": {
+      "en": "This folder is not linked to a project: run zarpa link.",
+      "es": "Esta carpeta no está vinculada a un proyecto: ejecuta zarpa link."
+    }
+  },
+  {
+    "id": "schema_destructive_change",
+    "kind": "run",
+    "summary": {
+      "en": "This change removes data. Review it, then run zarpa schema prune, which asks for approval.",
+      "es": "Este cambio borra datos. Revísalo y ejecuta zarpa schema prune, que pide aprobación."
+    }
+  },
+  {
+    "id": "rate_limited",
+    "kind": "retry_after",
+    "summary": {
+      "en": "Too many requests right now: wait a moment, then try again.",
+      "es": "Demasiadas solicitudes ahora mismo: espera un momento y vuelve a intentarlo."
+    }
+  },
+  {
+    "id": "limit_exceeded",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "The project reached a limit of its plan. Upgrade the plan or free some room.",
+      "es": "El proyecto alcanzó un límite de su plan. Mejora el plan o libera espacio."
+    }
+  }
+]

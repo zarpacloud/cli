@@ -12,6 +12,13 @@
 //!   one key in any of them blocks the upload. The files become the
 //!   server's `fn op=deploy`, inline.
 //! - `doctor_local`: that key scan alone.
+//! - `link_dir`: `zarpa link` for a folder under the start directory. It
+//!   only plans (`--dry-run --json`: nothing is written) unless `apply` is
+//!   true; applying needs `project` and a login the bridge already has. It
+//!   never starts a browser login: without one it answers with the
+//!   relogin fix, for a person to run `zarpa login` in a terminal.
+//! - `compat_scan`: `zarpa doctor --compat` on a folder (embedded matrix,
+//!   no network), as compact JSON within a byte budget.
 //!
 //! Rules: the token comes from `ZARPA_TOKEN`, else from the saved login of
 //! `zarpa login` (so agent configs carry no token), and is never written to
@@ -22,6 +29,7 @@
 use super::{CliEnv, trusted_endpoint};
 use crate::endpoint::Endpoint;
 use crate::exit;
+use crate::fixhint::Fix;
 use crate::http::{Http, Secret};
 use crate::localscan;
 use crate::pack;
@@ -41,11 +49,17 @@ pub struct McpArgs {
 /// Names of the local tools.
 pub const DEPLOY_DIR: &str = "deploy_dir";
 pub const DOCTOR_LOCAL: &str = "doctor_local";
+pub const LINK_DIR: &str = "link_dir";
+pub const COMPAT_SCAN: &str = "compat_scan";
+/// The most `compat_scan` answers with (findings past it are counted only).
+pub const COMPAT_BUDGET: usize = 12 * 1024;
+/// The most `link_dir` answers with before it drops the patch diffs.
+const LINK_BUDGET: usize = 32 * 1024;
 /// Inline code the server takes (larger folders: `zarpa deploy --functions`).
 const INLINE_LIMITS: pack::Limits =
     pack::Limits { max_files: 50, max_bytes: 256 * 1024, describe: "50 files or 256 KiB" };
 
-/// The two local tools, as `tools/list` shows them.
+/// The local tools, as `tools/list` shows them.
 pub fn local_tools() -> Vec<Value> {
     vec![
         json!({
@@ -65,6 +79,20 @@ pub fn local_tools() -> Vec<Value> {
             "description": "Scan the start directory for Zarpa keys in files git or the browser can see.",
             "inputSchema": {"type": "object", "properties": {"dir": {"type": "string", "description": "relative folder, default ."}}}
         }),
+        json!({
+            "name": LINK_DIR,
+            "description": "Plan zarpa link for a folder under the start directory (detection, config fixes, files it would write). With apply=true and project, link it (needs a login; never opens one).",
+            "inputSchema": {"type": "object", "properties": {
+                "dir": {"type": "string", "description": "relative folder, default ."},
+                "project": {"type": "string", "description": "project id, required with apply"},
+                "apply": {"type": "boolean", "description": "write the files and link; default false (plan only)"}
+            }}
+        }),
+        json!({
+            "name": COMPAT_SCAN,
+            "description": "Scan a folder for Appwrite, Supabase and Firebase use: SDK versions, what Zarpa does not serve as is (file:line) and the migration plan. Compact JSON.",
+            "inputSchema": {"type": "object", "properties": {"dir": {"type": "string", "description": "relative folder, default ."}}}
+        }),
     ]
 }
 
@@ -73,6 +101,8 @@ struct Bridge<'a> {
     http: Http,
     endpoint: Endpoint,
     token: Option<Secret>,
+    /// The environment the bridge started with (`link_dir` runs `link` in it).
+    env: CliEnv,
     start: PathBuf,
     /// The version a legacy client negotiated with `initialize`.
     legacy_version: Option<String>,
@@ -104,7 +134,7 @@ pub fn run(args: &McpArgs, env: CliEnv, input: &mut dyn BufRead, out: &mut dyn W
         }
     };
     let _ = writeln!(err, "zarpa mcp: bridging stdio to {}/v1/zarpa/mcp", endpoint.base());
-    let mut b = Bridge { http: Http::new(), endpoint, token, start, legacy_version: None, err };
+    let mut b = Bridge { http: Http::new(), endpoint, token, env, start, legacy_version: None, err };
     let mut line = String::new();
     loop {
         line.clear();
@@ -131,6 +161,24 @@ pub fn run(args: &McpArgs, env: CliEnv, input: &mut dyn BufRead, out: &mut dyn W
 
 fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// A tool result with `text`.
+fn tool_text(id: &Value, modern: bool, text: String, is_error: bool) -> Value {
+    let mut result = json!({"content": [{"type": "text", "text": text}]});
+    if is_error {
+        result["isError"] = json!(true);
+    }
+    if modern {
+        result["resultType"] = json!("complete");
+    }
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+/// A tool error with a catalog fix: `{err, msg, fix, fixId}`.
+fn tool_fix(id: &Value, modern: bool, err: &str, msg: &str, fix: &Fix) -> Value {
+    let text = json!({"err": err, "msg": msg, "fix": fix.human(), "fixId": fix.id}).to_string();
+    tool_text(id, modern, text, true)
 }
 
 /// A tool error result, `{err, msg, fix}` like the server's.
@@ -168,7 +216,7 @@ impl Bridge<'_> {
         let method = msg["method"].as_str().unwrap_or("").to_string();
         if method == "tools/call" {
             let name = msg["params"]["name"].as_str().unwrap_or("");
-            if name == DEPLOY_DIR || name == DOCTOR_LOCAL {
+            if [DEPLOY_DIR, DOCTOR_LOCAL, LINK_DIR, COMPAT_SCAN].contains(&name) {
                 let id = id.unwrap_or(Value::Null);
                 return Some(self.local_tool(&id, name, &msg));
             }
@@ -260,6 +308,13 @@ impl Bridge<'_> {
                 );
             }
         };
+        if name == LINK_DIR {
+            return self.link_dir(id, modern, &dir, &args);
+        }
+        if name == COMPAT_SCAN {
+            let report = crate::compat::scan(&dir, &crate::compat::matrix::Matrix::embedded());
+            return tool_text(id, modern, compact_report(&report, COMPAT_BUDGET), false);
+        }
         if name == DOCTOR_LOCAL {
             let scan = localscan::scan(&dir, localscan::MAX_SCANNED_FILES);
             let findings: Vec<Value> = scan
@@ -310,6 +365,49 @@ impl Bridge<'_> {
         self.forward(&raw, &call).unwrap_or_else(|m| rpc_error(id, -32603, &m))
     }
 
+    /// `link_dir`: the link plan, or (with `apply`) the link itself.
+    fn link_dir(&mut self, id: &Value, modern: bool, dir: &Path, args: &Map<String, Value>) -> Value {
+        let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(false);
+        let project = args.get("project").and_then(Value::as_str).map(str::to_string);
+        if apply {
+            if project.is_none() {
+                return tool_error(id, modern, "invalid_arg", "apply needs project", "Pass the project id to link.");
+            }
+            // Never a browser login from here: a person logs in in a terminal.
+            if self.token.is_none() {
+                let fix = Fix::of("token_expired", Some("zarpa login".into()));
+                return tool_fix(id, modern, "not_logged_in", "Linking needs a login; this MCP server has none.", &fix);
+            }
+        }
+        let link_args = super::link::LinkArgs {
+            dir: dir.to_path_buf(),
+            project,
+            yes: apply,
+            dry_run: !apply,
+            json: true,
+            endpoint: Some(self.endpoint.base().to_string()),
+            interactive: false,
+            login: super::login::LoginArgs { no_browser: true, ..Default::default() },
+            ..Default::default()
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = super::link::run(&link_args, self.env.duplicate(), &mut out, &mut err);
+        let line = String::from_utf8_lossy(&out).lines().rev().find(|l| l.starts_with('{')).unwrap_or("").to_string();
+        let Ok(mut v) = serde_json::from_str::<Value>(&line) else {
+            let msg = String::from_utf8_lossy(&err).lines().next().unwrap_or("zarpa link failed").to_string();
+            return tool_error(id, modern, "link_failed", &crate::term::line(&msg), "Run zarpa link in a terminal.");
+        };
+        if v.to_string().len() > LINK_BUDGET
+            && let Some(patches) = v["patches"].as_array_mut()
+        {
+            for p in patches.iter_mut().filter_map(Value::as_object_mut) {
+                p.remove("unifiedDiff");
+            }
+            v["diffsOmitted"] = json!(true);
+        }
+        tool_text(id, modern, v.to_string(), code != exit::OK)
+    }
+
     /// `rel` below the start directory: no absolute path, no `..`, and its
     /// real path (symlinks resolved) still inside.
     fn inside(&self, rel: &str) -> Result<PathBuf, String> {
@@ -326,6 +424,52 @@ impl Bridge<'_> {
         }
         Ok(real)
     }
+}
+
+/// `report` as compact JSON of at most `budget` bytes: the SDKs, what
+/// Zarpa does not serve as is (`[source, usage, file:line, status,
+/// effort]`), a count of what works, the plan; findings past the budget
+/// are counted in `more`.
+pub fn compact_report(report: &crate::compat::Report, budget: usize) -> String {
+    let sdks: Vec<Value> = report.sdks.iter().map(|s| json!([s.source, s.package, s.version, s.supported])).collect();
+    let plan: Map<String, Value> = report.plan.iter().map(|p| (p.source.clone(), json!(p.steps))).collect();
+    let ok = report.findings.iter().filter(|f| f.status == "supported").count();
+    let all: Vec<Value> = report
+        .findings
+        .iter()
+        .filter(|f| f.status != "supported")
+        .map(|f| json!([f.source, f.usage, format!("{}:{}", f.file, f.line), f.status, f.effort]))
+        .collect();
+    let shape = |f: &[Value], plan: &Map<String, Value>, more: usize| {
+        let mut v = json!({"sdk": sdks, "ok": ok, "f": f, "plan": plan, "trunc": report.truncated});
+        if more > 0 {
+            v["more"] = json!(more);
+        }
+        v.to_string()
+    };
+    // Room for `,"more":N` and the empty list's brackets.
+    let base = shape(&[], &plan, 0).len() + 24;
+    let mut used = base;
+    let mut kept = 0;
+    for f in &all {
+        let n = f.to_string().len() + 1;
+        if used + n > budget {
+            break;
+        }
+        used += n;
+        kept += 1;
+    }
+    let text = shape(&all[..kept], &plan, all.len() - kept);
+    if text.len() <= budget {
+        return text;
+    }
+    // Too big even without findings: a plan this long is cut to its sources.
+    let sources: Map<String, Value> = plan.keys().map(|k| (k.clone(), json!([]))).collect();
+    let text = shape(&[], &sources, all.len());
+    if text.len() <= budget {
+        return text;
+    }
+    json!({"ok": ok, "more": all.len(), "trunc": true}).to_string()
 }
 
 /// The folder's files as `{path: text}`, read by [`pack::collect`] (so

@@ -28,7 +28,7 @@ use crate::detect::{self, DetectOpts, Detection, SitePlan};
 use crate::envfile::{self, ProjectFile};
 use crate::exit;
 use crate::fixes::{self, AllowDirty, Patch};
-use crate::fixhint::{self, Fix, FixKind};
+use crate::fixhint::{self, Fix};
 use crate::git::{self, Git, GitOutcome};
 use crate::manifest::{self, Mode, Variable};
 use crate::term;
@@ -66,8 +66,9 @@ fn plain(f: Failure) -> Fail {
     (f, None)
 }
 
-fn with_fix(code: i32, msg: impl Into<String>, id: &'static str, kind: FixKind, summary: &str, cmd: &str) -> Fail {
-    (Failure(code, msg.into()), Some(Fix { id, kind, summary: summary.into(), command: Some(cmd.into()) }))
+/// A failure with the catalog fix `id`, its summary naming this case.
+fn with_fix(code: i32, msg: impl Into<String>, id: &'static str, summary: &str, cmd: &str) -> Fail {
+    (Failure(code, msg.into()), Some(Fix::with(id, summary, Some(cmd.into()))))
 }
 
 pub fn run(args: &LinkArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
@@ -278,7 +279,9 @@ fn link(args: &LinkArgs, env: &CliEnv, out: &mut dyn Write, err: &mut dyn Write)
     // 1. What the folder is.
     let d = detect::detect(dir, DetectOpts { root: args.root.clone() }).map_err(|e| plain(usage(format!("{e:#}"))))?;
     if let Some(r) = &d.refusal {
-        let fix = Fix { id: "runtime_unsupported", kind: FixKind::Run, summary: r.message.clone(), command: None };
+        // The refusal's own id (runtime_unsupported, start_command_missing, nothing_to_deploy).
+        let id = fixhint::entry(&r.id).map_or("runtime_unsupported", |e| e.id);
+        let fix = Fix::with(id, r.message.clone(), None);
         return Err((Failure(exit::USAGE, r.message.clone()), Some(fix)));
     }
     let Some(plan) = d.plan.clone() else {
@@ -287,7 +290,6 @@ fn link(args: &LinkArgs, env: &CliEnv, out: &mut dyn Write, err: &mut dyn Write)
             exit::USAGE,
             d.reason.clone(),
             "choose_root",
-            FixKind::Run,
             "name the app folder of this monorepo",
             &format!("zarpa link --root {first}"),
         ));
@@ -530,7 +532,6 @@ fn choose_project(
                 term::line(id)
             ),
             "project_out_of_reach",
-            FixKind::Relogin,
             "log in again for this project",
             &format!("zarpa login --project {id}"),
         )
@@ -545,7 +546,6 @@ fn choose_project(
                 exit::USAGE,
                 "this login is limited to other projects, so it could not reach a new one",
                 "project_out_of_reach",
-                FixKind::Relogin,
                 "log out and link again: the approval page then creates the project",
                 &format!("zarpa logout && zarpa link --new {name}"),
             ));
@@ -557,7 +557,6 @@ fn choose_project(
                     exit::RUNTIME,
                     format!("creating a project needs the admin or owner role in the organization and a token with write ({e})"),
                     "project_create_forbidden",
-                    FixKind::Run,
                     "ask an owner or admin to create the project, then link it",
                     "zarpa link --project <id>",
                 )
@@ -576,7 +575,6 @@ fn choose_project(
             exit::USAGE,
             "this login reaches no project",
             "choose_project",
-            FixKind::Run,
             "create one for this folder",
             "zarpa link --new <name>",
         )),
@@ -599,7 +597,6 @@ fn choose_project(
                 exit::USAGE,
                 format!("this login reaches several projects ({}); choose one", ids.join(", ")),
                 "choose_project",
-                FixKind::Run,
                 "name the project (or create one with --new <name>)",
                 &format!("zarpa link --project {}", ids[0]),
             ))

@@ -69,6 +69,13 @@ after it expires, run `zarpa login` again. `zarpa mcp` uses the same login,
 so agent configurations carry no token:
 `claude mcp add zarpa -- npx -y zarpa mcp`.
 
+Besides the engine's tools, `zarpa mcp` adds four that read the disk, only
+below the folder it started in: `deploy_dir` (deploy a function folder,
+scanned for keys first), `doctor_local` (that key scan), `link_dir` (the
+`zarpa link` plan; with `apply` and `project` it links, using the login the
+server already has and never opening a browser) and `compat_scan` (the
+`zarpa doctor --compat` report as compact JSON).
+
 CI and scripts set `ZARPA_TOKEN` to an agent token made in the console
 instead; it is used before a saved login. There is no token flag. A token
 acts with at most the role of the member who approved it.
@@ -351,6 +358,16 @@ rotation: tokens last at most 90 days), removing its member, or demoting
 that member below developer deletes the key, and an app that uses it stops working. For
 production, create a key in the console and put it in your host's
 environment.
+
+## Errors and fixes
+
+Errors the CLI can explain end with a `Fix:` line; with `--json` they are
+`{"error": {"type", "message", "fix": {"id", "kind", "summary", "command"}}}`.
+The `id` is stable (for example `project_not_linked`, `variables_missing`,
+`choose_project`, `choose_root`, `project_out_of_reach`,
+`device_code_expired`) and `kind` says what to do: `run` a command,
+`relogin`, `edit_file`, `set_variable` or use the `console`. Ids the engine
+also returns mean the same thing there.
 
 ## Exit codes
 

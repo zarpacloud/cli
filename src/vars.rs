@@ -370,11 +370,10 @@ pub fn approval_of(v: &Value) -> Option<String> {
 pub fn missing_message(missing: &[(Target, String)]) -> String {
     let names: Vec<String> = missing.iter().map(|(t, n)| format!("{n} ({})", t.label())).collect();
     let first = &missing[0];
-    format!(
-        "required variables have no value: {}. Nothing was uploaded.\nFix: zarpa env set {} {} (the value is typed \
-         or piped, never shown; id variables_missing)",
-        names.join(", "),
-        first.1,
-        first.0.flag()
-    )
+    let fix = crate::fixhint::Fix::with(
+        "variables_missing",
+        "the value is typed or piped, never shown",
+        Some(format!("zarpa env set {} {}", first.1, first.0.flag())),
+    );
+    format!("required variables have no value: {}. Nothing was uploaded.\n{}", names.join(", "), fix.line())
 }

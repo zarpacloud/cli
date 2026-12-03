@@ -105,7 +105,7 @@ fn forwards_modern_and_legacy_requests_unchanged() {
 }
 
 #[test]
-fn adds_local_tools_to_tools_list() {
+fn bridge_tool_list_adds_two_tools_only() {
     let server = MockServer::start();
     let dir = tempfile::tempdir().unwrap();
     server.mock(|when, then| {
@@ -117,7 +117,8 @@ fn adds_local_tools_to_tools_list() {
     let v: Value = serde_json::from_str(&out[0]).unwrap();
     let names: Vec<&str> =
         v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, vec!["projects", "deploy_dir", "doctor_local"]);
+    // The server's tools, then the four that need the local disk: nothing else.
+    assert_eq!(names, vec!["projects", "deploy_dir", "doctor_local", "link_dir", "compat_scan"]);
 }
 
 #[test]
@@ -357,4 +358,136 @@ fn deploy_dir_never_uploads_credentials() {
         "{blocked}"
     );
     assert_eq!(tool_text(&out[1]).0["n"], 1, "{}", out[1]);
+}
+
+/// Every file below `dir` (relative paths), to prove a call wrote nothing.
+fn tree(dir: &Path) -> Vec<String> {
+    let mut all = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            all.push(p.strip_prefix(dir).unwrap().display().to_string());
+            if p.is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    all.sort();
+    all
+}
+
+#[test]
+fn link_dir_plan_without_apply_writes_nothing() {
+    let server = MockServer::start();
+    let any = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
+    });
+    let start = tempfile::tempdir().unwrap();
+    let app = start.path().join("web");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("index.html"), "<!doctype html><title>x</title>\n").unwrap();
+    let before = tree(start.path());
+    // With and without a login: the plan needs neither the engine nor a token.
+    for with_token in [true, false] {
+        let (out, _) =
+            bridge(Some(&server), with_token, start.path(), &[modern_call(1, "link_dir", json!({"dir": "web"}))]);
+        let (v, is_err) = tool_text(&out[0]);
+        assert!(!is_err, "{v}");
+        assert_eq!(v["dryRun"], true, "{v}");
+        assert!(v["writes"].as_array().unwrap().iter().any(|w| w == "zarpa.json"), "{v}");
+    }
+    assert_eq!(tree(start.path()), before, "the plan wrote files");
+    any.assert_calls(0);
+}
+
+#[test]
+fn link_dir_outside_start_dir_refused() {
+    let server = MockServer::start();
+    let any = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
+    });
+    let root = tempfile::tempdir().unwrap();
+    let start = root.path().join("start");
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&start).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("index.html"), "<!doctype html>\n").unwrap();
+    let abs = outside.display().to_string();
+    let calls = vec![
+        modern_call(1, "link_dir", json!({"dir": "../outside"})),
+        modern_call(2, "link_dir", json!({"dir": abs, "apply": true, "project": "p"})),
+        modern_call(3, "compat_scan", json!({"dir": "../outside"})),
+    ];
+    let (out, _) = bridge(Some(&server), true, &start, &calls);
+    for line in &out {
+        let (v, err) = tool_text(line);
+        assert!(err && v["err"] == "invalid_arg", "{line}");
+    }
+    assert!(tree(&outside) == vec!["index.html".to_string()]);
+    any.assert_calls(0);
+}
+
+#[test]
+fn link_dir_apply_without_login_gives_relogin_fix_and_no_browser_login() {
+    let server = MockServer::start();
+    let any = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
+    });
+    let start = tempfile::tempdir().unwrap();
+    std::fs::write(start.path().join("index.html"), "<!doctype html>\n").unwrap();
+    let before = tree(start.path());
+    let calls = vec![
+        modern_call(1, "link_dir", json!({"apply": true, "project": "p1"})),
+        modern_call(2, "link_dir", json!({"apply": true})),
+    ];
+    let (out, err) = bridge(Some(&server), false, start.path(), &calls);
+    let (v, is_err) = tool_text(&out[0]);
+    assert!(is_err && v["err"] == "not_logged_in" && v["fixId"] == "token_expired", "{v}");
+    assert!(v["fix"].as_str().unwrap().contains("zarpa login"), "{v}");
+    let (v, is_err) = tool_text(&out[1]);
+    assert!(is_err && v["err"] == "invalid_arg", "{v}");
+    // No device code was requested and nothing was written.
+    any.assert_calls(0);
+    assert_eq!(tree(start.path()), before);
+    assert!(!err.contains("device") && !err.contains("browser"), "{err}");
+}
+
+#[test]
+fn compat_scan_tool_returns_compact_json_under_budget() {
+    let start = tempfile::tempdir().unwrap();
+    std::fs::write(start.path().join("package.json"), r#"{"dependencies": {"@supabase/supabase-js": "^2.45.0"}}"#)
+        .unwrap();
+    std::fs::create_dir_all(start.path().join("src")).unwrap();
+    for i in 0..400 {
+        std::fs::write(
+            start.path().join(format!("src/handler_number_{i:03}.js")),
+            "const a = await supabase.rpc('sum');\nconst b = await supabase.rpc('avg');\n",
+        )
+        .unwrap();
+    }
+    let (out, _) = bridge(None, false, start.path(), &[modern_call(1, "compat_scan", json!({}))]);
+    let v: Value = serde_json::from_str(&out[0]).unwrap();
+    let text = v["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.len() <= mcp::COMPAT_BUDGET, "{} bytes", text.len());
+    let (r, is_err) = tool_text(&out[0]);
+    assert!(!is_err, "{r}");
+    let shown = r["f"].as_array().unwrap();
+    assert!(!shown.is_empty() && r["more"].as_u64().unwrap() > 0, "{r}");
+    assert_eq!(shown.len() as u64 + r["more"].as_u64().unwrap(), 800);
+    assert_eq!(shown[0][0], "supabase");
+    assert_eq!(shown[0][1], ".rpc()");
+    assert!(shown[0][2].as_str().unwrap().starts_with("src/handler_number_"), "{r}");
+    assert!(r["plan"]["supabase"].as_array().is_some_and(|s| !s.is_empty()), "{r}");
+    // A small app fits whole.
+    let small = tempfile::tempdir().unwrap();
+    std::fs::write(small.path().join("package.json"), r#"{"dependencies": {"@supabase/supabase-js": "^2.45.0"}}"#)
+        .unwrap();
+    std::fs::write(small.path().join("a.js"), "supabase.rpc('x')\n").unwrap();
+    let (out, _) = bridge(None, false, small.path(), &[modern_call(1, "compat_scan", json!({}))]);
+    let (r, _) = tool_text(&out[0]);
+    assert!(r.get("more").is_none() && r["f"].as_array().unwrap().len() == 1, "{r}");
 }

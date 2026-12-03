@@ -70,10 +70,15 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     // A folder never linked: link it first (interactive), or say how.
     if args.project.is_none() && !crate::envfile::ProjectFile::path(&args.dir).exists() {
         if !args.interactive {
-            return Err(usage(
-                "this folder is not linked to a Zarpa project (--project <id> names one for this run).\nFix: zarpa link (detects the app, picks the project and \
-                 writes zarpa.json; id project_not_linked)",
-            ));
+            let fix = crate::fixhint::Fix::with(
+                "project_not_linked",
+                "detects the app, picks the project and writes zarpa.json",
+                Some("zarpa link".into()),
+            );
+            return Err(usage(format!(
+                "this folder is not linked to a Zarpa project (--project <id> names one for this run).\n{}",
+                fix.line()
+            )));
         }
         writeln!(out, "This folder is not linked to a project yet: running zarpa link first.").map_err(runtime)?;
         let link = super::link::LinkArgs {
