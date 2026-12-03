@@ -6,7 +6,7 @@
 //!
 //! Seed data is never loaded here: deploy may run against a project with
 //! real data, and seeding is `zarpa init`'s job.
-use super::hosting::Wait;
+use super::hosting::{self, Wait};
 use super::{
     Failure, finish, functions, project_target, read_manifest, runtime, runtime_chain, site, usage, vouch_explicit,
 };
@@ -15,6 +15,7 @@ use crate::capabilities;
 use crate::commands::doctor;
 use crate::console::ConsoleApi;
 use crate::exit;
+use crate::http::Secret;
 use crate::locale::Locale;
 use crate::manifest::{Manifest, Mode};
 use crate::project::{KeySource, ProjectApi};
@@ -42,6 +43,8 @@ pub struct DeployArgs {
     pub project: Option<String>,
     /// How builds are awaited.
     pub wait: Wait,
+    /// stdin is a terminal: an unlinked folder runs `zarpa link` first.
+    pub interactive: bool,
 }
 
 /// What `zarpa deploy` reads from the environment.
@@ -63,6 +66,31 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     }
     if !args.site && (args.prebuilt.is_some() || args.preview) {
         return Err(usage("--prebuilt and --preview go with --site"));
+    }
+    // A folder never linked: link it first (interactive), or say how.
+    if args.project.is_none() && !crate::envfile::ProjectFile::path(&args.dir).exists() {
+        if !args.interactive {
+            return Err(usage(
+                "this folder is not linked to a Zarpa project (--project <id> names one for this run).\nFix: zarpa link (detects the app, picks the project and \
+                 writes zarpa.json; id project_not_linked)",
+            ));
+        }
+        writeln!(out, "This folder is not linked to a project yet: running zarpa link first.").map_err(runtime)?;
+        let link = super::link::LinkArgs {
+            dir: args.dir.clone(),
+            endpoint: args.endpoint.clone(),
+            interactive: true,
+            git: crate::git::Git::system(),
+            ..Default::default()
+        };
+        let code = super::link::run(&link, env.duplicate(), out, err);
+        if code != exit::OK {
+            return Ok(code);
+        }
+        // A login the link just made is read back.
+        if env.token.is_err() {
+            return deploy(args, DeployEnv::from_process(), out, err);
+        }
     }
     let m = read_manifest(&args.dir.join("zarpa.json"), Mode::Project)?;
     if args.functions && m.functions.is_empty() {
@@ -106,16 +134,165 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     let api = ProjectApi::new(endpoint.clone(), project.clone(), KeySource::Session(console.clone(), project.clone()));
     let fns = if args.functions { Some(functions::prepare(&api, &m, &args.dir)?) } else { None };
     let site_plan = if args.site { Some(site::prepare(&api, &m, &args.dir, args.prebuilt.as_deref())?) } else { None };
+    // Every declared variable is checked before anything is written.
+    let resolution = resolve_vars(&api, &console, &m, &project, args, out)?;
     if args.schema {
         deploy_schema(&api, &console, &m, &project, &args.dir, env_locale, out)?;
+        apply_rooms_and_platforms(&api, &console, &m, &project, out).map_err(|e| runtime_chain(&e))?;
     }
     if let Some(fns) = fns {
-        functions::deploy(&api, &endpoint, &project, fns, args.wait, out)?;
+        functions::deploy(&api, &endpoint, &project, fns, &resolution.to_set, args.wait, out)?;
     }
     if let Some(p) = site_plan {
-        site::deploy(&api, p, args.preview, args.wait, out)?;
+        site::deploy(&api, p, &resolution.to_set, args.preview, args.wait, out)?;
     }
     Ok(exit::OK)
+}
+
+/// Values Zarpa knows, for `from`: computed or minted only when needed.
+struct DeployKnown<'a> {
+    api: &'a ProjectApi,
+    console: &'a ConsoleApi,
+    m: &'a Manifest,
+    project: &'a str,
+}
+
+impl crate::vars::Known for DeployKnown<'_> {
+    fn value(&mut self, b: crate::manifest::Builtin) -> anyhow::Result<crate::vars::VarValue> {
+        use crate::manifest::Builtin;
+        use crate::vars::VarValue;
+        Ok(match b {
+            Builtin::Endpoint => VarValue::Now(Secret::new(self.api.endpoint().v1())),
+            Builtin::ProjectId => VarValue::Now(Secret::new(self.project)),
+            Builtin::SiteUrl => VarValue::SiteUrl,
+            Builtin::ClientKey => {
+                let keys = self.console.client_keys(self.project)?.unwrap_or_default();
+                let key = match keys.into_iter().find(|k| k.enabled && !k.replaced) {
+                    Some(k) => k.key,
+                    None => self.console.create_client_key(self.project, "web")?.key,
+                };
+                VarValue::Now(Secret::new(key))
+            }
+            Builtin::ServerKey => {
+                let scopes: Vec<String> = match &self.m.server_key {
+                    Some(k) => k.scopes.clone(),
+                    None => anyhow::bail!(
+                        "a variable takes the server key (from: serverKey), but zarpa.json declares no serverKey.scopes"
+                    ),
+                };
+                let key = self.console.create_runtime_key(
+                    self.project,
+                    &format!("{}-server", self.project),
+                    &scopes,
+                    crate::console::RUNTIME_KEY_DEFAULT_DAYS,
+                )?;
+                VarValue::Now(key)
+            }
+        })
+    }
+}
+
+/// Lists the engine's variables of the targets being deployed (and of the
+/// other declared ones that exist) and resolves the declared ones. Missing
+/// required variables stop the deploy here, before any write.
+fn resolve_vars(
+    api: &ProjectApi,
+    console: &ConsoleApi,
+    m: &Manifest,
+    project: &str,
+    args: &DeployArgs,
+    out: &mut dyn Write,
+) -> Result<crate::vars::Resolution, Failure> {
+    use crate::vars::{self, Target};
+    if vars::declared(m).is_empty() || !(args.site || args.functions) {
+        return Ok(vars::Resolution::default());
+    }
+    let mut engine = vars::EngineVars::new();
+    let mut targets: Vec<(Target, bool)> = Vec::new();
+    if let Some(s) = &m.site {
+        targets.push((Target::Site(s.id.clone()), args.site));
+    }
+    for f in &m.functions {
+        targets.push((Target::Function(f.id.clone()), args.functions));
+    }
+    for (t, deploying) in targets {
+        match vars::list(api, &t).map_err(|e| hosting::engine(&t.label(), &e))? {
+            Some(list) => {
+                engine.insert(t, list);
+            }
+            // Created by this deploy: it has no variables yet.
+            None if deploying => {
+                engine.insert(t, Vec::new());
+            }
+            None => {}
+        }
+    }
+    let mut known = DeployKnown { api, console, m, project };
+    let mut r = vars::resolve(m, &engine, &mut known).map_err(|e| runtime_chain(&e))?;
+    // Only the targets being deployed are written now.
+    let deployed = |t: &Target| match t {
+        Target::Site(_) => args.site,
+        Target::Function(_) => args.functions,
+    };
+    r.to_set.retain(|s| deployed(&s.target));
+    r.missing.retain(|(t, _)| deployed(t));
+    if !r.missing.is_empty() {
+        return Err(Failure(exit::USAGE, vars::missing_message(&r.missing)));
+    }
+    for n in &r.notes {
+        writeln!(out, "note: {}", crate::term::line(n)).map_err(runtime)?;
+    }
+    Ok(r)
+}
+
+/// Writes the resolved variables of `target`; names only are printed.
+pub(crate) fn write_vars(
+    api: &ProjectApi,
+    vars: &[crate::vars::ToSet],
+    target: &crate::vars::Target,
+    site_url: Option<&str>,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    for v in vars.iter().filter(|v| &v.target == target) {
+        let what = format!("{} variable {}", target.label(), v.name);
+        match crate::vars::write(api, v, site_url).map_err(|e| hosting::engine(&what, &e))? {
+            crate::vars::Written::Set => writeln!(out, "{what}: set").map_err(runtime)?,
+            crate::vars::Written::Unchanged => {}
+            crate::vars::Written::Approval(id) => {
+                writeln!(out, "{what}: waits for approval {}", crate::term::line(&id)).map_err(runtime)?
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Room rules (additive: created or brought in line, never deleted) and
+/// the declared platforms (an agent's addition waits for approval); one
+/// line each on `out`.
+pub fn apply_rooms_and_platforms(
+    api: &ProjectApi,
+    console: &ConsoleApi,
+    m: &Manifest,
+    project: &str,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    for line in apply::apply_rooms(api, m)? {
+        writeln!(out, "{}", crate::term::line(&line))?;
+    }
+    for p in &m.platforms {
+        let ident = p.hostname.clone().or(p.key.clone()).unwrap_or_default();
+        let label = p.name.clone().unwrap_or_else(|| ident.clone());
+        let r = console.add_platform(project, p.kind.as_str(), &label, p.hostname.as_deref(), p.key.as_deref())?;
+        let line = match r {
+            crate::console::PlatformOutcome::Added => format!("platform {ident}: added"),
+            crate::console::PlatformOutcome::Exists => format!("platform {ident}: exists"),
+            crate::console::PlatformOutcome::Approval(id) => {
+                format!("platform {ident}: waits for an owner or admin to approve it (approval {id})")
+            }
+        };
+        writeln!(out, "{}", crate::term::line(&line))?;
+    }
+    Ok(())
 }
 
 /// Applies the schema plan, then runs the doctor.

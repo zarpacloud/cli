@@ -97,6 +97,8 @@ for `localhost`, `127.0.0.0/8` and `::1`.
 
 ```sh
 zarpa login | logout | whoami     # see Authentication
+zarpa env set NAME [--site <id> | --function <id>]   # value typed hidden or piped; never an argument
+zarpa env list | pull | unset NAME                  # names only; pull writes public values to .env.local
 zarpa link [DIR] [--project <id> | --new <name>] [--root apps/web] [--yes] [--dry-run --json]
 zarpa validate [PATH] [--template] # check a zarpa.json manifest (default ./zarpa.json); --template needs the template fields
 zarpa templates [--json]          # list the available templates
@@ -166,6 +168,25 @@ the folder has no git repository it creates one and commits everything with
 your own `git config user.name`/`user.email`; without an identity the
 repository is created with nothing committed. `zarpa init` does the same
 for a new template folder.
+
+### Variables, rooms and platforms (schema version 2)
+
+`zarpa.json` version 2 declares the site's and functions' `variables`
+(names, never values, except a public `default`), function `scopes`, room
+rules (`rooms`) and `platforms`. `zarpa deploy --site`/`--functions` checks
+every declared variable before uploading anything: `generate` values are
+created once and never rotated, `from` values are filled in by zarpa
+(endpoint, project id, site URL, the publishable key, a server key minted
+for the app), `sameAs` variables share one value, and a required variable
+without a value stops the deploy with the `zarpa env set` command to run.
+Secret values are typed by a person (`zarpa env set NAME` prompts with the
+typing hidden, or reads a pipe) and never printed, listed or written to a
+file. `zarpa deploy --schema` also applies the room rules (created or
+brought in line, never deleted) and the platforms; a custom domain added
+with an agent token waits for an owner's or admin's approval. A function
+asking for a sensitive scope (for example `users.read`) also waits for
+approval: the deploy says so and goes on with the next one. A folder that
+was never linked stops with `Fix: zarpa link` (or runs it, in a terminal).
 
 ### Which project a folder acts on
 

@@ -3,6 +3,7 @@
 //! tests drive it without touching the real environment.
 pub mod deploy;
 pub mod doctor;
+pub mod env;
 pub(crate) mod functions;
 pub mod hosting;
 pub mod init;
@@ -98,6 +99,17 @@ impl CliEnv {
             }
         }
         env
+    }
+
+    /// A copy (an error token keeps its message).
+    pub fn duplicate(&self) -> CliEnv {
+        CliEnv {
+            token: self.token.as_ref().map(Clone::clone).map_err(|e| anyhow::anyhow!("{e:#}")),
+            token_endpoint: self.token_endpoint.clone(),
+            endpoint: self.endpoint.clone(),
+            config_dir: self.config_dir.clone(),
+            locale: self.locale,
+        }
     }
 
     /// The token for a request to `endpoint`: `ZARPA_TOKEN` goes wherever

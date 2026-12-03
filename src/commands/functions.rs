@@ -78,7 +78,19 @@ fn managed(f: &Function) -> Map<String, Value> {
     if let Some(c) = &f.commands {
         m.insert("commands".into(), json!(c));
     }
+    // Schema version 2: the execution key's scopes are declared.
+    if let Some(s) = &f.scopes {
+        m.insert("scopes".into(), json!(s));
+    }
     m
+}
+
+/// What creating or updating a function did.
+pub(crate) enum Upsert {
+    Done(&'static str),
+    /// It waits for a person: the function holds or asks for a sensitive
+    /// scope and the token is an agent's.
+    Approval(String),
 }
 
 /// Settings zarpa.json does not manage, sent back as the function has
@@ -87,7 +99,7 @@ const KEPT: [&str; 6] = ["enabled", "logging", "scopes", "deploymentRetention", 
 
 /// Creates the function, or updates it when a managed setting differs.
 /// Returns what was done.
-fn upsert(api: &ProjectApi, f: &Function, path: &str) -> Result<&'static str, Failure> {
+pub(crate) fn upsert(api: &ProjectApi, f: &Function, path: &str) -> Result<Upsert, Failure> {
     let what = format!("function {}", f.id);
     let want = managed(f);
     let Some(cur) = api.get_opt(path).map_err(|e| hosting::engine(&what, &e))? else {
@@ -95,11 +107,11 @@ fn upsert(api: &ProjectApi, f: &Function, path: &str) -> Result<&'static str, Fa
         body.insert("functionId".into(), json!(f.id));
         body.insert("enabled".into(), json!(true));
         body.insert("logging".into(), json!(true));
-        api.call(Method::POST, "/functions", &Value::Object(body)).map_err(|e| hosting::engine(&what, &e))?;
-        return Ok("created");
+        let a = api.call(Method::POST, "/functions", &Value::Object(body)).map_err(|e| hosting::engine(&what, &e))?;
+        return Ok(crate::vars::approval_of(&a).map_or(Upsert::Done("created"), Upsert::Approval));
     };
     if want.iter().all(|(k, v)| cur.get(k) == Some(v)) {
-        return Ok("unchanged");
+        return Ok(Upsert::Done("unchanged"));
     }
     let mut body = want;
     for k in KEPT {
@@ -109,8 +121,8 @@ fn upsert(api: &ProjectApi, f: &Function, path: &str) -> Result<&'static str, Fa
             body.insert(k.into(), v.clone());
         }
     }
-    api.call(Method::PUT, path, &Value::Object(body)).map_err(|e| hosting::engine(&what, &e))?;
-    Ok("updated")
+    let a = api.call(Method::PUT, path, &Value::Object(body)).map_err(|e| hosting::engine(&what, &e))?;
+    Ok(crate::vars::approval_of(&a).map_or(Upsert::Done("updated"), Upsert::Approval))
 }
 
 /// Deploys the prepared functions in manifest order; stops at the first
@@ -120,6 +132,7 @@ pub(crate) fn deploy(
     endpoint: &Endpoint,
     project: &str,
     prepared: Vec<Prepared>,
+    vars: &[crate::vars::ToSet],
     wait: Wait,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
@@ -127,8 +140,23 @@ pub(crate) fn deploy(
     for Prepared { f, packed } in prepared {
         let what = format!("function {}", f.id);
         let path = format!("/functions/{}", seg(&f.id).map_err(runtime)?);
-        let done = upsert(api, &f, &path)?;
+        let done = match upsert(api, &f, &path)? {
+            Upsert::Done(d) => d,
+            Upsert::Approval(id) => {
+                // Its code and variables wait too: the next function goes on.
+                writeln!(
+                    out,
+                    "{what}: waits for an owner or admin to approve it (approval {}; it holds or asks for a sensitive \
+                     scope). Run zarpa deploy --functions again once it is approved",
+                    term::line(&id)
+                )
+                .map_err(io)?;
+                continue;
+            }
+        };
         writeln!(out, "{what}: {done}").map_err(io)?;
+        let target = crate::vars::Target::Function(f.id.clone());
+        super::deploy::write_vars(api, vars, &target, None, out)?;
         hosting::print_skipped(&what, &packed, out)?;
         let mut fields = vec![("entrypoint", f.entrypoint.clone()), ("activate", "true".to_string())];
         if let Some(c) = &f.commands {

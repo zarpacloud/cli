@@ -66,7 +66,10 @@ pub(crate) fn engine(what: &str, e: &ApiError) -> Failure {
             ),
         );
     }
-    Failure(exit::RUNTIME, format!("{what}: {e}"))
+    match e.fix_line() {
+        Some(fix) => Failure(exit::RUNTIME, format!("{what}: {e}\n{fix}")),
+        None => Failure(exit::RUNTIME, format!("{what}: {e}")),
+    }
 }
 
 /// A packed folder: the archive and what went in.

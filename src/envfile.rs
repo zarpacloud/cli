@@ -544,3 +544,34 @@ impl UserConfig {
         }
     }
 }
+
+/// Writes `pairs` (non-secret values pulled from the engine) into
+/// `<dir>/.env.local`: a line of the same name is replaced, a new name is
+/// appended, and every other line stays as it was. Mode 0600, never
+/// through a link, and `.gitignore` lists the file.
+pub fn merge_env_local(dir: &Path, pairs: &[(String, String)]) -> anyhow::Result<()> {
+    let path = dir.join(ENV_LOCAL);
+    let current = match std::fs::symlink_metadata(&path) {
+        Ok(m) if !m.file_type().is_file() => bail!("{} is not a regular file (a symbolic link?)", path.display()),
+        Ok(_) => std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "# Written by zarpa. Never commit this file.\n".into(),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    };
+    let mut lines: Vec<String> = current.lines().map(str::to_string).collect();
+    for (name, value) in pairs {
+        let line = format!("{name}={}", env_value(name, value)?);
+        let at = lines.iter().position(|l| {
+            let l = l.trim_start();
+            let l = l.strip_prefix("export ").unwrap_or(l);
+            l.split_once('=').is_some_and(|(k, _)| k.trim() == name)
+        });
+        match at {
+            Some(i) => lines[i] = line,
+            None => lines.push(line),
+        }
+    }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    ensure_gitignore(dir, &PROJECT_IGNORED, "# Local settings and zarpa state: never commit them.")?;
+    replace_file(dir, ENV_LOCAL, text.as_bytes(), 0o600)
+}

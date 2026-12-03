@@ -94,11 +94,35 @@ pub struct ApiError {
     /// The engine's `type` (`collection_already_exists`, ...).
     pub kind: String,
     pub message: String,
+    /// The engine's machine-readable fix (`{id, kind, summary, command?,
+    /// file?, names?, url?, approvalId?, retryAfter?}`), when it sent one.
+    pub fix: Option<Value>,
 }
 
 impl ApiError {
     pub fn local(kind: &str, message: impl Into<String>) -> ApiError {
-        ApiError { status: 0, kind: kind.into(), message: message.into() }
+        ApiError { status: 0, kind: kind.into(), message: message.into(), fix: None }
+    }
+
+    /// The `Fix:` line for a person, from the engine's fix.
+    pub fn fix_line(&self) -> Option<String> {
+        let f = self.fix.as_ref()?;
+        let summary = f.get("summary").and_then(Value::as_str).unwrap_or("");
+        let detail = ["command", "url", "file"]
+            .iter()
+            .find_map(|k| f.get(*k).and_then(Value::as_str))
+            .map(|d| format!(" ({d})"))
+            .unwrap_or_default();
+        let names = f
+            .get("names")
+            .and_then(Value::as_array)
+            .map(|n| n.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+            .filter(|n| !n.is_empty())
+            .map(|n| format!(" [{n}]"))
+            .unwrap_or_default();
+        let id = f.get("id").and_then(Value::as_str).unwrap_or("fix");
+        let text = if summary.is_empty() { id.to_string() } else { summary.to_string() };
+        Some(crate::term::line(&format!("Fix: {text}{names}{detail}")))
     }
 
     pub(crate) fn network(e: &reqwest::Error) -> ApiError {
@@ -131,7 +155,8 @@ impl ApiError {
         } else {
             message
         };
-        ApiError { status: status.as_u16(), kind, message }
+        let fix = body.get("fix").filter(|f| f.is_object()).cloned();
+        ApiError { status: status.as_u16(), kind, message, fix }
     }
 
     /// A `409 *_already_exists`: the resource is there from an earlier run.

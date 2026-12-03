@@ -99,6 +99,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The variables of the site and functions: set (typed hidden or piped, never an argument),
+    /// list (names only), pull (public values into .env.local), unset.
+    Env {
+        #[command(subcommand)]
+        action: EnvCommand,
+    },
     /// Revoke the saved login on the engine (with the keys it minted) and forget it here.
     Logout {
         #[arg(long, help = ENDPOINT_HELP)]
@@ -215,6 +221,57 @@ enum Command {
     },
 }
 
+/// Flags every `zarpa env` subcommand takes.
+#[derive(clap::Args)]
+struct EnvTarget {
+    /// The site's variable (default: where zarpa.json declares it, else the site).
+    #[arg(long, conflicts_with = "function")]
+    site: Option<String>,
+    /// The function's variable.
+    #[arg(long)]
+    function: Option<String>,
+    /// Project folder.
+    #[arg(long, default_value = ".")]
+    dir: PathBuf,
+    /// Project id (overrides .zarpa/project.json).
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long, help = ENDPOINT_HELP)]
+    endpoint: Option<String>,
+    /// Names and states as JSON (never values).
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum EnvCommand {
+    /// Set a variable: type the value at the hidden prompt, or pipe it on stdin.
+    Set {
+        name: String,
+        /// Refused: a value on the command line stays in shell history.
+        #[arg(hide = true)]
+        value: Option<String>,
+        #[command(flatten)]
+        target: EnvTarget,
+    },
+    /// Names, set or missing, secret or public, and where each value comes from.
+    List {
+        #[command(flatten)]
+        target: EnvTarget,
+    },
+    /// Write the site's public (non-secret) values into .env.local.
+    Pull {
+        #[command(flatten)]
+        target: EnvTarget,
+    },
+    /// Delete a variable.
+    Unset {
+        name: String,
+        #[command(flatten)]
+        target: EnvTarget,
+    },
+}
+
 /// Flags every `zarpa site` subcommand takes.
 #[derive(clap::Args)]
 struct SiteTarget {
@@ -306,6 +363,31 @@ fn main() -> ExitCode {
             };
             zarpa_cli::commands::link::run(&args, CliEnv::from_process(), &mut out, &mut err)
         }
+        Command::Env { action } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::env::{self as envcmd, EnvAction, EnvArgs};
+            let (action, t) = match action {
+                EnvCommand::Set { name, value, target } => {
+                    (EnvAction::Set { name, value_on_argv: value.is_some() }, target)
+                }
+                EnvCommand::List { target } => (EnvAction::List, target),
+                EnvCommand::Pull { target } => (EnvAction::Pull, target),
+                EnvCommand::Unset { name, target } => (EnvAction::Unset { name }, target),
+            };
+            let stdin = std::io::stdin();
+            let tty = stdin.is_terminal();
+            let args = EnvArgs {
+                action,
+                site: t.site,
+                function: t.function,
+                dir: t.dir,
+                project: t.project,
+                endpoint: t.endpoint,
+                json: t.json,
+                tty,
+            };
+            envcmd::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
+        }
         Command::Logout { endpoint, local, json } => {
             logout::run(&logout::LogoutArgs { endpoint, local, json }, CliEnv::from_process(), &mut out, &mut err)
         }
@@ -344,6 +426,10 @@ fn main() -> ExitCode {
                     endpoint,
                     project,
                     wait: Default::default(),
+                    interactive: {
+                        use std::io::IsTerminal;
+                        std::io::stdin().is_terminal()
+                    },
                 },
                 CliEnv::from_process(),
                 &mut out,

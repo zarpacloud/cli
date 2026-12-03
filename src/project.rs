@@ -163,6 +163,11 @@ impl ProjectApi {
         http::json(self.send(Method::GET, path, query, None)?)
     }
 
+    /// `DELETE`; the answer's body is ignored.
+    pub fn delete(&self, path: &str) -> Result<(), ApiError> {
+        self.send(Method::DELETE, path, &[], None).map(drop)
+    }
+
     /// A JSON request with a body; the JSON answer.
     pub fn call(&self, method: Method, path: &str, body: &Value) -> Result<Value, ApiError> {
         http::json(self.send(method, path, &[], Some(body))?)

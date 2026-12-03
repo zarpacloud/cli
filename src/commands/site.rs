@@ -141,7 +141,7 @@ fn managed(site: &Site) -> Map<String, Value> {
 /// Settings sent back as the site has them (Appwrite's `PUT` resets them).
 const KEPT: [&str; 5] = ["enabled", "logging", "timeout", "deploymentRetention", "description"];
 
-fn upsert(api: &ProjectApi, site: &Site, path: &str) -> Result<&'static str, Failure> {
+pub(crate) fn upsert(api: &ProjectApi, site: &Site, path: &str) -> Result<&'static str, Failure> {
     let what = format!("site {}", site.id);
     let want = managed(site);
     let Some(cur) = api.get_opt(path).map_err(|e| hosting::engine(&what, &e))? else {
@@ -170,6 +170,7 @@ fn upsert(api: &ProjectApi, site: &Site, path: &str) -> Result<&'static str, Fai
 pub(crate) fn deploy(
     api: &ProjectApi,
     p: Prepared,
+    vars: &[crate::vars::ToSet],
     preview: bool,
     wait: Wait,
     out: &mut dyn Write,
@@ -179,6 +180,12 @@ pub(crate) fn deploy(
     let path = format!("/sites/{}", seg(&p.site.id).map_err(runtime)?);
     let done = upsert(api, &p.site, &path)?;
     writeln!(out, "{what}: {done}").map_err(io)?;
+    let target = crate::vars::Target::Site(p.site.id.clone());
+    if vars.iter().any(|v| v.target == target) {
+        let cur = api.get_opt(&path).map_err(|e| hosting::engine(&what, &e))?.unwrap_or_default();
+        let url = hosting::with_engine_port(s(&cur, "url"), api.endpoint());
+        super::deploy::write_vars(api, vars, &target, Some(&url), out)?;
+    }
     hosting::print_skipped(&what, &p.packed, out)?;
     let mut fields = p.fields.clone();
     fields.push(("activate", (!preview).to_string()));

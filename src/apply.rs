@@ -12,7 +12,7 @@ use crate::http::ApiError;
 use crate::manifest::{self, AttrType, Attribute, Bucket, Collection, Index, IndexType, Manifest, Order};
 use crate::project::{Created, ProjectApi};
 use anyhow::{Context, bail};
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Number, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -651,3 +651,67 @@ pub fn execute(plan: &Plan, m: &Manifest, remote: &RemoteSchema, api: &ProjectAp
 }
 
 fn ignore(_: Created) {}
+
+// ------------------------------------------------------------------ rooms
+
+/// The engine's body of a room rule (`/v1/zarpa/rooms`).
+fn room_body(r: &crate::manifest::RoomRule) -> Value {
+    let mut b =
+        json!({"roomId": r.id, "name": r.name.clone().unwrap_or_else(|| r.id.clone()), "permissions": r.permissions});
+    if let Some(n) = r.max_members {
+        b["maxMembers"] = json!(n);
+    }
+    if let Some(s) = r.state_writers {
+        b["stateWriters"] = json!(match s {
+            crate::manifest::StateWriters::Members => "members",
+            crate::manifest::StateWriters::Server => "server",
+        });
+    }
+    if let Some(g) = r.grace_seconds {
+        b["graceSeconds"] = json!(g);
+    }
+    b
+}
+
+/// Whether the engine's rule already says what the manifest's says.
+fn room_matches(want: &Value, have: &Value) -> bool {
+    let perms = |v: &Value, k: &str| {
+        let mut p: Vec<String> =
+            v[k].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+        p.sort();
+        p
+    };
+    perms(want, "permissions") == perms(have, "$permissions")
+        && want["name"] == have["name"]
+        && ["maxMembers", "stateWriters", "graceSeconds"].iter().all(|k| want.get(*k).is_none_or(|w| *w == have[*k]))
+}
+
+/// Applies the manifest's room rules: a missing rule is created and one
+/// that differs is brought in line; a rule only the engine has is never
+/// deleted (additive, like the schema). Returns one line per rule.
+pub fn apply_rooms(api: &ProjectApi, m: &Manifest) -> anyhow::Result<Vec<String>> {
+    let mut lines = Vec::new();
+    for r in &m.rooms {
+        let path = format!("/zarpa/rooms/{}", crate::console::seg(&r.id)?);
+        let want = room_body(r);
+        let done = match api.get_opt(&path).with_context(|| format!("reading room rule {}", r.id))? {
+            None => {
+                api.call(crate::project::Method::POST, "/zarpa/rooms", &want)
+                    .with_context(|| format!("creating room rule {}", r.id))?;
+                "created"
+            }
+            Some(have) if room_matches(&want, &have) => "unchanged",
+            Some(_) => {
+                let mut body = want.clone();
+                if let Some(o) = body.as_object_mut() {
+                    o.remove("roomId");
+                }
+                api.call(crate::project::Method::PUT, &path, &body)
+                    .with_context(|| format!("updating room rule {}", r.id))?;
+                "updated"
+            }
+        };
+        lines.push(format!("room rule {}: {done}", r.id));
+    }
+    Ok(lines)
+}

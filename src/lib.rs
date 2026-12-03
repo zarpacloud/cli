@@ -22,6 +22,7 @@ pub mod proof;
 pub mod seed;
 pub mod source;
 pub mod term;
+pub mod vars;
 
 /// Process exit codes, shared by every command.
 pub mod exit {
