@@ -228,6 +228,57 @@ pub fn start(http: &Http, endpoint: &Endpoint, req: &Request, host: &str) -> Res
     })
 }
 
+/// The registrable part of a host, as the last two labels (`zarpa.run`
+/// for `console.zarpa.run`); an IP address is itself.
+fn registrable(host: &str) -> String {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    if h.parse::<std::net::IpAddr>().is_ok() || h.starts_with('[') {
+        return h;
+    }
+    let labels: Vec<&str> = h.split('.').collect();
+    labels[labels.len().saturating_sub(2)..].join(".")
+}
+
+/// Checks the approval addresses the engine sent before they are printed
+/// or opened: https (plain http only for an engine on this machine), the
+/// same registrable domain as the engine (the console of this engine, not
+/// a page elsewhere), and `verification_uri_complete` on the same origin as
+/// `verification_uri`. A hostile engine could otherwise relay a real code of
+/// someone else's login and have the person approve it.
+pub fn check_verification(endpoint: &Endpoint, uri: &str, complete: Option<&str>) -> Result<(), String> {
+    let u = url::Url::parse(uri).map_err(|_| "the engine sent an approval address that is not a URL".to_string())?;
+    let host = u.host_str().unwrap_or("");
+    let engine = url::Url::parse(endpoint.base()).ok();
+    let engine_host = engine.as_ref().and_then(|e| e.host_str()).unwrap_or("");
+    if !endpoint.is_loopback() {
+        if u.scheme() != "https" {
+            return Err(format!("the approval address on {} is not https; refusing it", crate::term::line(host)));
+        }
+        if registrable(host) != registrable(engine_host) {
+            return Err(format!(
+                "the approval address on {} is not on the domain of the engine {} you log in to; refusing it \
+                 (only approve logins on your engine's own console)",
+                crate::term::line(host),
+                endpoint
+            ));
+        }
+    } else if !matches!(u.scheme(), "http" | "https") {
+        return Err(format!("the approval address {} is not http(s)", crate::term::line(uri)));
+    }
+    if let Some(c) = complete {
+        let cu = url::Url::parse(c).map_err(|_| "the engine sent an approval address that is not a URL".to_string())?;
+        if cu.origin() != u.origin() {
+            // Hosts only: a refused address is never shown in full.
+            return Err(format!(
+                "the two approval addresses the engine sent point to different sites ({} and {}); refusing them",
+                crate::term::line(host),
+                crate::term::line(cu.host_str().unwrap_or(""))
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// One poll's outcome.
 enum Poll {
     Pending,
@@ -287,6 +338,15 @@ pub fn login(
     io: &mut Io<'_>,
 ) -> Result<Granted, LoginError> {
     let started = start(http, endpoint, req, &host_label()).map_err(LoginError::Api)?;
+    check_verification(endpoint, &started.verification_uri, started.verification_uri_complete.as_deref())
+        .map_err(|m| LoginError::Api(ApiError::local("verification_untrusted", m)))?;
+    // Bounded waits whatever the engine says (an absurd interval or
+    // lifetime would overflow or poll forever).
+    let started = Started {
+        interval: started.interval.clamp(Duration::from_secs(1), Duration::from_secs(60)),
+        expires_in: started.expires_in.min(Duration::from_secs(30 * 60)),
+        ..started
+    };
     let page = started.verification_uri_complete.clone().unwrap_or_else(|| started.verification_uri.clone());
     // Engine strings reach the terminal escaped.
     let (code, uri) = (term::line(&started.user_code), term::line(&started.verification_uri));

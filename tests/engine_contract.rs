@@ -273,3 +273,39 @@ fn rate_limited_polls_back_off_instead_of_failing() {
     // 600 s of 5 + 10 + 15 + ... s waits: about 15 polls, each retried by the client.
     assert!(limited.calls() < 60, "{}", limited.calls());
 }
+
+#[test]
+fn approval_address_must_be_on_the_engines_own_domain() {
+    use zarpa_cli::auth::device::check_verification;
+    let prod = Endpoint::parse("https://api.zarpa.run").unwrap();
+    let ok = "https://console.zarpa.run/console/device";
+    check_verification(&prod, ok, Some("https://console.zarpa.run/console/device?code=BCDF-GHJK")).unwrap();
+    for (uri, complete) in [
+        ("https://console.evil.example/device", None),
+        ("http://console.zarpa.run/device", None),
+        (ok, Some("https://console.evil.example/device?code=X")),
+        ("javascript:alert(1)", None),
+    ] {
+        assert!(check_verification(&prod, uri, complete).is_err(), "{uri} {complete:?}");
+    }
+    // An engine on this machine (development) may use any http(s) console,
+    // but the two addresses still share one origin.
+    let local = Endpoint::parse("http://127.0.0.1:8790").unwrap();
+    check_verification(&local, "http://localhost:5173/console/device", None).unwrap();
+    assert!(check_verification(&local, "http://localhost:5173/d", Some("https://elsewhere.example/d")).is_err());
+    // The login stops before printing or opening anything.
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/zarpa/console/device/code");
+        then.status(200).json_body(json!({"device_code": "d", "user_code": "BCDF-GHJK",
+            "verification_uri": "https://console.zarpa.test/console/device",
+            "verification_uri_complete": "https://phish.example/console/device?code=BCDF-GHJK",
+            "expires_in": 600, "interval": 5}));
+    });
+    let poll = reply(&server, POST, "/device/token", "device_token_200.json");
+    let home = tempfile::tempdir().unwrap();
+    let (code, out, err) = run_login(&server, home.path());
+    assert_eq!(code, exit::RUNTIME);
+    assert!(err.contains("different sites") && !err.contains("BCDF-GHJK") && !out.contains("BCDF-GHJK"), "{err}");
+    assert_eq!(poll.calls(), 0);
+}
