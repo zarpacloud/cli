@@ -217,17 +217,14 @@ fn token_self_shapes_and_statuses() {
 }
 
 #[test]
-fn login_asks_narrow_by_default_and_all_projects_only_explicitly() {
+fn login_names_the_linked_project_or_none() {
+    // No flag: neither projectIds entries nor any "all projects" request;
+    // the person picks on the approval page.
     let narrow = Request::default().body("h");
     assert!(narrow.get("allProjects").is_none());
     assert_eq!(narrow["projectIds"], json!([]));
-    let all = Request { all_projects: true, ..Request::default() };
-    assert_eq!(all.body("h")["allProjects"], true);
-    assert!(Request { project_ids: vec!["p".into()], ..all.clone() }.check().is_err());
-    assert!(Request { new_project: Some("x".into()), ..all }.check().is_err());
 
-    // A folder linked to a project (with the user's proof): the login asks
-    // for that project only.
+    // A folder linked to a project (with the user's proof): that project only.
     let server = MockServer::start();
     let home = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
@@ -252,18 +249,27 @@ fn login_asks_narrow_by_default_and_all_projects_only_explicitly() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     assert_eq!(login::run(&a, env_of(home.path()), &mut out, &mut err), exit::OK, "{}", String::from_utf8_lossy(&err));
     start.assert();
-    // --all-projects sends the explicit flag.
-    let s2 = MockServer::start();
-    let all_mock = s2.mock(|when, then| {
-        when.method(POST)
-            .path("/v1/zarpa/console/device/code")
-            .json_body_includes(r#"{"allProjects": true, "projectIds": []}"#);
-        then.status(200).json_body(fixture("device_code_200.json"));
+}
+
+#[test]
+fn rate_limited_polls_back_off_instead_of_failing() {
+    let server = MockServer::start();
+    reply(&server, POST, "/device/code", "device_code_200.json");
+    let limited = server.mock(|when, then| {
+        when.method(POST).path("/v1/zarpa/console/device/token");
+        then.status(429)
+            .header("retry-after", "0")
+            .json_body(json!({"message": "Too many requests", "code": 429, "type": "general_rate_limit_exceeded", "version": "zarpa-0.1.0"}));
     });
-    reply(&s2, POST, "/device/token", "device_token_200.json");
-    let home2 = tempfile::tempdir().unwrap();
-    let a = LoginArgs { all_projects: true, dir: folder.path().to_path_buf(), ..args(&s2) };
+    let home = tempfile::tempdir().unwrap();
+    let a = LoginArgs { sleep: no_sleep, ..args(&server) };
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(login::run(&a, env_of(home2.path()), &mut out, &mut err), exit::OK);
-    all_mock.assert();
+    // Never approved: the login ends as expired, not as a rate-limit error,
+    // and the waits grow (5 s more after each limited poll).
+    let code = login::run(&a, env_of(home.path()), &mut out, &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert_eq!(code, exit::RUNTIME);
+    assert!(err.contains("expired") && !err.contains("Too many requests"), "{err}");
+    // 600 s of 5 + 10 + 15 + ... s waits: about 15 polls, each retried by the client.
+    assert!(limited.calls() < 60, "{}", limited.calls());
 }

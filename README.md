@@ -41,8 +41,8 @@ approval page you can lower the scopes, pick the projects and shorten the
 lifetime; nothing can be raised above what the CLI asked for, and a token
 never holds `destructive`. Flags: `--scopes read,write,doctor,deploy`
 (default all four), `--project <id>` (repeat for more; default: the project this folder is
-linked to, else you pick projects when approving), `--all-projects` (every
-project you reach; only when asked for), `--days N` (1-90,
+linked to, else you pick the projects when approving; only you can choose
+"All projects" there), `--days N` (1-90,
 default 30), `--endpoint <url>`, and `--json`, which prints
 `{"verificationUri", "userCode", "expiresIn"}` first, so an agent can relay
 it, and the result last.
