@@ -1,7 +1,12 @@
-//! `zarpa db snapshots | restore | restore status | restore undo`: the
-//! project database's snapshots and restores (console routes
+//! `zarpa db snapshots | restore | restore status | restore undo | restore
+//! cancel`: the project database's snapshots and restores (console routes
 //! `/projects/{id}/snapshots`, `/restores`, `/restores/{id}/undo`,
-//! `/changes`).
+//! `/restores/{id}/cancel`).
+//!
+//! A restore is from a snapshot (nightly, or the one taken before each
+//! approved destructive change). Restoring to a moment is not available:
+//! the engine refuses it, so the hidden `--before` / `--at` flags fail here,
+//! before any request, with what to do instead.
 //!
 //! A restore never runs in place: the engine builds a new database and
 //! swaps it in, with a pause of seconds. Money, security and side-effect
@@ -18,14 +23,12 @@ use crate::term;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 /// What `zarpa db` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DbAction {
     Snapshots,
-    /// Exactly one of the three.
+    /// From `snapshot`. `before` and `at` (a moment) are refused locally.
     Restore {
         snapshot: Option<String>,
         before: Option<String>,
@@ -38,7 +41,16 @@ pub enum DbAction {
     Undo {
         restore: Option<String>,
     },
+    /// Cancel a restore still queued.
+    Cancel {
+        restore: Option<String>,
+    },
 }
+
+/// Said for `--before` / `--at`: the engine's own words for a moment.
+pub const MOMENT_UNAVAILABLE: &str = "Restoring to a moment is not available yet. Restore a snapshot instead: \
+    zarpa db snapshots lists them (the nightly ones and the one taken before each destructive change), \
+    then zarpa db restore --snapshot <id>.";
 
 /// Parsed flags.
 #[derive(Debug, Clone)]
@@ -77,15 +89,6 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-/// A time as RFC 3339 UTC, from RFC 3339 or the engine's forms.
-fn parse_time(raw: &str) -> Option<OffsetDateTime> {
-    crate::manifest::parse_engine_datetime(raw.trim())
-}
-
-fn fmt_time(t: OffsetDateTime) -> String {
-    t.to_offset(time::UtcOffset::UTC).format(&Rfc3339).unwrap_or_default()
-}
-
 fn human_bytes(n: u64) -> String {
     match n {
         n if n >= 1 << 30 => format!("{:.1} GB", n as f64 / f64::from(1u32 << 30)),
@@ -109,15 +112,19 @@ fn db(
 ) -> Result<i32, Failure> {
     // Usage errors before any request.
     if let DbAction::Restore { snapshot, before, at } = &args.action {
-        let n = [snapshot.is_some(), before.is_some(), at.is_some()].iter().filter(|b| **b).count();
-        if n != 1 {
-            return Err(usage("name what to restore: --snapshot <id>, --before <change id> or --at <time>"));
+        if before.is_some() || at.is_some() {
+            return Err(usage(MOMENT_UNAVAILABLE));
         }
-        if let Some(t) = at
-            && parse_time(t).is_none()
-        {
-            return Err(usage(format!("--at {} is not a time (use 2026-12-03T14:32:00Z)", term::line(t))));
+        if snapshot.is_none() {
+            return Err(usage(
+                "name the snapshot to restore: zarpa db restore --snapshot <id> (see zarpa db snapshots)",
+            ));
         }
+    }
+    if let DbAction::Cancel { restore: None } = &args.action {
+        return Err(usage(
+            "name the restore to cancel: zarpa db restore cancel <restore id> (see zarpa db restore status)",
+        ));
     }
     if let DbAction::Undo { restore: None } = &args.action {
         return Err(usage(
@@ -164,29 +171,8 @@ fn db(
             }
             Ok(exit::OK)
         }
-        DbAction::Restore { snapshot, before, at } => {
-            let body = match (snapshot, before, at) {
-                (Some(id), _, _) => json!({"snapshotId": id}),
-                (_, _, Some(t)) => json!({"targetTime": fmt_time(parse_time(t).expect("checked above"))}),
-                (_, Some(change), _) => {
-                    let v = console.get(&format!("{base}/changes")).map_err(engine)?;
-                    let found = items(&v, "changes").into_iter().find(|c| s(c, "id") == change);
-                    let Some(c) = found else {
-                        return Err(usage(format!("no change {} in the project's timeline", term::line(change))));
-                    };
-                    let when = parse_time(s(&c, "at")).ok_or_else(|| runtime("the change has no time"))?;
-                    let target_time = fmt_time(when - time::Duration::seconds(1));
-                    writeln!(
-                        err,
-                        "restoring to {target_time}, one second before {} ({})",
-                        term::line(change),
-                        term::line(s(&c, "summary"))
-                    )
-                    .map_err(io)?;
-                    json!({"targetTime": target_time})
-                }
-                _ => unreachable!("checked above"),
-            };
+        DbAction::Restore { snapshot, .. } => {
+            let body = json!({"snapshotId": snapshot.as_deref().expect("checked above")});
             confirm(args, &project, "restore the database of", input, err)?;
             let answer = console.post(&format!("{base}/restores"), &body).map_err(engine)?;
             follow(args, &console, &base, &answer, out, err)
@@ -202,6 +188,27 @@ fn db(
                 return Err(Failure(exit::RUNTIME, "no restore found for this project".into()));
             };
             print_restore(args, &r, out).map_err(io)?;
+            Ok(exit::OK)
+        }
+        DbAction::Cancel { restore } => {
+            let id = restore.as_deref().expect("checked above");
+            let path = format!("{base}/restores/{}/cancel", seg(id).map_err(runtime)?);
+            let answer = console.post(&path, &json!({})).map_err(engine)?;
+            if let Some(approval) = crate::vars::approval_of(&answer) {
+                if args.json {
+                    writeln!(out, "{}", json!({"approvalId": approval})).map_err(io)?;
+                } else {
+                    writeln!(
+                        out,
+                        "cancelling restore {} waits for an owner or admin to approve it in the console (approval {})",
+                        term::line(id),
+                        term::line(&approval)
+                    )
+                    .map_err(io)?;
+                }
+                return Ok(exit::OK);
+            }
+            print_restore(args, &answer, out).map_err(io)?;
             Ok(exit::OK)
         }
         DbAction::Undo { restore } => {

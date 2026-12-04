@@ -136,9 +136,9 @@ zarpa site download [--deployment <id>] [--out <dir>] [--archive]   # a deployme
 zarpa fn download <id> [--deployment <id>] [--out <dir>] [--archive]
 zarpa schema diff [--json]        # missing, changed and extra schema items; exit 1 when they differ
 zarpa schema prune [--yes]        # remove what zarpa.json lacks (with an agent token: one approval each)
-zarpa db snapshots [--json]       # daily, before-a-change and point-in-time snapshots
-zarpa db restore --snapshot <id> | --before <change id> | --at <time> [--yes]   # type the project id to confirm
-zarpa db restore status [<id>] | undo <id>   # pause, report; undo within 7 days
+zarpa db snapshots [--json]       # the nightly snapshots and the one taken before each approved destructive change
+zarpa db restore --snapshot <id> [--yes]   # type the project id to confirm; restoring to a moment is not available
+zarpa db restore status [<id>] | undo <id> | cancel <id>   # pause, report; undo within 7 days; cancel one still queued
 zarpa videos list | get <id> | renditions <id> [--add 480p]   # see Videos
 zarpa videos create <bucket>/<file> [--profiles 360p,720p] [--output cmaf]
 zarpa videos captions add <id> <file.vtt|.srt> --lang spa [--default]

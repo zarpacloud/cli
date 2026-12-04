@@ -143,42 +143,51 @@ fn restore_with_agent_token_prints_approval_and_polls_until_decided() {
 }
 
 #[test]
-fn restore_before_change_resolves_target_time_from_timeline() {
+fn restore_to_a_moment_is_refused_locally_with_the_snapshot_fix() {
+    // The engine refuses a moment (403): the CLI says so before any request.
     let server = MockServer::start();
-    server.mock(|when, then| {
-        when.method(GET).path(format!("{P}/changes"));
-        then.status(200).json_body(json!({"changes": [
-            {"id": "chg2", "at": "2026-12-03T14:32:00Z", "kind": "approval", "summary": "delete collection notes"},
-            {"id": "chg1", "at": "2026-12-03T09:00:00Z", "kind": "schema", "summary": "add attribute"}
-        ]}));
-    });
-    let post = server.mock(|when, then| {
-        when.method(POST).path(format!("{P}/restores")).json_body(json!({"targetTime": "2026-12-03T14:31:59Z"}));
-        then.status(201).json_body(restore("r2", "queued", None));
-    });
-    server.mock(|when, then| {
-        when.method(GET).path(format!("{P}/restores"));
-        then.status(200).json_body(json!([restore("r2", "done", None)]));
+    let any = server.mock(|when, then| {
+        when.any_request();
+        then.status(500);
     });
     let w = world(&server);
-    let (code, out, err) =
-        w.run(&server, DbAction::Restore { snapshot: None, before: Some("chg2".into()), at: None }, false, true, None);
+    for action in [
+        DbAction::Restore { snapshot: None, before: Some("chg2".into()), at: None },
+        DbAction::Restore { snapshot: None, before: None, at: Some("2026-12-03T14:32:00Z".into()) },
+    ] {
+        let (code, _, err) = w.run(&server, action, false, true, None);
+        assert_eq!(code, exit::USAGE, "{err}");
+        assert!(err.contains("Restoring to a moment is not available yet"), "{err}");
+        assert!(err.contains("zarpa db snapshots") && err.contains("zarpa db restore --snapshot <id>"), "{err}");
+    }
+    assert_eq!(any.calls(), 0);
+}
+
+#[test]
+fn cancel_a_queued_restore() {
+    let server = MockServer::start();
+    let cancel = server.mock(|when, then| {
+        when.method(POST).path(format!("{P}/restores/r1/cancel"));
+        then.status(200).json_body(restore("r1", "cancelled", None));
+    });
+    let w = world(&server);
+    let (code, out, err) = w.run(&server, DbAction::Cancel { restore: Some("r1".into()) }, false, true, None);
     assert_eq!(code, exit::OK, "{out}\n{err}");
-    post.assert();
-    assert!(err.contains("one second before chg2 (delete collection notes)"), "{err}");
-    // An unknown change, and a bad --at, are refused before any restore.
-    let (code, _, err) =
-        w.run(&server, DbAction::Restore { snapshot: None, before: Some("nope".into()), at: None }, false, true, None);
+    cancel.assert();
+    assert!(out.contains("restore r1: cancelled"), "{out}");
+    // An agent token: the cancel waits for a person.
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(POST).path(format!("{P}/restores/r1/cancel"));
+        then.status(202).json_body(json!({"status": "pending", "approvalId": "ap9"}));
+    });
+    let w = world(&server);
+    let (code, out, _) = w.run(&server, DbAction::Cancel { restore: Some("r1".into()) }, false, true, None);
+    assert_eq!(code, exit::OK);
+    assert!(out.contains("approval ap9"), "{out}");
+    // Without an id: refused before any request.
+    let (code, _, err) = w.run(&server, DbAction::Cancel { restore: None }, false, true, None);
     assert_eq!(code, exit::USAGE, "{err}");
-    let (code, _, _) = w.run(
-        &server,
-        DbAction::Restore { snapshot: None, before: None, at: Some("yesterday".into()) },
-        false,
-        true,
-        None,
-    );
-    assert_eq!(code, exit::USAGE);
-    post.assert_calls(1);
 }
 
 #[test]

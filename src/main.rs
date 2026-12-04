@@ -464,23 +464,24 @@ struct DbTarget {
 
 #[derive(Subcommand)]
 enum DbCommand {
-    /// The project's snapshots: daily, before a change, and for a moment.
+    /// The project's snapshots: nightly, and the one taken before each approved destructive change.
     Snapshots {
         #[command(flatten)]
         target: DbTarget,
     },
-    /// Restore the database from a snapshot, to before a change, or to a moment.
+    /// Restore the database from a snapshot (zarpa db snapshots lists them: the nightly ones
+    /// and the one taken before each approved destructive change).
     Restore {
         #[command(subcommand)]
         sub: Option<RestoreCommand>,
         /// Snapshot id.
-        #[arg(long, conflicts_with_all = ["before", "at"])]
-        snapshot: Option<String>,
-        /// A change id from the console's timeline: restore to one second before it.
-        #[arg(long, conflicts_with = "at")]
-        before: Option<String>,
-        /// A moment (2026-12-03T14:32:00Z), within the plan's point-in-time window.
         #[arg(long)]
+        snapshot: Option<String>,
+        /// Refused: restoring to a moment is not available (restore a snapshot instead).
+        #[arg(long, hide = true)]
+        before: Option<String>,
+        /// Refused: restoring to a moment is not available (restore a snapshot instead).
+        #[arg(long, hide = true)]
         at: Option<String>,
         /// Skip typing the project id (scripts).
         #[arg(long)]
@@ -494,6 +495,12 @@ enum DbCommand {
 enum RestoreCommand {
     /// A restore's state, pause and report (default: the newest).
     Status {
+        restore: Option<String>,
+        #[command(flatten)]
+        target: DbTarget,
+    },
+    /// Cancel a restore that has not started yet (with an agent token it waits for approval).
+    Cancel {
         restore: Option<String>,
         #[command(flatten)]
         target: DbTarget,
@@ -855,6 +862,9 @@ fn main() -> ExitCode {
                 DbCommand::Restore { sub: Some(RestoreCommand::Undo { restore, yes, target }), .. } => {
                     (DbAction::Undo { restore }, yes, target)
                 }
+                DbCommand::Restore { sub: Some(RestoreCommand::Cancel { restore, target }), .. } => {
+                    (DbAction::Cancel { restore }, false, target)
+                }
                 DbCommand::Restore { sub: None, snapshot, before, at, yes, target } => {
                     (DbAction::Restore { snapshot, before, at }, yes, target)
                 }
@@ -1215,7 +1225,12 @@ fn warns_after(c: &Command) -> Option<Option<String>> {
         Command::Db { action } => match action {
             DbCommand::Snapshots { target }
             | DbCommand::Restore {
-                sub: Some(RestoreCommand::Status { target, .. } | RestoreCommand::Undo { target, .. }),
+                sub:
+                    Some(
+                        RestoreCommand::Status { target, .. }
+                        | RestoreCommand::Undo { target, .. }
+                        | RestoreCommand::Cancel { target, .. },
+                    ),
                 ..
             }
             | DbCommand::Restore { sub: None, target, .. } => e(&target.endpoint),
