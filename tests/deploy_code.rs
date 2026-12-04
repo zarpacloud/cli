@@ -1250,7 +1250,7 @@ fn dev_site_addresses_carry_the_engine_port() {
     let (code, out, err) = deploy_run(dir.path(), Some(&server), site_deploy(Some(dir.path().join("dist")), false));
     assert_eq!(code, exit::OK, "{out}\n{err}");
     let port = server.port();
-    assert!(out.contains(&format!("url: http://web-abc123.sites.localhost:{port}/")), "{out}");
+    assert!(out.contains(&format!("url: http://web-abc123.sites.localhost:{port}\n")), "{out}");
     assert!(out.contains("preview: http://web-d1.sites.localhost:9999\n"), "{out}");
 
     let (code, out, err) = site_run(dir.path(), Some(&server), SiteAction::Open { deployment: None, browser: false });

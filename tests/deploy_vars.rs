@@ -564,3 +564,183 @@ fn a_server_key_is_minted_only_when_written() {
     assert!(out.contains("approval apr_k"), "{out}");
     assert_eq!(mint.calls(), 0, "the function waits for approval: no key is minted and lost");
 }
+
+/// comunidad's shape: the site's `SITE_URL` comes from the site's address,
+/// and function `digest` shares it (and a generated secret) by `sameAs`.
+fn site_url_group() -> Value {
+    json!({"schemaVersion": 2,
+        "site": {"id": "web", "name": "Web", "framework": "vite", "variables": [
+            {"name": "DIGEST_SECRET", "generate": "hex32"},
+            {"name": "SITE_URL", "secret": false, "from": "siteUrl"}]},
+        "functions": [{"id": "digest", "name": "Digest", "path": "fn/digest", "runtime": "node-22",
+                       "entrypoint": "index.js", "execute": ["users"], "variables": [
+            {"name": "DIGEST_SECRET", "sameAs": "site:DIGEST_SECRET"},
+            {"name": "SITE_URL", "secret": false, "sameAs": "site:SITE_URL"}]}]})
+}
+
+fn mock_runtimes(server: &MockServer) {
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/runtimes");
+        then.status(200).json_body(json!({"total": 1, "runtimes": [{"$id": "node-22"}]}));
+    });
+}
+
+/// `GET path` answers 404 until `created` is set, then `found`.
+fn mock_until_created(server: &MockServer, path: &'static str, created: &Arc<AtomicBool>, found: Value) {
+    let before = Arc::clone(created);
+    server.mock(|when, then| {
+        when.method(GET).path(path).is_true(move |_| !before.load(Ordering::SeqCst));
+        then.status(404).json_body(json!({"type": "not_found"}));
+    });
+    let after = Arc::clone(created);
+    server.mock(|when, then| {
+        when.method(GET).path(path).is_true(move |_| after.load(Ordering::SeqCst));
+        then.status(200).json_body(found);
+    });
+}
+
+/// A creating `POST path` that flips `created`.
+fn mock_create(server: &MockServer, path: &'static str, created: &Arc<AtomicBool>, answer: Value) {
+    let flag = Arc::clone(created);
+    server.mock(|when, then| {
+        when.method(POST).path(path).is_true(move |_| {
+            flag.store(true, Ordering::SeqCst);
+            true
+        });
+        then.status(201).json_body(answer);
+    });
+}
+
+fn bodies_of(store: &Arc<Mutex<Vec<String>>>) -> Vec<Value> {
+    store.lock().unwrap().iter().map(|b| serde_json::from_str(b).unwrap()).collect()
+}
+
+/// C-1 (T2 report): on a first `--functions --site` deploy the function's
+/// `sameAs` of the site's URL got "" (functions deploy before the site).
+/// The site is now created first, so both get the real address, without a
+/// trailing slash (C-2).
+#[test]
+fn first_deploy_gives_a_function_the_site_url_it_shares() {
+    let server = engine();
+    mock_runtimes(&server);
+    let site_created = Arc::new(AtomicBool::new(false));
+    let mut site = site_json();
+    site["url"] = json!("http://web-abc123.sites.localhost");
+    mock_until_created(&server, "/v1/sites/web", &site_created, site.clone());
+    mock_create(&server, "/v1/sites", &site_created, site);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/web/deployments");
+        then.status(202).json_body(json!({"$id": "d1", "status": "ready", "previewUrl": SITE_URL}));
+    });
+    let fn_created = Arc::new(AtomicBool::new(false));
+    mock_until_created(&server, "/v1/functions/digest", &fn_created, json!({"$id": "digest", "deploymentId": "d1"}));
+    mock_create(&server, "/v1/functions", &fn_created, json!({"$id": "digest"}));
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/functions/digest/deployments");
+        then.status(202).json_body(json!({"$id": "d1", "status": "ready"}));
+    });
+    let (site_vars, fn_vars) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/web/variables").is_true(recorder(&site_vars));
+        then.status(201).json_body(json!({"$id": "v"}));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/functions/digest/variables").is_true(recorder(&fn_vars));
+        then.status(201).json_body(json!({"$id": "v"}));
+    });
+    let run = linked(&server, &site_url_group());
+    run.write("index.html", "<h1>hi</h1>");
+    run.write("fn/digest/index.js", "export default 1");
+    let (code, out, err) = run.deploy(&server, DeployArgs { functions: true, site: true, ..DeployArgs::default() });
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let want = format!("http://web-abc123.sites.localhost:{}", server.port());
+    let (site_vars, fn_vars) = (bodies_of(&site_vars), bodies_of(&fn_vars));
+    let by = |list: &[Value], k: &str| list.iter().find(|b| b["key"] == k).unwrap()["value"].clone();
+    assert_eq!(by(&fn_vars, "SITE_URL"), json!(want), "the function gets the site's address");
+    assert_eq!(by(&site_vars, "SITE_URL"), json!(want));
+    assert_eq!(by(&fn_vars, "DIGEST_SECRET"), by(&site_vars, "DIGEST_SECRET"));
+    assert_eq!(out.matches("site web: created").count(), 1, "{out}");
+    assert!(!out.contains("site web: unchanged"), "created once, reported once: {out}");
+}
+
+/// The engine as a later deploy finds it: the site exists with its URL;
+/// `digest` exists with `fn_site_url` (and the shared secret).
+fn later_deploy(site_exists: bool, fn_site_url: &str) -> (MockServer, Run) {
+    let server = engine();
+    mock_runtimes(&server);
+    if site_exists {
+        mock_site(
+            &server,
+            json!([{"$id": "s1", "key": "DIGEST_SECRET", "value": "", "secret": true},
+                   {"$id": "s2", "key": "SITE_URL", "value": SITE_URL, "secret": false}]),
+        );
+    } else {
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/sites/web");
+            then.status(404).json_body(json!({"type": "site_not_found"}));
+        });
+    }
+    mock_function_exists(
+        &server,
+        json!([{"$id": "f1", "key": "DIGEST_SECRET", "value": "", "secret": true},
+               {"$id": "f2", "key": "SITE_URL", "value": fn_site_url, "secret": false}]),
+    );
+    server.mock(|when, then| {
+        when.method(PUT).path("/v1/functions/digest");
+        then.status(200).json_body(json!({"$id": "digest", "deploymentId": "d1"}));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/functions/digest/deployments");
+        then.status(202).json_body(json!({"$id": "d1", "status": "ready"}));
+    });
+    let run = linked(&server, &site_url_group());
+    run.write("fn/digest/index.js", "export default 1");
+    (server, run)
+}
+
+/// A value an earlier deploy left empty (or wrote with a trailing slash)
+/// is filled in on the next deploy, from the site that exists now.
+#[test]
+fn a_later_deploy_fills_an_empty_shared_site_url() {
+    for stale in ["", "https://web-abc123.sites.test/"] {
+        let (server, run) = later_deploy(true, stale);
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let put = server.mock(|when, then| {
+            when.method(PUT).path("/v1/functions/digest/variables/f2").is_true(recorder(&bodies));
+            then.status(200).json_body(json!({"$id": "f2"}));
+        });
+        let (code, out, err) = run.deploy(&server, DeployArgs { functions: true, ..DeployArgs::default() });
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        put.assert();
+        assert_eq!(bodies_of(&bodies)[0]["value"], SITE_URL, "{stale:?}");
+        assert!(out.contains("function digest variable SITE_URL: set"), "{out}");
+    }
+}
+
+/// An address of another host was set by a person (a custom domain): kept.
+#[test]
+fn a_later_deploy_keeps_a_site_url_a_person_set() {
+    let (server, run) = later_deploy(true, "https://news.example.com");
+    let writes = server.mock(|when, then| {
+        when.is_true(|r| r.method_str() != "GET" && r.uri().path().contains("/variables"));
+        then.status(500);
+    });
+    let (code, out, err) = run.deploy(&server, DeployArgs { functions: true, ..DeployArgs::default() });
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert_eq!(writes.calls(), 0);
+    assert!(out.contains("function digest variable SITE_URL: kept"), "{out}");
+}
+
+/// No site yet and none deployed now: nothing (no empty value) is written.
+#[test]
+fn without_a_site_the_shared_site_url_is_not_written_empty() {
+    let (server, run) = later_deploy(false, "");
+    let writes = server.mock(|when, then| {
+        when.is_true(|r| r.method_str() != "GET" && r.uri().path().contains("/variables"));
+        then.status(500);
+    });
+    let (code, out, err) = run.deploy(&server, DeployArgs { functions: true, ..DeployArgs::default() });
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert_eq!(writes.calls(), 0);
+    assert!(out.contains("function digest variable SITE_URL: not set yet"), "{out}");
+}

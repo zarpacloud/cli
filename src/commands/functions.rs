@@ -156,7 +156,7 @@ pub(crate) fn deploy(
         };
         writeln!(out, "{what}: {done}").map_err(io)?;
         let target = crate::vars::Target::Function(f.id.clone());
-        super::deploy::write_vars(api, vars, &target, None, &mut *known, out)?;
+        super::deploy::write_vars(api, vars, &target, &mut *known, out)?;
         hosting::print_skipped(&what, &packed, out)?;
         let mut fields = vec![("entrypoint", f.entrypoint.clone()), ("activate", "true".to_string())];
         if let Some(c) = &f.commands {

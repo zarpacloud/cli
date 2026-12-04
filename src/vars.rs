@@ -8,7 +8,9 @@
 //!   rotated on a later deploy.
 //! - `from`: a value Zarpa knows (endpoint, project id, site URL, the app's
 //!   publishable key, a server key minted for the app). Non-secret ones are
-//!   kept in step; a secret one is set only when missing.
+//!   kept in step; a secret one is set only when missing. A site URL is
+//!   written once the site exists (never as an empty value), and one
+//!   holding another host (a person's own domain) is kept.
 //! - `sameAs`: one value shared by every variable of the group, chosen by
 //!   the group's root variable.
 //! - none: the person sets it (`zarpa env set NAME`); a non-secret
@@ -108,6 +110,13 @@ pub struct Resolution {
 /// minted only for a variable that lacks one).
 pub trait Known {
     fn value(&mut self, b: Builtin) -> anyhow::Result<VarValue>;
+
+    /// The site's address, for [`VarValue::SiteUrl`] (on a site variable
+    /// and on a function's `sameAs` of one alike); `None` while the site
+    /// does not exist.
+    fn site_url(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// Every declared variable with its target.
@@ -322,19 +331,42 @@ pub enum Written {
     Unchanged,
     /// It waits for a person's approval (a function with sensitive scopes).
     Approval(String),
+    /// A site address not written: the site does not exist yet. Nothing
+    /// (an empty value least of all) is written until it does.
+    NoSiteYet,
+    /// A site address not written: the variable holds another host, which
+    /// a person set (a custom domain); it is kept.
+    KeptOwn,
 }
 
-/// Writes one variable (`site_url` resolves [`VarValue::SiteUrl`];
-/// `known` makes a [`VarValue::Deferred`] value now).
-pub fn write(
-    api: &ProjectApi,
-    s: &ToSet,
-    site_url: Option<&str>,
-    known: Option<&mut dyn Known>,
-) -> Result<Written, ApiError> {
+/// Whether `current` is an address of the same site as `url` (the same
+/// host, whatever its port or trailing slash): one Zarpa wrote, which a
+/// fresher one replaces. Anything else was set by a person.
+fn same_site(current: &str, url: &str) -> bool {
+    match (url::Url::parse(current), url::Url::parse(url)) {
+        (Ok(a), Ok(b)) => a.host_str().is_some() && a.host_str() == b.host_str(),
+        _ => false,
+    }
+}
+
+/// Writes one variable. `known` gives the site's address for
+/// [`VarValue::SiteUrl`] and makes a [`VarValue::Deferred`] value now.
+pub fn write(api: &ProjectApi, s: &ToSet, known: Option<&mut dyn Known>) -> Result<Written, ApiError> {
     let value = match &s.value {
         VarValue::Now(v) => v.expose().to_string(),
-        VarValue::SiteUrl => site_url.unwrap_or("").to_string(),
+        VarValue::SiteUrl => {
+            let Some(url) = known.as_deref().and_then(Known::site_url).filter(|u| !u.is_empty()) else {
+                return Ok(Written::NoSiteYet);
+            };
+            // An empty value (an earlier deploy that could not know the
+            // address) is filled in; a person's own address is kept.
+            if let Some(cur) = s.current.as_deref().filter(|c| !c.is_empty())
+                && !same_site(cur, url)
+            {
+                return Ok(Written::KeptOwn);
+            }
+            url.to_string()
+        }
         VarValue::Deferred(b) => {
             let made = known
                 .ok_or_else(|| ApiError::local("argument_invalid", "no source for this value"))?

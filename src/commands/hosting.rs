@@ -239,7 +239,34 @@ pub fn with_engine_port(raw: &str, endpoint: &Endpoint) -> String {
     };
     // `port()` is `None` for a scheme's default port.
     match e.port() {
-        Some(p) if u.port().is_none() && u.scheme() == e.scheme() && u.set_port(Some(p)).is_ok() => u.to_string(),
+        Some(p) if u.port().is_none() && u.scheme() == e.scheme() && u.set_port(Some(p)).is_ok() => {
+            // `Url` writes a bare origin with a `/` path; an address given
+            // without one stays without (`SITE_URL`, `ORIGIN` are origins).
+            let mut with_port = u.to_string();
+            if !raw.ends_with('/') && with_port.ends_with('/') {
+                with_port.pop();
+            }
+            with_port
+        }
         _ => raw.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_engine_port;
+    use crate::endpoint::Endpoint;
+
+    #[test]
+    fn engine_port_keeps_the_address_shape() {
+        let dev = Endpoint::parse("http://localhost:8795").unwrap();
+        assert_eq!(with_engine_port("http://x.sites.localhost", &dev), "http://x.sites.localhost:8795");
+        assert_eq!(with_engine_port("http://x.sites.localhost/", &dev), "http://x.sites.localhost:8795/");
+        assert_eq!(with_engine_port("http://x.sites.localhost/a/b", &dev), "http://x.sites.localhost:8795/a/b");
+        // A host with its own port, another scheme, or a default-port engine: as given.
+        assert_eq!(with_engine_port("http://x.sites.localhost:9999", &dev), "http://x.sites.localhost:9999");
+        assert_eq!(with_engine_port("https://x.sites.test", &dev), "https://x.sites.test");
+        let prod = Endpoint::parse("https://api.zarpa.test").unwrap();
+        assert_eq!(with_engine_port("https://x.sites.test", &prod), "https://x.sites.test");
     }
 }

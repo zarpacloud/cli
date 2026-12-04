@@ -35,6 +35,20 @@ pub(crate) struct Prepared {
     fields: Vec<(&'static str, String)>,
     prebuilt: bool,
     packed: Packed,
+    /// What creating or updating the site did, when that ran before the
+    /// upload (see [`Prepared::upsert_now`]).
+    upserted: Option<&'static str>,
+}
+
+impl Prepared {
+    /// Creates the site (or brings its settings in line) ahead of the
+    /// upload, so its address is known before the functions deploy;
+    /// [`deploy`] reports what was done and does not repeat it.
+    pub(crate) fn upsert_now(&mut self, api: &ProjectApi) -> Result<(), Failure> {
+        let path = format!("/sites/{}", seg(&self.site.id).map_err(runtime)?);
+        self.upserted = Some(upsert(api, &self.site, &path)?);
+        Ok(())
+    }
 }
 
 /// Checks and packs the site of zarpa.json; writes nothing. `prebuilt` is
@@ -105,7 +119,7 @@ pub(crate) fn prepare(
                 ("buildCommand", String::new()),
                 ("outputDirectory", "./".into()),
             ];
-            return Ok(Prepared { site, fields, prebuilt: false, packed });
+            return Ok(Prepared { site, fields, prebuilt: false, packed, upserted: None });
         }
         None => {
             // Static only: an ssr output is the server bundle, never
@@ -150,7 +164,7 @@ pub(crate) fn prepare(
         }
         p
     };
-    Ok(Prepared { site, fields, prebuilt: prebuilt.is_some(), packed })
+    Ok(Prepared { site, fields, prebuilt: prebuilt.is_some(), packed, upserted: None })
 }
 
 /// The settings zarpa.json manages, as the engine names them.
@@ -215,14 +229,13 @@ pub(crate) fn deploy(
     let io = |e: std::io::Error| runtime(e);
     let what = format!("site {}", p.site.id);
     let path = format!("/sites/{}", seg(&p.site.id).map_err(runtime)?);
-    let done = upsert(api, &p.site, &path)?;
+    let done = match p.upserted {
+        Some(done) => done,
+        None => upsert(api, &p.site, &path)?,
+    };
     writeln!(out, "{what}: {done}").map_err(io)?;
     let target = crate::vars::Target::Site(p.site.id.clone());
-    if vars.iter().any(|v| v.target == target) {
-        let cur = api.get_opt(&path).map_err(|e| hosting::engine(&what, &e))?.unwrap_or_default();
-        let url = hosting::with_engine_port(s(&cur, "url"), api.endpoint());
-        super::deploy::write_vars(api, vars, &target, Some(&url), known, out)?;
-    }
+    super::deploy::write_vars(api, vars, &target, known, out)?;
     hosting::print_skipped(&what, &p.packed, out)?;
     let mut fields = p.fields.clone();
     fields.push(("activate", (!preview).to_string()));

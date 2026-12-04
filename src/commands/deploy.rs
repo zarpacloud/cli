@@ -141,10 +141,24 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     let site_plan = if args.site { Some(site::prepare(&api, &m, &args.dir, args.prebuilt.as_deref())?) } else { None };
     // Every declared variable is checked before anything is written.
     let resolution = resolve_vars(&api, &console, &m, &project, args, out)?;
-    let mut known = DeployKnown { api: &api, console: &console, m: &m, project: &project, made: Default::default() };
+    let mut known = DeployKnown {
+        api: &api,
+        console: &console,
+        m: &m,
+        project: &project,
+        made: Default::default(),
+        site_url: None,
+    };
     if args.schema {
         deploy_schema(&api, &console, &m, &project, &args.dir, env_locale, out)?;
         apply_rooms_and_platforms(&api, &console, &m, &project, out).map_err(|e| runtime_chain(&e))?;
+    }
+    // The site's address, when a variable takes it (the site's own or a
+    // function's `sameAs` of it): known before the first write, so no
+    // member is written empty.
+    let mut site_plan = site_plan;
+    if resolution.to_set.iter().any(|s| s.value == crate::vars::VarValue::SiteUrl) {
+        known.site_url = site_address(&api, &m, site_plan.as_mut())?;
     }
     // A new shared value reaches the members not being deployed now (they
     // exist) in this same run, so a group never ends up split.
@@ -159,16 +173,7 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
         }
     }
     for t in &others {
-        let url = match t {
-            crate::vars::Target::Site(_) => {
-                let path = t.path().map_err(runtime)?;
-                let cur =
-                    api.get_opt(path.trim_end_matches("/variables")).map_err(|e| hosting::engine(&t.label(), &e))?;
-                cur.map(|c| hosting::with_engine_port(hosting::s(&c, "url"), api.endpoint()))
-            }
-            crate::vars::Target::Function(_) => None,
-        };
-        write_vars(&api, &resolution.to_set, t, url.as_deref(), &mut known, out)?;
+        write_vars(&api, &resolution.to_set, t, &mut known, out)?;
     }
     if let Some(fns) = fns {
         functions::deploy(&api, &project, fns, &resolution.to_set, &mut known, args.wait, out)?;
@@ -179,6 +184,25 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     Ok(exit::OK)
 }
 
+/// The site's address with the engine's port, for `from: siteUrl`. A site
+/// this run deploys that does not exist yet is created now (its settings;
+/// the upload still comes after the functions), so a function deployed
+/// before it gets the real address. `None`: no site, or one that does not
+/// exist and is not deployed now.
+fn site_address(api: &ProjectApi, m: &Manifest, plan: Option<&mut site::Prepared>) -> Result<Option<String>, Failure> {
+    let Some(site) = &m.site else { return Ok(None) };
+    let what = format!("site {}", site.id);
+    let path = format!("/sites/{}", crate::console::seg(&site.id).map_err(runtime)?);
+    let mut cur = api.get_opt(&path).map_err(|e| hosting::engine(&what, &e))?;
+    if cur.is_none()
+        && let Some(p) = plan
+    {
+        p.upsert_now(api)?;
+        cur = api.get_opt(&path).map_err(|e| hosting::engine(&what, &e))?;
+    }
+    Ok(cur.map(|c| hosting::with_engine_port(hosting::s(&c, "url"), api.endpoint())).filter(|u| !u.is_empty()))
+}
+
 /// Values Zarpa knows, for `from`: computed or minted only when needed.
 struct DeployKnown<'a> {
     api: &'a ProjectApi,
@@ -187,9 +211,15 @@ struct DeployKnown<'a> {
     project: &'a str,
     /// Values made in this run (one minted key for a whole group).
     made: std::collections::HashMap<crate::manifest::Builtin, Secret>,
+    /// The site's address (see [`site_address`]).
+    site_url: Option<String>,
 }
 
 impl crate::vars::Known for DeployKnown<'_> {
+    fn site_url(&self) -> Option<&str> {
+        self.site_url.as_deref()
+    }
+
     fn value(&mut self, b: crate::manifest::Builtin) -> anyhow::Result<crate::vars::VarValue> {
         use crate::manifest::Builtin;
         use crate::vars::VarValue;
@@ -266,7 +296,7 @@ fn resolve_vars(
             None => {}
         }
     }
-    let mut known = DeployKnown { api, console, m, project, made: Default::default() };
+    let mut known = DeployKnown { api, console, m, project, made: Default::default(), site_url: None };
     let mut r = vars::resolve(m, &engine, &mut known).map_err(|e| runtime_chain(&e))?;
     // Only what blocks the targets being deployed stops this run.
     let deployed = |t: &Target| match t {
@@ -292,15 +322,21 @@ pub(crate) fn write_vars(
     api: &ProjectApi,
     vars: &[crate::vars::ToSet],
     target: &crate::vars::Target,
-    site_url: Option<&str>,
     known: &mut dyn crate::vars::Known,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     for v in vars.iter().filter(|v| &v.target == target) {
         let what = format!("{} variable {}", target.label(), v.name);
-        match crate::vars::write(api, v, site_url, Some(&mut *known)).map_err(|e| hosting::engine(&what, &e))? {
+        match crate::vars::write(api, v, Some(&mut *known)).map_err(|e| hosting::engine(&what, &e))? {
             crate::vars::Written::Set => writeln!(out, "{what}: set").map_err(runtime)?,
             crate::vars::Written::Unchanged => {}
+            crate::vars::Written::NoSiteYet => {
+                writeln!(out, "{what}: not set yet: the site does not exist; zarpa deploy --site sets it")
+                    .map_err(runtime)?
+            }
+            crate::vars::Written::KeptOwn => {
+                writeln!(out, "{what}: kept: it holds another address, set by hand").map_err(runtime)?
+            }
             crate::vars::Written::Approval(id) => {
                 writeln!(out, "{what}: waits for approval {}", crate::term::line(&id)).map_err(runtime)?
             }
