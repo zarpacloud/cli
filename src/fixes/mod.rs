@@ -203,6 +203,15 @@ pub fn apply(dir: &Path, patches: &[Patch], dirty: AllowDirty) -> anyhow::Result
 /// Replaces `path` through a fresh sibling temp file (`O_EXCL |
 /// O_NOFOLLOW`, the old mode kept) and a rename.
 fn write_replace(path: &Path, text: &str) -> anyhow::Result<()> {
+    write_replace_bytes(path, text.as_bytes(), 0o644)
+}
+
+/// Writes `bytes` to `path` without ever following a link: a stale temp
+/// path (or a link planted there) is removed, the temp is created with
+/// `O_EXCL | O_NOFOLLOW`, synced, and renamed over `path` (a rename replaces
+/// the name, it never follows it). An existing file keeps its mode; a new
+/// one gets `new_mode` (Unix).
+pub(crate) fn write_replace_bytes(path: &Path, bytes: &[u8], new_mode: u32) -> anyhow::Result<()> {
     use std::io::Write;
     let parent = path.parent().context("a file has a folder")?;
     if !parent.exists() {
@@ -210,18 +219,32 @@ fn write_replace(path: &Path, text: &str) -> anyhow::Result<()> {
     }
     let name = path.file_name().and_then(|n| n.to_str()).context("a file name")?;
     let tmp = parent.join(format!(".{name}.zarpa-tmp"));
+    // remove_file removes a link itself, never its target.
     let _ = std::fs::remove_file(&tmp);
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-        let mode = std::fs::symlink_metadata(path).map_or(0o644, |m| m.mode() & 0o777);
+        let mode = std::fs::symlink_metadata(path).map_or(new_mode, |m| m.mode() & 0o777);
         opts.mode(mode).custom_flags(libc::O_NOFOLLOW);
     }
+    #[cfg(not(unix))]
+    let _ = new_mode;
     let mut f = opts.open(&tmp).with_context(|| format!("cannot write {}", tmp.display()))?;
-    f.write_all(text.as_bytes())?;
-    f.sync_all()?;
+    let written = f.write_all(bytes).and_then(|()| f.sync_all());
+    drop(f);
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("cannot write {}", tmp.display()));
+    }
+    #[cfg(unix)]
+    {
+        // The umask may have narrowed the create mode: set it exactly.
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let mode = std::fs::symlink_metadata(path).map_or(new_mode, |m| m.mode() & 0o777);
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode));
+    }
     std::fs::rename(&tmp, path).with_context(|| format!("cannot write {}", path.display()))
 }
 

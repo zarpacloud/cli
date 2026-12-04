@@ -12,8 +12,13 @@
 //! - Nothing outside the folder is touched, and nothing is written through
 //!   a symbolic link: a link anywhere on a target's path refuses the whole
 //!   install before any write.
-//! - A person's file is never overwritten without a backup next to it
-//!   (`<name>.zarpa-backup`). AGENTS.md and GEMINI.md change only between
+//! - A person's file is never overwritten without a backup, kept under
+//!   `.zarpa/backups/<path>` (that folder ignores itself for git, so a
+//!   backup of a config holding another server's key is never committed),
+//!   with the original's mode. Files are written through a temp file opened
+//!   with `O_EXCL | O_NOFOLLOW` (a link planted at the temp name is removed,
+//!   never followed); a rewritten file keeps its mode, a new MCP config is
+//!   0600. AGENTS.md and GEMINI.md change only between
 //!   the `<!-- zarpa:start -->` and `<!-- zarpa:end -->` markers. A JSON
 //!   config only gains the `zarpa` entry; one that already has a `zarpa`
 //!   entry is kept as it is, and one that is not plain JSON (comments) is
@@ -39,8 +44,8 @@ pub const PIN: &str = include_str!("files/PIN");
 /// Markers around the Zarpa block in AGENTS.md and GEMINI.md.
 pub const START: &str = "<!-- zarpa:start -->";
 pub const END: &str = "<!-- zarpa:end -->";
-/// Suffix of a backup made before a person's file is changed.
-pub const BACKUP_SUFFIX: &str = ".zarpa-backup";
+/// Folder of the backups made before a person's file is changed.
+pub const BACKUP_DIR: &str = ".zarpa/backups";
 /// Sums of the skill files this CLI wrote, per skills folder.
 pub const SKILLS_PIN: &str = ".zarpa-pin";
 /// The MCP server every client runs: the CLI's local bridge, no token.
@@ -107,6 +112,8 @@ pub struct Change {
     pub path: PathBuf,
     pub action: Action,
     pub content: Vec<u8>,
+    /// An MCP config (may hold other servers' keys): created 0600.
+    pub private: bool,
 }
 
 /// Everything an install would do, computed without writing.
@@ -219,14 +226,17 @@ fn read_opt(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-/// The backup name for `rel`: `<name>.zarpa-backup`, or with a number when
+/// The backup path for `rel`: `.zarpa/backups/<rel>`, or with a number when
 /// an older backup is there (an older backup is never replaced).
 fn backup_name(dir: &Path, rel: &Path) -> PathBuf {
-    let base = format!("{}{BACKUP_SUFFIX}", rel.display());
-    if !dir.join(&base).exists() {
-        return PathBuf::from(base);
+    let base = Path::new(BACKUP_DIR).join(rel);
+    if std::fs::symlink_metadata(dir.join(&base)).is_err() {
+        return base;
     }
-    (2..).map(|n| PathBuf::from(format!("{base}-{n}"))).find(|p| !dir.join(p).exists()).unwrap_or_default()
+    (2..)
+        .map(|n| PathBuf::from(format!("{}-{n}", base.display())))
+        .find(|p| std::fs::symlink_metadata(dir.join(p)).is_err())
+        .unwrap_or_default()
 }
 
 /// Builds the plan for `clients` in `dir`; reads, never writes.
@@ -308,6 +318,7 @@ fn change(dir: &Path, rel: &Path, content: Vec<u8>, kind: Kind) -> Result<Change
     let shown = rel.display();
     let current = read_opt(&dir.join(rel))?;
     let backup = |current: &Option<Vec<u8>>| current.as_ref().map(|_| backup_name(dir, rel));
+    let private = matches!(kind, Kind::Mcp { .. });
     let (action, content) = match kind {
         Kind::Skill { pinned } => match &current {
             None => (Action::Create, content),
@@ -343,9 +354,15 @@ fn change(dir: &Path, rel: &Path, content: Vec<u8>, kind: Kind) -> Result<Change
                         Some(Value::Object(servers)) if servers.get("zarpa") == Some(&entry) => {
                             (Action::Unchanged, b.clone())
                         }
-                        Some(Value::Object(servers)) if servers.contains_key("zarpa") => {
-                            (Action::Kept(format!("{shown} already has a \"zarpa\" server; kept as it is")), Vec::new())
-                        }
+                        Some(Value::Object(servers)) if servers.contains_key("zarpa") => (
+                            Action::Kept(format!(
+                                "{shown} already has a \"zarpa\" server that differs: it runs `{}`, not `{}`. Kept as it \
+                                 is; check that you set it up",
+                                server_command(&servers["zarpa"]),
+                                server_command(&entry)
+                            )),
+                            Vec::new(),
+                        ),
                         Some(Value::Object(_)) | None => {
                             let servers = root.entry(key).or_insert_with(|| Value::Object(Map::new()));
                             if let Value::Object(s) = servers {
@@ -366,7 +383,20 @@ fn change(dir: &Path, rel: &Path, content: Vec<u8>, kind: Kind) -> Result<Change
             }
         }
     };
-    Ok(Change { path: rel.to_path_buf(), action, content })
+    Ok(Change { path: rel.to_path_buf(), action, content, private })
+}
+
+/// `command args…` of an MCP server entry, for a person to compare.
+fn server_command(v: &Value) -> String {
+    let s = |x: &Value| match x {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let mut parts = vec![v.get("command").map(s).unwrap_or_else(|| v.get("url").map(s).unwrap_or_default())];
+    if let Some(Value::Array(a)) = v.get("args") {
+        parts.extend(a.iter().map(s));
+    }
+    parts.join(" ").chars().take(200).collect()
 }
 
 fn pretty(v: &Value) -> Vec<u8> {
@@ -401,28 +431,41 @@ fn backup_of(c: &Change) -> Option<&PathBuf> {
     }
 }
 
-/// Writes the plan: backups first, then each file through a temporary file
-/// renamed over the target (a rename replaces a path, it never follows a
-/// link). Returns the backups made.
+/// Writes the plan: backups first (under `.zarpa/backups/`, which ignores
+/// itself for git), then each file through
+/// [`crate::fixes::write_replace_bytes`] (never through a link; the mode of
+/// an existing file kept). Each path is checked for links again right
+/// before its write. Returns the backups made.
 pub fn apply(dir: &Path, plan: &Plan) -> Result<Vec<PathBuf>, String> {
     check_links(dir, plan)?;
+    let write = |rel: &Path, bytes: &[u8], mode: u32| -> Result<(), String> {
+        if let Some(link) = symlink_on_path(dir, rel) {
+            return Err(format!("{} is a symbolic link: zarpa never writes through links", link.display()));
+        }
+        crate::fixes::write_replace_bytes(&dir.join(rel), bytes, mode).map_err(|e| format!("{e:#}"))
+    };
     let mut backups = Vec::new();
     for c in plan.writes() {
-        let target = dir.join(&c.path);
         if let Some(b) = backup_of(c) {
-            std::fs::copy(&target, dir.join(b)).map_err(|e| format!("cannot back up {}: {e}", c.path.display()))?;
+            if backups.is_empty() {
+                let ignore = Path::new(BACKUP_DIR).join(".gitignore");
+                if std::fs::symlink_metadata(dir.join(&ignore)).is_err() {
+                    write(&ignore, b"*\n", 0o644)?;
+                }
+            }
+            let target = dir.join(&c.path);
+            let old = std::fs::read(&target).map_err(|e| format!("cannot back up {}: {e}", c.path.display()))?;
+            #[cfg(unix)]
+            let mode = {
+                use std::os::unix::fs::MetadataExt;
+                std::fs::symlink_metadata(&target).map_or(0o600, |m| m.mode() & 0o777)
+            };
+            #[cfg(not(unix))]
+            let mode = 0o600;
+            write(b, &old, mode)?;
             backups.push(b.clone());
         }
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let tmp = target.with_file_name(format!(".{name}.zarpa-tmp"));
-        std::fs::write(&tmp, &c.content).map_err(|e| format!("cannot write {}: {e}", c.path.display()))?;
-        std::fs::rename(&tmp, &target).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("cannot write {}: {e}", c.path.display())
-        })?;
+        write(&c.path, &c.content, if c.private { 0o600 } else { 0o644 })?;
     }
     Ok(backups)
 }

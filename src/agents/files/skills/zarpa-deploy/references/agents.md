@@ -43,7 +43,7 @@ Limits: 120 calls a minute and 4 at once per token. `fn op=deploy` and `site op=
 
 - Claude Code: the `zarpa` plugin (skills plus this MCP server): `/plugin marketplace add zarpacloud/skills`, then `/plugin install zarpa@zarpa`.
 - Codex and Cursor read Agent Skills from `.agents/skills/` in the project; copy the `zarpa` skills there or run `npx zarpa agents install`, and add the Zarpa block to `AGENTS.md`.
-- `npx zarpa agents install [--claude] [--codex] [--cursor] [--vscode] [--zed] [--gemini] [--all]` writes the skills, the `AGENTS.md` (or `GEMINI.md`) block, the Cursor rule and each client's project MCP entry (`npx -y zarpa mcp`, no token). It shows the plan and asks first (`--yes` for scripts, `--dry-run` to only look); a changed file gets a `.zarpa-backup` copy, and running it again changes nothing.
+- `npx zarpa agents install [--claude] [--codex] [--cursor] [--vscode] [--zed] [--gemini] [--all]` writes the skills, the `AGENTS.md` (or `GEMINI.md`) block, the Cursor rule and each client's project MCP entry (`npx -y zarpa mcp`, no token). Agents: run it with `--dry-run --json`, show the person the plan, and run it with `--yes` only once they agree. A changed file is copied to `.zarpa/backups/` first (ignored by git), and running it again changes nothing. If it reports a `zarpa` server that differs, tell the person: it runs something else.
 
 ## Safety rules
 
