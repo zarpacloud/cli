@@ -183,7 +183,7 @@
           "items": { "$ref": "#/$defs/platform" }
         },
         "traffic": {
-          "description": "Who may read the project's public files and videos, and how much one visitor may download a day. Checked by zarpa validate; the console's traffic settings apply it.",
+          "description": "Who may read the project's public files and videos, and how much one visitor may download a day. Checked by zarpa validate today; zarpa deploy does not apply it, and nothing is protected until the console's traffic settings apply it, once they are available.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

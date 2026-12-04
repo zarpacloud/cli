@@ -225,7 +225,8 @@ The optional `traffic` block sets who may load the project's public files and
 videos (`publicReferrers`: `any` or `platforms`, `allowedOrigins`,
 `allowEmptyReferer`) and how much one address may download a day
 (`clientShare`: 0.5 to 10 percent of the plan's monthly traffic, or `off`).
-`zarpa validate` checks it; the console's traffic settings apply it.
+`zarpa validate` checks it now. `zarpa deploy` does not apply it: nothing is protected by
+this block until the console's traffic settings apply it, once they are available.
 
 ### Usage and limits
 
