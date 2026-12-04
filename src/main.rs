@@ -928,20 +928,41 @@ fn main() -> ExitCode {
 }
 
 /// Commands that talk to the engine get the usage warning afterwards, with
-/// their `--endpoint`; `None` for the rest (offline commands, the MCP
-/// server, login and logout, and `usage` itself).
+/// the `--endpoint` they used (the check goes nowhere else, review E-I2);
+/// `None` for the rest (offline commands, the MCP server, login and
+/// logout, and `usage` itself).
 fn warns_after(c: &Command) -> Option<Option<String>> {
+    let e = |x: &Option<String>| Some(x.clone());
     match c {
         Command::Deploy { endpoint, .. }
         | Command::Doctor { endpoint, compat: false, .. }
         | Command::Link { endpoint, .. }
         | Command::Init { endpoint, .. }
-        | Command::Whoami { endpoint, offline: false, .. } => Some(endpoint.clone()),
-        Command::Site { .. }
-        | Command::Env { .. }
-        | Command::Db { .. }
-        | Command::Schema { .. }
-        | Command::Fn { .. } => Some(None),
+        | Command::Whoami { endpoint, offline: false, .. }
+        | Command::Fn { action: FnCommand::Download { endpoint, .. } } => e(endpoint),
+        Command::Site { action } => match action {
+            SiteCommand::List { target }
+            | SiteCommand::Rollback { target, .. }
+            | SiteCommand::Download { target, .. }
+            | SiteCommand::Open { target, .. } => e(&target.endpoint),
+        },
+        Command::Env { action } => match action {
+            EnvCommand::Set { target, .. }
+            | EnvCommand::List { target }
+            | EnvCommand::Pull { target }
+            | EnvCommand::Unset { target, .. } => e(&target.endpoint),
+        },
+        Command::Schema { action } => match action {
+            SchemaCommand::Diff { target } | SchemaCommand::Prune { target, .. } => e(&target.endpoint),
+        },
+        Command::Db { action } => match action {
+            DbCommand::Snapshots { target }
+            | DbCommand::Restore {
+                sub: Some(RestoreCommand::Status { target, .. } | RestoreCommand::Undo { target, .. }),
+                ..
+            }
+            | DbCommand::Restore { sub: None, target, .. } => e(&target.endpoint),
+        },
         _ => None,
     }
 }

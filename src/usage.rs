@@ -351,6 +351,12 @@ fn fetch_line(endpoint: &Endpoint, token: &str, org: &str) -> Option<(String, St
 /// the engine; never fails the command.
 pub fn after_command(env: &CliEnv, endpoint_flag: Option<&str>, now: OffsetDateTime, err: &mut dyn Write) {
     let Some(dir) = env.config_dir.as_deref() else { return };
+    // `ZARPA_TOKEN` (no saved login) goes wherever the command was pointed:
+    // without an explicit endpoint (flag or ZARPA_ENDPOINT) there is no
+    // check, so the token never reaches an engine the run did not name.
+    if env.token_endpoint.is_none() && endpoint_flag.is_none() && env.endpoint.is_none() {
+        return;
+    }
     let Ok(trusted) = crate::commands::trusted_endpoint(endpoint_flag, env) else { return };
     let endpoint = trusted.endpoint;
     let Ok(token) = env.token_for(&endpoint) else { return };

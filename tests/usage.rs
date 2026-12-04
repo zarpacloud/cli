@@ -204,3 +204,50 @@ fn post_command_warning_silent_below_80_and_offline() {
     assert!(usage::disabled(&|k| (k == usage::NO_WARNING_ENV).then(|| "1".to_string())));
     assert!(!usage::disabled(&|_| None));
 }
+
+/// Review E-I2: the warning after a command goes to the engine the command
+/// used (its `--endpoint`), never to another one the user config trusts;
+/// with `ZARPA_TOKEN` and no explicit endpoint there is no check at all.
+#[test]
+fn env_token_warning_never_reaches_another_engine() {
+    let (a, b) = (MockServer::start(), MockServer::start());
+    let a_any = a.mock(|when, then| {
+        when.any_request();
+        then.status(404);
+    });
+    let b_any = b.mock(|when, then| {
+        when.any_request();
+        then.status(404);
+    });
+    let base = tempfile::tempdir().unwrap();
+    let cfg = base.path().join("cfg");
+    zarpa_cli::envfile::UserConfig { endpoint: Some(b.base_url()), ..Default::default() }
+        .write(&cfg.join("zarpa"))
+        .unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zarpa"))
+            .args(args)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("ZARPA_TOKEN", token().expose())
+            .env("XDG_CONFIG_HOME", &cfg)
+            .output()
+            .unwrap()
+    };
+    let dir = empty.path().to_str().unwrap();
+    // `env list` with --endpoint A (it stops on the missing zarpa.json; the
+    // check still runs, against A).
+    run(&["env", "list", "--endpoint", &a.base_url(), "--project", "shop", "--dir", dir]);
+    assert!(a_any.calls() >= 1, "the check uses the command's own engine");
+    b_any.assert_calls(0);
+    // No explicit endpoint with ZARPA_TOKEN: no check.
+    let a_calls = a_any.calls();
+    run(&["whoami"]);
+    // whoami itself asks B (the trusted engine) on purpose; the warning
+    // adds nothing after it.
+    let after_whoami = b_any.calls();
+    run(&["env", "list", "--project", "shop", "--dir", dir]);
+    assert_eq!(b_any.calls(), after_whoami, "no warning check with an env token and no explicit endpoint");
+    assert_eq!(a_any.calls(), a_calls);
+}
