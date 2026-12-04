@@ -259,13 +259,15 @@ fn engine_fix_printed_under_error() {
         when.method(GET).path("/v1/sites/web");
         then.status(404).json_body(json!({"message": "Site not found", "code": 404, "type": "site_not_found"}));
     });
+    // The billing page is on the engine's own site (a fix URL elsewhere is dropped).
+    let billing = format!("{}/console/billing", server.base_url());
     server.mock(|when, then| {
         when.method(POST).path("/v1/sites");
         then.status(403).json_body(json!({
             "message": "This project's plan does not include apps with a server.", "code": 403,
             "type": "general_service_disabled", "version": "zarpa-1",
             "fix": {"id": "plan_without_functions", "kind": "upgrade_plan",
-                    "summary": "Upgrade the plan, or deploy a static site", "url": "https://zarpa.test/console/billing"}
+                    "summary": "Upgrade the plan, or deploy a static site", "url": billing}
         }));
     });
     let run = linked(&server, &json!({"schemaVersion": 2, "site": {"id": "web", "name": "Web", "framework": "vite"}}));
@@ -276,7 +278,7 @@ fn engine_fix_printed_under_error() {
     let at = lines.iter().position(|l| l.contains("plan does not include")).expect("the error");
     assert_eq!(
         lines.get(at + 1).copied(),
-        Some("Fix: Upgrade the plan, or deploy a static site (https://zarpa.test/console/billing)"),
+        Some(format!("Fix: Upgrade the plan, or deploy a static site ({billing})").as_str()),
         "{err}"
     );
 }
