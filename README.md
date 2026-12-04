@@ -130,6 +130,11 @@ zarpa schema prune [--yes]        # remove what zarpa.json lacks (with an agent 
 zarpa db snapshots [--json]       # daily, before-a-change and point-in-time snapshots
 zarpa db restore --snapshot <id> | --before <change id> | --at <time> [--yes]   # type the project id to confirm
 zarpa db restore status [<id>] | undo <id>   # pause, report; undo within 7 days
+zarpa videos list | get <id> | renditions <id> [--add 480p]   # see Videos
+zarpa videos create <bucket>/<file> [--profiles 360p,720p] [--output cmaf]
+zarpa videos captions add <id> <file.vtt|.srt> --lang spa [--default]
+zarpa videos player <id> [--jwt] [--start 1m30s] [--autoplay] [--muted]
+zarpa videos delete <id> [--yes]
 ```
 
 Run `zarpa <command> --help` for every flag.
@@ -379,6 +384,38 @@ archive is built from them. Upload rules:
   (best effort). This happens when a chunk fails, on Ctrl-C and on SIGTERM.
   Without it, the engine would keep the upload's slot for 24 hours.
 
+## Videos
+
+`zarpa videos create media/intro-mp4 --profiles 360p,720p` makes a video
+from a file already in the `media` bucket and queues one rendition per
+profile; the engine encodes them in the background.
+`zarpa videos renditions <id>` prints one line per rendition
+(`720p cmaf ready 4.2MB`, `1080p cmaf processing 37%`); `--add 1080p`
+queues more first. The output is `cmaf` unless `--output hls|dash` says
+otherwise.
+
+Profile names are profile ids. Every project starts with `360p`, `720p` and
+`1080p`. The other presets (`480p`, `1440p`, `2160p`) are created in the
+console (Videos > Profiles); when a project lacks one, the error gives its
+exact size and bit rates. The CLI never changes profiles.
+
+`zarpa videos captions add <id> es.vtt --lang spa` uploads the file to the
+video's bucket (or `--bucket <id>`) and adds the track (WebVTT or SubRip,
+UTF-8, at most 2 MB).
+
+`zarpa videos player <id>` prints the hosted player's address. Its host is
+a setting of the server: pass `--player-host <host>` or set
+`ZARPA_VIDEO_PLAYER_HOST`. For a private video, `--jwt` reads a viewer's
+JWT (from `account.createJWT()`) at a hidden prompt or from stdin, never as
+an argument, and puts it after `#`: browsers never send the fragment to a
+server, and the player removes it from the address bar.
+
+`zarpa videos delete <id>` asks first. Without a terminal it needs `--yes`
+(exit 2 otherwise). The source file stays in its bucket.
+
+`zarpa doctor` also reports video findings (a public video from a private
+file, a missing source, profiles that only upscale, failed encodes).
+
 ## The app's server key
 
 `init` mints `SERVER_API_KEY` with exactly the scopes the template's
@@ -409,7 +446,7 @@ also returns mean the same thing there.
 | 0 | Success |
 | 1 | Runtime error (network, engine, files), critical/high doctor findings, a failed build, or a key in the files to upload |
 | 2 | Usage error, invalid manifest, untrusted endpoint, a project folder you did not choose, a runtime the engine does not run, or a token without the `deploy` scope |
-| 3 | The engine lacks a capability the template requires |
+| 3 | The engine lacks a capability the template (or the command, such as `zarpa videos`) requires |
 | 4 | Applying the schema would need a destructive change |
 
 ## Development

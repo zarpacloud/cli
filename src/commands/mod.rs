@@ -19,6 +19,7 @@ pub mod site;
 pub mod templates;
 pub mod usage;
 pub mod validate;
+pub mod videos;
 pub mod whoami;
 
 use crate::console::ConsoleApi;

@@ -254,6 +254,12 @@ enum Command {
         #[command(subcommand)]
         action: SiteCommand,
     },
+    /// Videos: create from a stored file, follow the renditions, add captions, print the
+    /// player address, delete.
+    Videos {
+        #[command(subcommand)]
+        action: VideosCommand,
+    },
     /// MCP server over stdio for AI agents (Claude Code, Codex, Cursor): forwards every
     /// message to the engine's MCP endpoint with your login (or ZARPA_TOKEN) and adds two local tools,
     /// deploy_dir and doctor_local, that read only below the directory it starts in.
@@ -263,6 +269,133 @@ enum Command {
         /// Start directory (default: the current one).
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+}
+
+/// Flags every `zarpa videos` subcommand takes.
+#[derive(clap::Args)]
+struct VideoTarget {
+    /// Project folder.
+    #[arg(long, default_value = ".")]
+    dir: PathBuf,
+    /// Project id (overrides .zarpa/project.json).
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long, help = ENDPOINT_HELP)]
+    endpoint: Option<String>,
+    /// The engine's answer as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum VideosCommand {
+    /// The project's videos.
+    List {
+        #[command(flatten)]
+        target: VideoTarget,
+    },
+    /// One video: source, size, timeline and its renditions.
+    Get {
+        id: String,
+        #[command(flatten)]
+        target: VideoTarget,
+    },
+    /// A video from a file already in a bucket, then one rendition per profile.
+    Create {
+        /// <bucket>/<file>.
+        source: String,
+        /// Video id (default: a new unique id).
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        /// Profiles to encode, comma-separated: 360p, 480p, 720p, 1080p, 1440p, 2160p or a
+        /// profile id of the project.
+        #[arg(long, value_delimiter = ',')]
+        profiles: Vec<String>,
+        /// Stream format: hls, dash or cmaf.
+        #[arg(long, default_value = "cmaf")]
+        output: String,
+        #[command(flatten)]
+        target: VideoTarget,
+    },
+    /// The video's renditions, one line each (status, progress or size).
+    Renditions {
+        id: String,
+        /// Queue renditions of these profiles first (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        add: Vec<String>,
+        /// Stream format of the added renditions: hls, dash or cmaf.
+        #[arg(long, default_value = "cmaf")]
+        output: String,
+        #[command(flatten)]
+        target: VideoTarget,
+    },
+    /// Captions of a video.
+    Captions {
+        #[command(subcommand)]
+        action: CaptionsCommand,
+    },
+    /// Print the hosted player's address for a video.
+    Player {
+        id: String,
+        /// Host of the hosted player (else ZARPA_VIDEO_PLAYER_HOST).
+        #[arg(long)]
+        player_host: Option<String>,
+        /// Start at 90, 1m30s or 1:02:03.
+        #[arg(long)]
+        start: Option<String>,
+        #[arg(long)]
+        autoplay: bool,
+        #[arg(long)]
+        muted: bool,
+        #[arg(long = "loop")]
+        repeat: bool,
+        /// Hide the player's controls.
+        #[arg(long)]
+        no_controls: bool,
+        /// Accent colour, 3 or 6 hex digits (ff5a1f).
+        #[arg(long)]
+        color: Option<String>,
+        /// Read a viewer's JWT (hidden prompt or stdin) for a private video and put it in the
+        /// address's fragment, which browsers never send to a server.
+        #[arg(long)]
+        jwt: bool,
+        #[command(flatten)]
+        target: VideoTarget,
+    },
+    /// Delete a video with its renditions and captions (the source file stays).
+    Delete {
+        id: String,
+        /// Delete without asking.
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        target: VideoTarget,
+    },
+}
+
+#[derive(Subcommand)]
+enum CaptionsCommand {
+    /// Upload a .vtt or .srt file and add it to the video as a caption track.
+    Add {
+        id: String,
+        file: PathBuf,
+        /// Language code (spa, eng, por, ...).
+        #[arg(long)]
+        lang: String,
+        /// Track name shown in players (default: the language).
+        #[arg(long)]
+        name: Option<String>,
+        /// Bucket to upload the file to (default: the video's own bucket).
+        #[arg(long)]
+        bucket: Option<String>,
+        /// Make it the default track.
+        #[arg(long)]
+        default: bool,
+        #[command(flatten)]
+        target: VideoTarget,
     },
 }
 
@@ -903,6 +1036,52 @@ fn main() -> ExitCode {
             let args = SiteArgs { action, site: t.site, dir: t.dir, endpoint: t.endpoint, project: t.project };
             site::run(&args, CliEnv::from_process(), &mut out, &mut err)
         }
+        Command::Videos { action } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::videos::{self as vcmd, PlayerOptions, VideosAction, VideosArgs};
+            let (action, yes, t) = match action {
+                VideosCommand::List { target } => (VideosAction::List, false, target),
+                VideosCommand::Get { id, target } => (VideosAction::Get { id }, false, target),
+                VideosCommand::Create { source, id, name, profiles, output, target } => {
+                    (VideosAction::Create { source, id, name, profiles, output }, false, target)
+                }
+                VideosCommand::Renditions { id, add, output, target } => {
+                    (VideosAction::Renditions { id, add, output }, false, target)
+                }
+                VideosCommand::Captions {
+                    action: CaptionsCommand::Add { id, file, lang, name, bucket, default, target },
+                } => (VideosAction::CaptionsAdd { id, file, lang, name, bucket, default }, false, target),
+                VideosCommand::Player {
+                    id,
+                    player_host,
+                    start,
+                    autoplay,
+                    muted,
+                    repeat,
+                    no_controls,
+                    color,
+                    jwt,
+                    target,
+                } => {
+                    let options = PlayerOptions { start, autoplay, muted, r#loop: repeat, no_controls, color, jwt };
+                    (VideosAction::Player { id, options, player_host }, false, target)
+                }
+                VideosCommand::Delete { id, yes, target } => (VideosAction::Delete { id }, yes, target),
+            };
+            let stdin = std::io::stdin();
+            let args = VideosArgs {
+                action,
+                dir: t.dir,
+                project: t.project,
+                endpoint: t.endpoint,
+                json: t.json,
+                yes,
+                interactive: stdin.is_terminal() && !t.json,
+                tty: stdin.is_terminal(),
+                player_host_env: std::env::var(vcmd::PLAYER_HOST_ENV).ok(),
+            };
+            vcmd::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
+        }
         Command::Mcp { endpoint, dir } => {
             let stdin = std::io::stdin();
             let mut input = stdin.lock();
@@ -954,6 +1133,15 @@ fn warns_after(c: &Command) -> Option<Option<String>> {
         },
         Command::Schema { action } => match action {
             SchemaCommand::Diff { target } | SchemaCommand::Prune { target, .. } => e(&target.endpoint),
+        },
+        Command::Videos { action } => match action {
+            VideosCommand::List { target }
+            | VideosCommand::Get { target, .. }
+            | VideosCommand::Create { target, .. }
+            | VideosCommand::Renditions { target, .. }
+            | VideosCommand::Captions { action: CaptionsCommand::Add { target, .. } }
+            | VideosCommand::Player { target, .. }
+            | VideosCommand::Delete { target, .. } => e(&target.endpoint),
         },
         Command::Db { action } => match action {
             DbCommand::Snapshots { target }
