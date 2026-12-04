@@ -241,8 +241,13 @@
     },
     {
       "name": "realtime",
-      "notes": "Channels for documents, rows, files, account and functions; Zarpa rooms add presence and shared state.",
-      "status": "full"
+      "notes": "Document and row events only: the channels documents, rows, databases.<db>.collections.<c>.documents[.<id>], databases.<db>.tables.<t>.rows[.<id>] and tablesdb.<db>.tables.<t>.rows[.<id>], each also with .create, .update or .delete. Zarpa rooms add presence and shared state. Not served: events on files, buckets, account, teams, memberships, functions, executions or videos (those channels are accepted but never receive an event; file and video changes reach functions as function events).",
+      "status": "partial"
+    },
+    {
+      "name": "videos",
+      "notes": "Videos made from Storage files: videos, profiles and codecs, renditions (H.264 packaged as HLS, DASH or CMAF), WebVTT captions, timeline sheets and thumbnails, HLS and DASH playback with playback grants, and file and video events for functions. Off until the project's plan includes videos (the videos capability is not announced yet). Not served: codecs other than H.264, realtime video channels and a hosted player.",
+      "status": "partial"
     },
     {
       "name": "avatars",
