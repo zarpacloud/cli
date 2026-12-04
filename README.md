@@ -116,7 +116,8 @@ zarpa deploy --functions          # create/update zarpa.json's functions, upload
 zarpa deploy --site               # publish zarpa.json's site, static or with a server (built by the engine)
 zarpa deploy --site --prebuilt dist [--preview]   # upload a finished static build; --preview keeps the live one
 zarpa site list | rollback [--to <id>] | open [--deployment <id>] [--no-browser]
-zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle
+zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle, and the local build's traffic findings
+zarpa usage [--org <id> | --project <id>] [--json]   # this month's usage against the plan limits and the renewal date
 zarpa doctor --compat [--json]    # Appwrite, Supabase and Firebase use, file by file, and a migration plan
 zarpa import appwrite --endpoint <url> --project <id> [--only schema,users,teams,data,files,code] [--dry-run] [--yes] [--resume]
                                   # key from APPWRITE_API_KEY, a hidden prompt or stdin; users keep their password hashes
@@ -215,7 +216,28 @@ Variable names follow the engine's rule, checked by `zarpa validate` (and
 in any case: the prefixes `APPWRITE_`, `ZARPA_` and `OPEN_RUNTIMES_`, and
 `NODE_OPTIONS`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY` and
 `NODE_USE_ENV_PROXY`. Name the app's server key `SERVER_API_KEY` (with
-`"from": "serverKey"`), not `ZARPA_API_KEY`.
+`"from": "serverKey"`), not `ZARPA_API_KEY`. One exception: a site may set
+`NODE_OPTIONS` (exactly that name, `"secret": false`) to give its builds more
+Node heap, and only to `--max-old-space-size=<MB>` with MB from 256 to 4096;
+functions keep it reserved.
+
+The optional `traffic` block sets who may load the project's public files and
+videos (`publicReferrers`: `any` or `platforms`, `allowedOrigins`,
+`allowEmptyReferer`) and how much one address may download a day
+(`clientShare`: 0.5 to 10 percent of the plan's monthly traffic, or `off`).
+`zarpa validate` checks it; the console's traffic settings apply it.
+
+### Usage and limits
+
+Monthly limits (traffic, requests, active users, storage, function
+executions, realtime messages) belong to the organization. `zarpa usage`
+shows this month's use of each, the renewal date (the 1st, 00:00 UTC) and,
+for a resource that stopped, what to do (with its fix id). Commands that talk
+to the engine print one line when something is at 80 % or more, at most once
+every 10 minutes and only from a cached check (silent when the engine cannot
+be reached); `ZARPA_NO_USAGE_WARNING=1` turns it off. `zarpa deploy --site`
+prints what the site's files weigh (in all and compressed), the five largest,
+and images over 500 KB, video files and source maps to fix.
 
 ### Which project a folder acts on
 
