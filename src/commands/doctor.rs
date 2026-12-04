@@ -11,6 +11,15 @@ use std::path::PathBuf;
 
 /// Severities that fail a deploy or a doctor run.
 pub const BLOCKING: [&str; 2] = ["critical", "high"];
+/// Findings that never block, whatever their severity: the organization's
+/// usage (`traffic_near_limit`) is not fixed by the code being deployed,
+/// and blocking would stop the deploy of a fix.
+pub const NEVER_BLOCKING: [&str; 1] = ["traffic_near_limit"];
+
+/// Whether `f` fails a deploy or a doctor run.
+pub fn is_blocking(f: &Finding) -> bool {
+    BLOCKING.contains(&f.severity.as_str()) && !NEVER_BLOCKING.contains(&f.id.as_str())
+}
 
 /// Parsed `zarpa doctor` flags.
 #[derive(Debug, Clone)]
@@ -92,7 +101,7 @@ pub fn key_findings(scan: &[LocalFinding]) -> Vec<Finding> {
 }
 
 /// Prints one block per finding, worst first, and returns how many are
-/// blocking (`critical` or `high`). Engine text echoes project data, so
+/// blocking (`critical` or `high`, except [`NEVER_BLOCKING`]). Engine text echoes project data, so
 /// every field is escaped.
 pub fn render(report: &DoctorReport, locale: Locale, out: &mut dyn Write) -> io::Result<usize> {
     if report.findings.is_empty() {
@@ -107,7 +116,7 @@ pub fn render(report: &DoctorReport, locale: Locale, out: &mut dyn Write) -> io:
         writeln!(out, "[{sev}] {target}: {}", text(&f.message))?;
         writeln!(out, "    fix: {}", text(&f.fix))?;
     }
-    let blocking = findings.iter().filter(|f| BLOCKING.contains(&f.severity.as_str())).count();
+    let blocking = findings.iter().filter(|f| is_blocking(f)).count();
     writeln!(out, "doctor: {} finding(s), {blocking} blocking", findings.len())?;
     Ok(blocking)
 }
@@ -191,7 +200,7 @@ pub fn local_traffic_findings(dir: &std::path::Path) -> Vec<Finding> {
 
 /// How many findings are critical or high.
 pub fn blocking(report: &DoctorReport) -> usize {
-    report.findings.iter().filter(|f| BLOCKING.contains(&f.severity.as_str())).count()
+    report.findings.iter().filter(|f| is_blocking(f)).count()
 }
 
 /// Runs the command. Exit 1 when any finding is critical or high.

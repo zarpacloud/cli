@@ -348,13 +348,7 @@ pub fn traffic_findings(root: &str, s: &BytesSummary) -> Vec<TrafficFinding> {
 /// files, then one line per finding. Paths are escaped.
 pub fn render_summary(what: &str, s: &BytesSummary, out: &mut dyn std::io::Write) -> std::io::Result<()> {
     use crate::usage::bytes;
-    writeln!(
-        out,
-        "{what}: {} file(s), {} ({} gzipped)",
-        s.files,
-        bytes(s.total as i64),
-        bytes(s.compressed as i64)
-    )?;
+    writeln!(out, "{what}: {} file(s), {} ({} gzipped)", s.files, bytes(s.total as i64), bytes(s.compressed as i64))?;
     let top: Vec<String> =
         s.top.iter().map(|(p, n)| format!("{} {}", crate::term::line(p), bytes(*n as i64))).collect();
     if !top.is_empty() {

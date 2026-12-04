@@ -440,3 +440,20 @@ fn sourcemaps_in_output_reported_low() {
     std::fs::remove_dir_all(d.join("dist")).unwrap();
     assert!(zarpa_cli::commands::doctor::local_traffic_findings(d).is_empty());
 }
+
+#[test]
+fn traffic_near_limit_never_blocks() {
+    use zarpa_cli::console::{DoctorReport, Finding, Text};
+    let f = |id: &str, severity: &str| Finding {
+        id: id.into(),
+        key: format!("{id}:x"),
+        severity: severity.into(),
+        target: "x".into(),
+        message: Text { es: "m".into(), en: "m".into() },
+        fix: Text { es: "f".into(), en: "f".into() },
+    };
+    let report = DoctorReport { findings: vec![f("traffic_near_limit", "high"), f("key_overbroad", "high")] };
+    assert_eq!(zarpa_cli::commands::doctor::blocking(&report), 1);
+    let mut out = Vec::new();
+    assert_eq!(zarpa_cli::commands::doctor::render(&report, zarpa_cli::locale::Locale::En, &mut out).unwrap(), 1);
+}
