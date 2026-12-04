@@ -1130,6 +1130,26 @@ pub struct Manifest {
     /// Version 2: platforms besides the site hosts and localhost.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<PlatformDecl>,
+    /// Version 2: who may read public files and videos, and the daily
+    /// share of one address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traffic: Option<Traffic>,
+}
+
+/// The `traffic` block (version 2): the project's traffic settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Traffic {
+    /// `any` or `platforms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_referrers: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_origins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_empty_referer: Option<bool>,
+    /// A percent (0.5 to 10) or `"off"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_share: Option<serde_json::Value>,
 }
 
 impl Manifest {
@@ -1205,8 +1225,15 @@ pub const TEMPLATE_FIELDS: [&str; 7] = ["id", "name", "description", "category",
 
 /// Keys only version 2 knows, as JSON Pointers relative to the manifest
 /// (`*` is any array index).
-const V2_ONLY: [&str; 6] =
-    ["/rooms", "/platforms", "/site/variables", "/site/root", "/functions/*/variables", "/functions/*/scopes"];
+const V2_ONLY: [&str; 7] = [
+    "/rooms",
+    "/platforms",
+    "/traffic",
+    "/site/variables",
+    "/site/root",
+    "/functions/*/variables",
+    "/functions/*/scopes",
+];
 
 /// Validates a parsed `zarpa.json`: the version first, then the schema,
 /// then the semantic rules. Semantic rules only run on a manifest whose
@@ -1321,6 +1348,7 @@ fn semantic_issues(m: &Manifest) -> Vec<Issue> {
     check_function_scopes(m, &mut out);
     check_rooms(m, &mut out);
     check_platforms(m, &mut out);
+    check_traffic(m, &mut out);
     out
 }
 
@@ -2079,6 +2107,23 @@ fn check_platforms(m: &Manifest, out: &mut Vec<Issue>) {
         if !ident.is_empty() && !seen.insert((kind, ident.clone())) {
             out.push(Issue::new(at, format!("duplicate {kind} platform \"{ident}\"")));
         }
+    }
+}
+
+fn check_traffic(m: &Manifest, out: &mut Vec<Issue>) {
+    let Some(t) = &m.traffic else { return };
+    let platforms = t.public_referrers.as_deref() == Some("platforms");
+    if !platforms && !t.allowed_origins.is_empty() {
+        out.push(Issue::new(
+            "/traffic/allowedOrigins",
+            "allowedOrigins applies only with \"publicReferrers\": \"platforms\" (with any, every site may load public files)",
+        ));
+    }
+    if !platforms && t.allow_empty_referer.is_some() {
+        out.push(Issue::new(
+            "/traffic/allowEmptyReferer",
+            "allowEmptyReferer applies only with \"publicReferrers\": \"platforms\"",
+        ));
     }
 }
 

@@ -181,6 +181,32 @@
           "type": "array",
           "maxItems": 50,
           "items": { "$ref": "#/$defs/platform" }
+        },
+        "traffic": {
+          "description": "Who may read the project's public files and videos, and how much one visitor may download a day. Checked by zarpa validate; the console's traffic settings apply it.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "publicReferrers": {
+              "description": "any (default): public files and videos load from any site. platforms: only pages of the project's web platforms and allowedOrigins may load them.",
+              "enum": ["any", "platforms"]
+            },
+            "allowedOrigins": {
+              "description": "Other sites that may load public files and videos with publicReferrers platforms: https origins without a path.",
+              "type": "array",
+              "maxItems": 50,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$" }
+            },
+            "allowEmptyReferer": {
+              "description": "With publicReferrers platforms: whether a request without a Referer is served (default true).",
+              "type": "boolean"
+            },
+            "clientShare": {
+              "description": "Percent of the plan's monthly traffic one address may use per day, from 0.5 to 10, or off.",
+              "oneOf": [{ "type": "number", "minimum": 0.5, "maximum": 10 }, { "const": "off" }]
+            }
+          }
         }
       }
     },

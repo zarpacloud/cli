@@ -99,7 +99,7 @@ pub(crate) fn prepare(
                 crate::pack::inside(dir, out).map_err(|m| usage(format!("{what}: outputDirectory {m}")))?
             };
             hosting::require_scope(api, "sites.write")?;
-            let packed = hosting::pack_public_folder(&what, &root)?;
+            let packed = hosting::pack_served_folder(&what, &root, true)?;
             let fields = vec![
                 ("installCommand", String::new()),
                 ("buildCommand", String::new()),
@@ -138,7 +138,18 @@ pub(crate) fn prepare(
         }
     };
     hosting::require_scope(api, "sites.write")?;
-    let packed = hosting::pack_folder(&what, &root)?;
+    let packed = if prebuilt.is_some() {
+        hosting::pack_served_folder(&what, &root, false)?
+    } else {
+        let mut p = hosting::pack_folder(&what, &root)?;
+        // Built by the engine: the local build output, when there is one,
+        // tells what the deployed files will weigh.
+        if !ssr && let Ok(out) = crate::pack::inside(&root, &set.output_directory) {
+            p.summary = crate::localscan::scan_served_folder(&out);
+            p.summary_note = true;
+        }
+        p
+    };
     Ok(Prepared { site, fields, prebuilt: prebuilt.is_some(), packed })
 }
 
@@ -229,6 +240,10 @@ pub(crate) fn deploy(
         term::line(&id)
     )
     .map_err(io)?;
+    if let Some(sum) = &p.packed.summary {
+        let label = if p.packed.summary_note { format!("{what} (your local build)") } else { what.clone() };
+        crate::localscan::render_summary(&label, sum, out).map_err(io)?;
+    }
     let dep_path = format!("{path}/deployments/{}", seg(&id).map_err(runtime)?);
     let dep = hosting::wait_build(api, &dep_path, dep, wait, &format!("{what} deployment"), out)?;
     if s(&dep, "status") != "ready" {

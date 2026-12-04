@@ -659,6 +659,48 @@ fn prebuilt_upload_prints_url() {
 }
 
 #[test]
+fn deploy_summary_lists_top5_and_large_images() {
+    let server = site_server(&DEPLOY_SCOPES);
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web");
+        then.status(200).json_body(site_json("d1"));
+    });
+    server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web");
+        then.status(200).json_body(site_json("d1"));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/web/deployments");
+        then.status(202).json_body(json!({"$id": "d1", "status": "ready", "previewUrl": PREVIEW_URL}));
+    });
+    let dir = project_dir(&server, &manifest(web_site("vite")));
+    let d = dir.path();
+    // Compressible text: the summary shows it smaller on the wire.
+    write(d, "dist/index.html", &"<p>hello</p>".repeat(2000));
+    write(d, "dist/assets/app.3f2a1b9c.js", &"console.log(1);".repeat(4000));
+    write(d, "dist/assets/app.3f2a1b9c.js.map", "{}");
+    write(d, "dist/a.txt", "a");
+    write(d, "dist/b.txt", "bb");
+    std::fs::write(d.join("dist/hero.png"), vec![7u8; 700_000]).unwrap();
+    std::fs::write(d.join("dist/team.jpg"), vec![9u8; 600_000]).unwrap();
+    std::fs::write(d.join("dist/intro.mp4"), vec![1u8; 300_000]).unwrap();
+    let (code, out, err) = deploy_run(d, Some(&server), site_deploy(Some(d.join("dist")), false));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("site web: 8 file(s), 1.7 MB ("), "{out}");
+    // The five largest, largest first.
+    let largest = out.lines().find(|l| l.trim_start().starts_with("largest:")).expect("largest line");
+    let order: Vec<usize> = ["hero.png", "team.jpg", "intro.mp4", "assets/app.3f2a1b9c.js", "index.html"]
+        .iter()
+        .map(|n| largest.find(n).unwrap_or_else(|| panic!("{n} in {largest}")))
+        .collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{largest}");
+    assert!(!largest.contains("a.txt"), "{largest}");
+    assert!(out.contains("[medium] 2 image(s) over 500 KB in the site: hero.png (700 KB), team.jpg (600 KB)"), "{out}");
+    assert!(out.contains("[medium] The site serves video as plain files: intro.mp4"), "{out}");
+    assert!(out.contains("[low] The site publishes 1 source map(s)"), "{out}");
+}
+
+#[test]
 fn source_upload_waits_for_build() {
     let server = site_server(&DEPLOY_SCOPES);
     server.mock(|when, then| {

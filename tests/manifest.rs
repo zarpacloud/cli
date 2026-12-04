@@ -1405,3 +1405,50 @@ fn reserved_variable_keys_fail_validation_with_a_rename_hint() {
     let ok = site_with_vars(json!([{ "name": "SERVER_API_KEY", "from": "serverKey" }]));
     assert!(manifest::validate(&ok, Mode::Project).is_ok());
 }
+
+// ---- traffic settings (version 2) -------------------------------------------
+
+#[test]
+fn zarpa_json_traffic_block_validates() {
+    let mut v = load_v2("minimal_site.json");
+    v["traffic"] = json!({
+        "publicReferrers": "platforms",
+        "allowedOrigins": ["https://shop.example.com", "https://cdn.example.com:8443"],
+        "allowEmptyReferer": false,
+        "clientShare": 2.5
+    });
+    let m = manifest::validate(&v, Mode::Project).expect("valid traffic block");
+    assert_eq!(m.traffic.unwrap().allowed_origins.len(), 2);
+    v["traffic"] = json!({"publicReferrers": "any", "clientShare": "off"});
+    assert!(manifest::validate(&v, Mode::Project).is_ok());
+    // Shapes the schema refuses.
+    for (bad, at) in [
+        (json!({"publicReferrers": "none"}), "/traffic/publicReferrers"),
+        (
+            json!({"publicReferrers": "platforms", "allowedOrigins": ["http://shop.example.com"]}),
+            "/traffic/allowedOrigins/0",
+        ),
+        (
+            json!({"publicReferrers": "platforms", "allowedOrigins": ["https://shop.example.com/path"]}),
+            "/traffic/allowedOrigins/0",
+        ),
+        (json!({"clientShare": 20}), "/traffic/clientShare"),
+        (json!({"clientShare": 0.1}), "/traffic/clientShare"),
+        (json!({"cache": true}), "/traffic"),
+    ] {
+        v["traffic"] = bad.clone();
+        let issues = project_issues(&v);
+        assert!(issues.iter().any(|i| i.path == at), "{bad}: {issues:#?}");
+    }
+    let origins = (0..51).map(|i| format!("https://s{i}.example.com")).collect::<Vec<_>>();
+    v["traffic"] = json!({"publicReferrers": "platforms", "allowedOrigins": origins});
+    assert!(project_issues(&v).iter().any(|i| i.path == "/traffic/allowedOrigins"));
+    // Origins only matter with platforms.
+    v["traffic"] = json!({"allowedOrigins": ["https://shop.example.com"]});
+    assert_project_issue(&v, "/traffic/allowedOrigins", "applies only with");
+    // A version 1 file never takes it.
+    let mut v1 = load_v2("minimal_site.json");
+    v1["schemaVersion"] = json!(1);
+    v1["traffic"] = json!({"publicReferrers": "any"});
+    assert!(manifest::validate(&v1, Mode::Project).is_err());
+}

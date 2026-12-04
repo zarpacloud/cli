@@ -398,3 +398,45 @@ fn a_committed_credentials_file_is_scanned() {
     assert_eq!(found.len(), 1, "a checked-out copy is scanned");
     assert_eq!(found[0].path, PathBuf::from(".zarpa/credentials.json"));
 }
+
+// ---- traffic findings of the local build ------------------------------------
+
+#[test]
+fn sourcemaps_in_output_reported_low() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    std::fs::write(
+        d.join("zarpa.json"),
+        r#"{"schemaVersion": 2, "site": {"id": "web", "name": "Web", "framework": "vite"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(d.join("dist/assets")).unwrap();
+    std::fs::write(d.join("dist/index.html"), "<h1>hi</h1>").unwrap();
+    std::fs::write(d.join("dist/assets/app.3f2a1b9c.js"), "console.log(1)").unwrap();
+    std::fs::write(d.join("dist/assets/app.3f2a1b9c.js.map"), "{\"version\":3}").unwrap();
+    let f = zarpa_cli::commands::doctor::local_traffic_findings(d);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert_eq!((f[0].id.as_str(), f[0].severity.as_str()), ("site_sourcemaps_public", "low"));
+    assert_eq!(f[0].target, "local build dist");
+    assert!(f[0].message.en.contains("assets/app.3f2a1b9c.js.map") && !f[0].fix.es.is_empty(), "{f:#?}");
+    // Low and medium never block a deploy or a doctor run.
+    let report = zarpa_cli::console::DoctorReport { findings: f };
+    assert_eq!(zarpa_cli::commands::doctor::blocking(&report), 0);
+    // Large images and video in the build output are medium.
+    std::fs::write(d.join("dist/hero.png"), vec![0u8; 600_000]).unwrap();
+    std::fs::write(d.join("dist/clip.webm"), vec![0u8; 10]).unwrap();
+    let mut ids: Vec<(String, String)> =
+        zarpa_cli::commands::doctor::local_traffic_findings(d).into_iter().map(|f| (f.id, f.severity)).collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            ("site_large_images".to_string(), "medium".to_string()),
+            ("site_sourcemaps_public".to_string(), "low".to_string()),
+            ("video_served_as_file".to_string(), "medium".to_string()),
+        ]
+    );
+    // No local build, or an app with a server: nothing to scan.
+    std::fs::remove_dir_all(d.join("dist")).unwrap();
+    assert!(zarpa_cli::commands::doctor::local_traffic_findings(d).is_empty());
+}

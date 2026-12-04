@@ -29,11 +29,12 @@ fn rank(severity: &str) -> u8 {
         "critical" => 0,
         "high" => 1,
         "medium" => 2,
-        _ => 3,
+        "low" => 3,
+        _ => 4,
     }
 }
 
-/// Findings worst first (critical → high → medium), then by key.
+/// Findings worst first (critical → high → medium → low), then by key.
 pub fn sort(findings: &mut [Finding]) {
     findings.sort_by(|a, b| (rank(&a.severity), &a.key).cmp(&(rank(&b.severity), &b.key)));
 }
@@ -140,8 +141,52 @@ pub(crate) fn collect(console: &ConsoleApi, project: &str, dir: &std::path::Path
     if local.truncated {
         report.findings.push(scan_limit_finding(MAX_SCANNED_FILES));
     }
+    // The local build's traffic findings, unless the engine already reports
+    // the same check on the deployed site.
+    for f in local_traffic_findings(dir) {
+        if !report.findings.iter().any(|e| e.id == f.id) {
+            report.findings.push(f);
+        }
+    }
     sort(&mut report.findings);
     Ok(report)
+}
+
+/// Traffic findings of the site's local build output (`site_large_images`,
+/// `video_served_as_file`, `site_sourcemaps_public`): never blocking. Empty
+/// without a valid zarpa.json, a static site or a local build.
+pub fn local_traffic_findings(dir: &std::path::Path) -> Vec<Finding> {
+    let Ok(text) = std::fs::read_to_string(dir.join("zarpa.json")) else { return Vec::new() };
+    let Ok(raw) = serde_json::from_str(&text) else { return Vec::new() };
+    let Ok(m) = crate::manifest::validate(&raw, crate::manifest::Mode::Project) else { return Vec::new() };
+    let Some(site) = m.site.as_ref().filter(|s| !s.is_ssr()) else { return Vec::new() };
+    let set = site.settings();
+    let out = site.output_directory.clone().unwrap_or(set.output_directory.clone());
+    let root = if crate::pack::is_root(&out) {
+        // The folder itself is served only when there is nothing to build.
+        if !(set.install_command.trim().is_empty() && set.build_command.trim().is_empty()) {
+            return Vec::new();
+        }
+        dir.to_path_buf()
+    } else {
+        match crate::pack::inside(dir, &out) {
+            Ok(p) => p,
+            Err(_) => return Vec::new(),
+        }
+    };
+    let Some(summary) = crate::localscan::scan_served_folder(&root) else { return Vec::new() };
+    let target = format!("local build {}", out.trim_start_matches("./"));
+    crate::localscan::traffic_findings(&target, &summary)
+        .into_iter()
+        .map(|f| Finding {
+            id: f.id.into(),
+            key: format!("{}:{}", f.id, f.target),
+            severity: f.severity.into(),
+            target: f.target,
+            message: Text { es: f.message.0, en: f.message.1 },
+            fix: Text { es: f.fix.0, en: f.fix.1 },
+        })
+        .collect()
 }
 
 /// How many findings are critical or high.

@@ -80,6 +80,10 @@ pub(crate) struct Packed {
     pub bytes: u64,
     /// Secret files and folders left out.
     pub skipped: Vec<String>,
+    /// What the files weigh for traffic (sites served as uploaded).
+    pub summary: Option<crate::localscan::BytesSummary>,
+    /// The summary comes from the local build output, not the upload.
+    pub summary_note: bool,
 }
 
 /// Reads `root` once ([`pack::collect`]), scans exactly those bytes for
@@ -90,11 +94,20 @@ pub(crate) fn pack_folder(what: &str, root: &Path) -> Result<Packed, Failure> {
     packed(what, root, collected)
 }
 
-/// [`pack_folder`] for files served as they are: also leaves out
-/// `zarpa.json` and every dotfile and dot-folder.
-pub(crate) fn pack_public_folder(what: &str, root: &Path) -> Result<Packed, Failure> {
-    let collected = pack::collect_public(root, pack::CODE_LIMITS).map_err(|m| usage(format!("{what}: {m}")))?;
-    packed(what, root, collected)
+/// [`pack_folder`] (or [`pack_public_folder`] when `public`) for site files
+/// served as they are uploaded, with their traffic summary.
+pub(crate) fn pack_served_folder(what: &str, root: &Path, public: bool) -> Result<Packed, Failure> {
+    let collected = if public {
+        pack::collect_public(root, pack::CODE_LIMITS)
+    } else {
+        pack::collect_report(root, pack::CODE_LIMITS)
+    }
+    .map_err(|m| usage(format!("{what}: {m}")))?;
+    let summary =
+        crate::localscan::bytes_summary(collected.files.iter().map(|f| (f.path.as_str(), f.bytes.as_slice())));
+    let mut p = packed(what, root, collected)?;
+    p.summary = Some(summary);
+    Ok(p)
 }
 
 fn packed(what: &str, root: &Path, collected: pack::Collected) -> Result<Packed, Failure> {
@@ -122,7 +135,14 @@ fn packed(what: &str, root: &Path, collected: pack::Collected) -> Result<Packed,
         )));
     }
     let bytes = files.iter().map(|f| f.bytes.len() as u64).sum();
-    Ok(Packed { paths: files.into_iter().map(|f| f.path).collect(), bytes, archive, skipped: collected.skipped })
+    Ok(Packed {
+        paths: files.into_iter().map(|f| f.path).collect(),
+        bytes,
+        archive,
+        skipped: collected.skipped,
+        summary: None,
+        summary_note: false,
+    })
 }
 
 /// Prints which secret files were left out of an upload (never their contents).

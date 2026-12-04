@@ -160,3 +160,223 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<LocalFinding>, budget: &mut usize
     }
     false
 }
+
+// ---------------------------------------------------------------- traffic
+
+/// Images larger than this are reported (`site_large_images`).
+pub const LARGE_IMAGE_BYTES: u64 = 500 * 1000;
+/// Files smaller than this are never compressed when served.
+const COMPRESS_MIN_BYTES: usize = 1024;
+/// How many of the largest files the summary lists.
+pub const TOP_FILES: usize = 5;
+
+/// What the files of a site weigh, for its traffic: what every visit can
+/// download.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct BytesSummary {
+    pub files: usize,
+    /// Every file, as stored.
+    pub total: u64,
+    /// What they weigh on the wire: text compressed (gzip, as the engine
+    /// serves it), everything else as it is.
+    pub compressed: u64,
+    /// The largest files, largest first.
+    pub top: Vec<(String, u64)>,
+    /// Raster images over 500 KB, largest first.
+    pub large_images: Vec<(String, u64)>,
+    /// Video files served as plain files, largest first.
+    pub videos: Vec<(String, u64)>,
+    /// Source maps published with the site.
+    pub sourcemaps: Vec<(String, u64)>,
+}
+
+fn ext(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// Text the engine compresses when it serves it.
+fn compressible(path: &str) -> bool {
+    matches!(
+        ext(path).as_str(),
+        "html"
+            | "htm"
+            | "css"
+            | "js"
+            | "mjs"
+            | "cjs"
+            | "json"
+            | "map"
+            | "svg"
+            | "xml"
+            | "txt"
+            | "md"
+            | "csv"
+            | "webmanifest"
+            | "vtt"
+            | "m3u8"
+            | "mpd"
+            | "wasm"
+            | "ico"
+    )
+}
+
+/// Raster images (formats a browser decodes; `svg` is text).
+fn image(path: &str) -> bool {
+    matches!(ext(path).as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "tif" | "tiff" | "webp" | "avif" | "heic")
+}
+
+fn video(path: &str) -> bool {
+    matches!(ext(path).as_str(), "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "ogv" | "mpeg" | "mpg" | "3gp")
+}
+
+fn gzip_len(bytes: &[u8]) -> u64 {
+    use std::io::Write as _;
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
+    if enc.write_all(bytes).is_err() {
+        return bytes.len() as u64;
+    }
+    enc.finish().map(|v| v.len() as u64).unwrap_or(bytes.len() as u64)
+}
+
+/// Sums up the files a site serves (`(path, bytes)`).
+pub fn bytes_summary<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> BytesSummary {
+    let mut s = BytesSummary::default();
+    let mut all: Vec<(String, u64)> = Vec::new();
+    for (path, bytes) in files {
+        let size = bytes.len() as u64;
+        s.files += 1;
+        s.total += size;
+        s.compressed +=
+            if compressible(path) && bytes.len() >= COMPRESS_MIN_BYTES { gzip_len(bytes).min(size) } else { size };
+        all.push((path.to_string(), size));
+        if image(path) && size > LARGE_IMAGE_BYTES {
+            s.large_images.push((path.to_string(), size));
+        }
+        if video(path) {
+            s.videos.push((path.to_string(), size));
+        }
+        if ext(path) == "map" {
+            s.sourcemaps.push((path.to_string(), size));
+        }
+    }
+    let by_size = |v: &mut Vec<(String, u64)>| v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    by_size(&mut all);
+    all.truncate(TOP_FILES);
+    s.top = all;
+    by_size(&mut s.large_images);
+    by_size(&mut s.videos);
+    s.sourcemaps.sort();
+    s
+}
+
+/// A traffic finding of the local scan (the engine doctor's ids).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrafficFinding {
+    pub id: &'static str,
+    /// `medium` or `low`: never blocking.
+    pub severity: &'static str,
+    pub target: String,
+    /// `(es, en)`.
+    pub message: (String, String),
+    pub fix: (String, String),
+}
+
+fn listed(v: &[(String, u64)]) -> String {
+    let shown: Vec<String> =
+        v.iter().take(3).map(|(p, n)| format!("{p} ({})", crate::usage::bytes(*n as i64))).collect();
+    let more = if v.len() > 3 { format!(" +{}", v.len() - 3) } else { String::new() };
+    format!("{}{more}", shown.join(", "))
+}
+
+/// The findings of a summary: large images, video served as files,
+/// published source maps. `root` names the folder in the target.
+pub fn traffic_findings(root: &str, s: &BytesSummary) -> Vec<TrafficFinding> {
+    let mut out = Vec::new();
+    if !s.large_images.is_empty() {
+        let l = listed(&s.large_images);
+        out.push(TrafficFinding {
+            id: "site_large_images",
+            severity: "medium",
+            target: root.to_string(),
+            message: (
+                format!("{} imagen(es) de más de 500 KB en el sitio: {l}. Cada visita las descarga y gasta tráfico.", s.large_images.len()),
+                format!("{} image(s) over 500 KB in the site: {l}. Every visit downloads them and spends traffic.", s.large_images.len()),
+            ),
+            fix: (
+                "Redúcelas al tamaño en que se muestran y conviértelas a WebP o AVIF (calidad 75), o súbelas a un bucket y usa la vista previa con width y output=webp.".into(),
+                "Resize them to the size they are shown at and convert them to WebP or AVIF (quality 75), or put them in a bucket and use the preview with width and output=webp.".into(),
+            ),
+        });
+    }
+    if !s.videos.is_empty() {
+        let l = listed(&s.videos);
+        out.push(TrafficFinding {
+            id: "video_served_as_file",
+            severity: "medium",
+            target: root.to_string(),
+            message: (
+                format!("El sitio sirve video como archivo: {l}. Cada reproducción descarga el archivo entero en su calidad original."),
+                format!("The site serves video as plain files: {l}. Every play downloads the whole file at its original quality."),
+            ),
+            fix: (
+                "Sácalo del sitio: súbelo a un bucket, crea un video con la API de video y reprodúcelo por streaming (HLS), que envía solo la calidad que cabe en la pantalla.".into(),
+                "Take it out of the site: upload it to a bucket, create a video with the video API and play it by streaming (HLS), which sends only the quality that fits the screen.".into(),
+            ),
+        });
+    }
+    if !s.sourcemaps.is_empty() {
+        let l = listed(&s.sourcemaps);
+        out.push(TrafficFinding {
+            id: "site_sourcemaps_public",
+            severity: "low",
+            target: root.to_string(),
+            message: (
+                format!("El sitio publica {} source map(s): {l}. Muestran tu código fuente y pesan.", s.sourcemaps.len()),
+                format!("The site publishes {} source map(s): {l}. They show your source code and add weight.", s.sourcemaps.len()),
+            ),
+            fix: (
+                "Desactívalos en el build de producción (Vite: build.sourcemap false; Next.js: productionBrowserSourceMaps false) o súbelos solo a tu servicio de errores.".into(),
+                "Turn them off in the production build (Vite: build.sourcemap false; Next.js: productionBrowserSourceMaps false) or upload them only to your error service.".into(),
+            ),
+        });
+    }
+    out
+}
+
+/// The summary as `deploy` prints it: total, on the wire, the largest
+/// files, then one line per finding. Paths are escaped.
+pub fn render_summary(what: &str, s: &BytesSummary, out: &mut dyn std::io::Write) -> std::io::Result<()> {
+    use crate::usage::bytes;
+    writeln!(
+        out,
+        "{what}: {} file(s), {} ({} compressed on the wire)",
+        s.files,
+        bytes(s.total as i64),
+        bytes(s.compressed as i64)
+    )?;
+    let top: Vec<String> =
+        s.top.iter().map(|(p, n)| format!("{} {}", crate::term::line(p), bytes(*n as i64))).collect();
+    if !top.is_empty() {
+        writeln!(out, "  largest: {}", top.join(", "))?;
+    }
+    for f in traffic_findings(what, s) {
+        writeln!(out, "  [{}] {}", f.severity, crate::term::line(&f.message.1))?;
+        writeln!(out, "    fix: {}", crate::term::line(&f.fix.1))?;
+    }
+    Ok(())
+}
+
+/// The summary of a local folder of served files (dotfiles, `node_modules`
+/// and `zarpa.json` left out, as a static upload leaves them out); `None`
+/// when it is missing, empty or too large to read.
+pub fn scan_served_folder(root: &Path) -> Option<BytesSummary> {
+    if !root.is_dir() {
+        return None;
+    }
+    let collected = crate::pack::collect_public(root, crate::pack::CODE_LIMITS).ok()?;
+    if collected.files.is_empty() {
+        return None;
+    }
+    Some(bytes_summary(collected.files.iter().map(|f| (f.path.as_str(), f.bytes.as_slice()))))
+}
