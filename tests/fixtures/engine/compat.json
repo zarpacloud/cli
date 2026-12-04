@@ -246,7 +246,7 @@
     },
     {
       "name": "videos",
-      "notes": "Videos made from Storage files: videos, profiles and codecs, renditions (H.264 packaged as HLS, DASH or CMAF), WebVTT captions, timeline sheets and thumbnails, HLS and DASH playback with playback grants, and file and video events for functions. Off until the project's plan includes videos (the videos capability is not announced yet). Not served: codecs other than H.264, realtime video channels and a hosted player.",
+      "notes": "Videos made from Storage files: videos, profiles and codecs, renditions (H.264 packaged as HLS, DASH or CMAF), WebVTT captions, timeline sheets and thumbnails, HLS and DASH playback with playback grants, a hosted player on its own domain where the server configures one (embeddable, with an inspector; private videos play with the viewer's JWT, except on browsers that only play HLS natively), and file and video events for functions. Off until the project's plan includes videos (the videos capability is not announced yet). Not served: codecs other than H.264 and realtime video channels.",
       "status": "partial"
     },
     {
