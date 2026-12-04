@@ -181,6 +181,18 @@ fn project(server: &MockServer) -> Proj {
 
 impl Proj {
     fn run(&self, server: &MockServer, action: EnvAction, json: bool, stdin: &str) -> (i32, String, String) {
+        self.run_on(server, action, json, stdin, None)
+    }
+
+    /// [`Proj::run`] with `--function <id>`.
+    fn run_on(
+        &self,
+        server: &MockServer,
+        action: EnvAction,
+        json: bool,
+        stdin: &str,
+        function: Option<&str>,
+    ) -> (i32, String, String) {
         let env = CliEnv {
             token: Ok(token()),
             token_endpoint: None,
@@ -191,7 +203,7 @@ impl Proj {
         let args = EnvArgs {
             action,
             site: None,
-            function: None,
+            function: function.map(String::from),
             dir: self.dir.path().to_path_buf(),
             project: None,
             endpoint: None,
@@ -256,7 +268,7 @@ fn env_set_refuses_a_reserved_key_before_reading_the_value() {
         then.status(500);
     });
     let p = project(&server);
-    for name in ["ZARPA_API_KEY", "appwrite_x", "NODE_OPTIONS"] {
+    for name in ["ZARPA_API_KEY", "appwrite_x", "node_options"] {
         let (code, _, err) =
             p.run(&server, EnvAction::Set { name: name.into(), value_on_argv: false }, false, "zk_never_read");
         assert_eq!(code, exit::USAGE, "{name}");
@@ -265,6 +277,40 @@ fn env_set_refuses_a_reserved_key_before_reading_the_value() {
     let (_, _, err) = p.run(&server, EnvAction::Set { name: "ZARPA_API_KEY".into(), value_on_argv: false }, false, "");
     assert!(err.contains("SERVER_API_KEY"), "{err}");
     assert_eq!(any.calls(), 0);
+}
+
+#[test]
+fn env_set_node_options_on_the_site_is_public_and_checked() {
+    let server = MockServer::start();
+    engine_with(&server, json!([]), json!([]));
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let posts = server.mock(|when, then| {
+        when.method(POST).path_matches(regex::Regex::new("/variables$").unwrap()).is_true(recorder(&bodies));
+        then.status(201).json_body(json!({"$id": "v"}));
+    });
+    let p = project(&server);
+    let set = || EnvAction::Set { name: "NODE_OPTIONS".into(), value_on_argv: false };
+    // Only --max-old-space-size words, 256..4096 MB: nothing is sent otherwise.
+    for bad in ["--require ./x.js", "--max-old-space-size=8192", "--max-old-space-size=100", "--inspect"] {
+        let (code, _, err) = p.run(&server, set(), false, bad);
+        assert_eq!(code, exit::USAGE, "{bad}");
+        assert!(err.contains("--max-old-space-size=<MB>"), "{err}");
+    }
+    posts.assert_calls(0);
+    let (code, out, err) = p.run(&server, set(), false, "--max-old-space-size=2048\n");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    posts.assert_calls(1);
+    let (path, body) = bodies.lock().unwrap()[0].clone();
+    assert_eq!(path, "/v1/sites/web/variables");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"key": "NODE_OPTIONS", "value": "--max-old-space-size=2048", "secret": false})
+    );
+    // Functions keep it reserved.
+    let (code, _, err) = p.run_on(&server, set(), false, "--max-old-space-size=2048", Some("digest"));
+    assert_eq!(code, exit::USAGE);
+    assert!(err.contains("the engine refuses it"), "{err}");
+    posts.assert_calls(1);
 }
 
 #[test]

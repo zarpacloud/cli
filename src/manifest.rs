@@ -165,6 +165,58 @@ pub fn engine_var_key_refusal(key: &str) -> Option<String> {
     None
 }
 
+/// The one reserved key a SITE may set (engine `zarpa-sites` `vars::validate_key`,
+/// exact case): the Node heap of its builds. Functions keep it reserved.
+pub const NODE_OPTIONS: &str = "NODE_OPTIONS";
+/// Smallest and largest `--max-old-space-size` (MB) a site's builds take.
+pub const NODE_HEAP_MIN_MB: u64 = 256;
+pub const NODE_HEAP_MAX_MB: u64 = 4096;
+
+/// True when `value` is one or more whitespace-separated
+/// `--max-old-space-size=<MB>` words, `MB` in 256..=4096, and nothing else
+/// (same rule as the engine's `node_options_ok`): no option that loads code
+/// or opens a port in the build.
+pub fn node_options_ok(value: &str) -> bool {
+    let mut any = false;
+    for word in value.split_ascii_whitespace() {
+        let Some(mb) = word.strip_prefix("--max-old-space-size=") else { return false };
+        if mb.is_empty() || mb.len() > 6 || !mb.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        let mb: u64 = mb.parse().unwrap_or(0);
+        if !(NODE_HEAP_MIN_MB..=NODE_HEAP_MAX_MB).contains(&mb) {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// Why the engine refuses `key` as a site variable: [`engine_var_key_refusal`],
+/// except that exactly `NODE_OPTIONS` is allowed (its value is then held to
+/// [`node_options_refusal`]).
+pub fn site_var_key_refusal(key: &str) -> Option<String> {
+    if key == NODE_OPTIONS { None } else { engine_var_key_refusal(key) }
+}
+
+/// Why the engine refuses a site's `NODE_OPTIONS` value, or `None`. Builds
+/// never get secret variables, so it must be public.
+pub fn node_options_refusal(value: Option<&str>, secret: bool) -> Option<String> {
+    if secret {
+        return Some(
+            "NODE_OPTIONS reaches only the site's builds, which never get secret variables: declare it with \"secret\": false"
+                .into(),
+        );
+    }
+    match value {
+        Some(v) if !node_options_ok(v) => Some(format!(
+            "a site's NODE_OPTIONS may only hold --max-old-space-size=<MB>, from {NODE_HEAP_MIN_MB} to {NODE_HEAP_MAX_MB} \
+             (for example --max-old-space-size=2048); every other Node option is refused"
+        )),
+        _ => None,
+    }
+}
+
 /// A name to use instead of a reserved one: `ZARPA_API_KEY` becomes
 /// `SERVER_API_KEY`, any other reserved prefix is dropped.
 fn unreserved_name(key: &str) -> Option<String> {
@@ -1857,8 +1909,14 @@ fn check_variable(m: &Manifest, v: &Variable, list_at: &str, at: &str, out: &mut
     }
     // The engine's own key rule first: a name it refuses fails every
     // deploy, whatever its source.
-    if let Some(why) = engine_var_key_refusal(name) {
+    let site = list_at == "/site/variables";
+    let refusal = if site { site_var_key_refusal(name) } else { engine_var_key_refusal(name) };
+    if let Some(why) = refusal {
         out.push(Issue::new(format!("{at}/name"), reserved_var_message(name, &why)));
+    } else if site && name == NODE_OPTIONS {
+        if let Some(why) = node_options_refusal(v.default.as_deref(), secret) {
+            out.push(Issue::new(at, why));
+        }
     } else if is_zarpa_name(name) && v.from.is_none() {
         out.push(Issue::new(
             format!("{at}/name"),

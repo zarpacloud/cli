@@ -1383,12 +1383,22 @@ fn reserved_variable_keys_fail_validation_with_a_rename_hint() {
     assert_project_issue(&v, "/site/variables/0/name", "SERVER_API_KEY");
     let v = site_with_vars(json!([{ "name": "APPWRITE_REGION", "secret": false, "default": "eu" }]));
     assert_project_issue(&v, "/site/variables/0/name", "for example to REGION");
-    let v = site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--max-old-space-size=512" }]));
-    assert_project_issue(&v, "/site/variables/0/name", "pick another name");
+    // A site may set NODE_OPTIONS (its builds' heap), public and only --max-old-space-size.
+    let ok = site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--max-old-space-size=512" }]));
+    assert!(manifest::validate(&ok, Mode::Project).is_ok());
+    let v = site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--require ./hook.js" }]));
+    assert_project_issue(&v, "/site/variables/0", "--max-old-space-size=<MB>");
+    let v = site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--max-old-space-size=8192" }]));
+    assert_project_issue(&v, "/site/variables/0", "from 256 to 4096");
+    let v = site_with_vars(json!([{ "name": "NODE_OPTIONS" }]));
+    assert_project_issue(&v, "/site/variables/0", "never get secret variables");
     // Function variables follow the same rule.
     let mut v = load_v2("full.json");
     v["functions"][0]["variables"][0] = json!({ "name": "OPEN_RUNTIMES_HOST", "secret": false, "default": "x" });
     assert_project_issue(&v, "/functions/0/variables/0/name", "OPEN_RUNTIMES_");
+    v["functions"][0]["variables"][0] =
+        json!({ "name": "NODE_OPTIONS", "secret": false, "default": "--max-old-space-size=512" });
+    assert_project_issue(&v, "/functions/0/variables/0/name", "pick another name");
     // The replacement is accepted.
     let ok = site_with_vars(json!([{ "name": "SERVER_API_KEY", "from": "serverKey" }]));
     assert!(manifest::validate(&ok, Mode::Project).is_ok());

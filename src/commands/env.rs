@@ -165,10 +165,17 @@ fn env_cmd(
         return Err(usage("pass --site or --function, not both"));
     }
     // Refused before the value is typed: the engine would refuse the key anyway.
-    if let EnvAction::Set { name, .. } = &args.action
-        && let Some(why) = crate::manifest::engine_var_key_refusal(name)
-    {
-        return Err(usage(crate::manifest::reserved_var_message(&term::line(name), &why)));
+    // `NODE_OPTIONS` is the one reserved key a site takes (its builds' heap);
+    // functions keep it reserved.
+    if let EnvAction::Set { name, .. } = &args.action {
+        let refusal = if args.function.is_none() {
+            crate::manifest::site_var_key_refusal(name)
+        } else {
+            crate::manifest::engine_var_key_refusal(name)
+        };
+        if let Some(why) = refusal {
+            return Err(usage(crate::manifest::reserved_var_message(&term::line(name), &why)));
+        }
     }
     let m = read_manifest(&args.dir.join("zarpa.json"), Mode::Project)?;
     let target = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
@@ -181,7 +188,20 @@ fn env_cmd(
     let list_of = |t: &Target| vars::list(&api, t).map_err(|e| super::hosting::engine(&t.label(), &e));
     match &args.action {
         EnvAction::Set { name, .. } => {
-            let targets = targets_for(&m, args, name)?;
+            let mut targets = targets_for(&m, args, name)?;
+            let node_options = name == crate::manifest::NODE_OPTIONS;
+            if node_options {
+                if targets.iter().any(|(t, _)| matches!(t, Target::Function(_))) {
+                    return Err(usage(crate::manifest::reserved_var_message(
+                        name,
+                        "is reserved for functions: the runtime sets it to start them",
+                    )));
+                }
+                // Builds never get secret variables: it is always public.
+                for t in &mut targets {
+                    t.1 = false;
+                }
+            }
             // Where the value goes, and whether it stays secret, before it is typed.
             let dest: Vec<String> = targets
                 .iter()
@@ -189,6 +209,9 @@ fn env_cmd(
                 .collect();
             writeln!(err, "{} will be set on {}", term::line(name), dest.join(", ")).map_err(io)?;
             let value = read_value(args, name, input, err)?;
+            if node_options && let Some(why) = crate::manifest::node_options_refusal(Some(value.expose()), false) {
+                return Err(usage(why));
+            }
             let mut done = Vec::new();
             for (t, secret) in targets {
                 ensure_target(&api, &m, &t)?;
@@ -197,8 +220,9 @@ fn env_cmd(
                     target: t.clone(),
                     name: name.clone(),
                     value: VarValue::Now(value.clone()),
-                    // A secret stays secret (the engine refuses to unset it).
-                    secret: secret || existing.as_ref().is_some_and(|e| e.secret),
+                    // A secret stays secret (the engine refuses to unset it);
+                    // NODE_OPTIONS is never secret.
+                    secret: !node_options && (secret || existing.as_ref().is_some_and(|e| e.secret)),
                     existing_id: existing.map(|e| e.id),
                     current: None,
                 };
