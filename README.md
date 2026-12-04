@@ -135,6 +135,7 @@ zarpa videos create <bucket>/<file> [--profiles 360p,720p] [--output cmaf]
 zarpa videos captions add <id> <file.vtt|.srt> --lang spa [--default]
 zarpa videos player <id> [--jwt] [--start 1m30s] [--autoplay] [--muted]
 zarpa videos delete <id> [--yes]
+zarpa agents install [--claude] [--codex] [--cursor] [--all] [--dir .]   # see Agents
 ```
 
 Run `zarpa <command> --help` for every flag.
@@ -415,6 +416,36 @@ server, and the player removes it from the address bar.
 
 `zarpa doctor` also reports video findings (a public video from a private
 file, a missing source, profiles that only upscale, failed encodes).
+
+## Agents
+
+`zarpa agents install` teaches coding agents about Zarpa in this project
+folder (`--dir`, default `.`):
+
+| Client | Flag | What it writes |
+|---|---|---|
+| Claude Code | `--claude` | `.claude/skills/zarpa*/`, the `zarpa` server in `.mcp.json` |
+| Codex | `--codex` | `.agents/skills/zarpa*/`, the `AGENTS.md` block; prints `codex mcp add zarpa -- npx -y zarpa mcp` |
+| Cursor | `--cursor` | `.agents/skills/zarpa*/`, `.cursor/rules/zarpa.mdc`, `.cursor/mcp.json`, the `AGENTS.md` block |
+| VS Code | `--vscode` | `.vscode/mcp.json`, the `AGENTS.md` block |
+| Zed | `--zed` | `.zed/settings.json` (`context_servers`), the `AGENTS.md` block |
+| Gemini CLI | `--gemini` | `.gemini/settings.json`, the `GEMINI.md` block |
+
+Without a flag it writes for Claude Code, Codex and Cursor, plus VS Code,
+Zed and Gemini CLI when their folder exists; `--all` writes for all six.
+
+- It prints the plan and asks first. Without a terminal it needs `--yes`
+  (exit 2 otherwise); `--dry-run` (with `--json`) only prints the plan.
+- No file gets a token: every MCP entry runs `npx -y zarpa mcp`, which uses
+  your `zarpa login`.
+- Nothing outside the folder is written, and nothing through a symbolic
+  link (one anywhere on a target's path stops the whole install).
+- A changed file you own gets a copy first (`<file>.zarpa-backup`).
+  `AGENTS.md` and `GEMINI.md` change only between `<!-- zarpa:start -->` and
+  `<!-- zarpa:end -->`. A config that already has a `zarpa` server, or that
+  is not plain JSON (comments), is left as it is.
+- Running it again changes nothing. The skills are the ones built into this
+  CLI, so they match the commands it has.
 
 ## The app's server key
 

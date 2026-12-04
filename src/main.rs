@@ -254,6 +254,12 @@ enum Command {
         #[command(subcommand)]
         action: SiteCommand,
     },
+    /// Coding agents: install the Zarpa skills and MCP server for Claude Code, Codex, Cursor,
+    /// VS Code, Zed or Gemini CLI in this project.
+    Agents {
+        #[command(subcommand)]
+        action: AgentsCommand,
+    },
     /// Videos: create from a stored file, follow the renditions, add captions, print the
     /// player address, delete.
     Videos {
@@ -269,6 +275,49 @@ enum Command {
         /// Start directory (default: the current one).
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum AgentsCommand {
+    /// Write the Zarpa skills, the AGENTS.md block, the Cursor rule and MCP entries (no token)
+    /// into the project folder. Shows the plan and asks first; changed files get a backup.
+    ///
+    /// Without a client flag: Claude Code, Codex and Cursor, plus VS Code, Zed and Gemini CLI
+    /// when their folder (.vscode, .zed, .gemini) exists.
+    Install {
+        /// Claude Code: .claude/skills/zarpa* and .mcp.json.
+        #[arg(long)]
+        claude: bool,
+        /// Codex: .agents/skills/zarpa* and the AGENTS.md block (prints its MCP command).
+        #[arg(long)]
+        codex: bool,
+        /// Cursor: .agents/skills/zarpa*, .cursor/rules/zarpa.mdc, .cursor/mcp.json, AGENTS.md.
+        #[arg(long)]
+        cursor: bool,
+        /// VS Code: .vscode/mcp.json and the AGENTS.md block.
+        #[arg(long)]
+        vscode: bool,
+        /// Zed: .zed/settings.json and the AGENTS.md block.
+        #[arg(long)]
+        zed: bool,
+        /// Gemini CLI: .gemini/settings.json and the GEMINI.md block.
+        #[arg(long)]
+        gemini: bool,
+        /// Every client above.
+        #[arg(long)]
+        all: bool,
+        /// Project folder.
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        /// Write without asking.
+        #[arg(long)]
+        yes: bool,
+        /// Print the plan; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1035,6 +1084,26 @@ fn main() -> ExitCode {
             };
             let args = SiteArgs { action, site: t.site, dir: t.dir, endpoint: t.endpoint, project: t.project };
             site::run(&args, CliEnv::from_process(), &mut out, &mut err)
+        }
+        Command::Agents {
+            action: AgentsCommand::Install { claude, codex, cursor, vscode, zed, gemini, all, dir, yes, dry_run, json },
+        } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::agents::Client;
+            use zarpa_cli::commands::agents::{AgentsArgs, run};
+            let named = [
+                (claude, Client::Claude),
+                (codex, Client::Codex),
+                (cursor, Client::Cursor),
+                (vscode, Client::Vscode),
+                (zed, Client::Zed),
+                (gemini, Client::Gemini),
+            ];
+            let clients =
+                if all { Client::ALL.to_vec() } else { named.iter().filter(|(on, _)| *on).map(|(_, c)| *c).collect() };
+            let stdin = std::io::stdin();
+            let args = AgentsArgs { clients, dir, yes, dry_run, json, interactive: stdin.is_terminal() && !json };
+            run(&args, &mut stdin.lock(), &mut out, &mut err)
         }
         Command::Videos { action } => {
             use std::io::IsTerminal;

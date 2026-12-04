@@ -1,0 +1,44 @@
+# Quickstart
+
+Zarpa is a backend and hosting platform that speaks the Appwrite API: databases, auth, files, functions, realtime, rooms, mail and sites (static or Node apps with a server). Apps use the official `appwrite` / `node-appwrite` SDKs or `@zarpa/sdk`.
+
+## Install
+
+The CLI is a single binary named `zarpa`, from a release archive (check it against `SHA256SUMS`) or built from its repository. Commands below write `npx zarpa`; with the binary on `PATH`, drop `npx`.
+
+## Any app folder
+
+```sh
+npx zarpa login              # prints a code, opens the console: the person checks the code and approves
+npx zarpa link               # detect the app, fix its config (asks first), pick or create the project
+npx zarpa deploy --site      # upload, build on Zarpa, print the URL
+```
+
+`login` keeps the token in the OS credential store; it is never printed. CI sets `ZARPA_TOKEN` instead.
+
+`link` writes `zarpa.json` (schema version 2), `.zarpa/project.json` and `.gitignore` lines, and starts a git repository when there is none. `--dry-run --json` prints the plan and writes nothing. See [deploy](deploy.md) and [sites](sites.md).
+
+## From a template
+
+```sh
+npx zarpa templates                    # the list
+npx zarpa init --template blog         # files, project, schema, demo data, .env.local, npm install
+cd blog && npm run dev
+```
+
+`init` writes `.env.local` with `NEXT_PUBLIC_ZARPA_ENDPOINT`, `NEXT_PUBLIC_ZARPA_PROJECT`, `NEXT_PUBLIC_ZARPA_DATABASE`, `NEXT_PUBLIC_ZARPA_CLIENT_KEY` (when the template has one) and the server key `ZARPA_API_KEY` (server code only). If it stops halfway, run `npx zarpa init --resume` inside the folder.
+
+## Then
+
+- Schema: declare collections in [zarpa.json](zarpa-json.md), then `npx zarpa deploy --schema` (additive only).
+- Functions: `npx zarpa deploy --functions` ([functions](functions.md)).
+- Secrets: the person sets them with `npx zarpa env set NAME` or in the console ([variables](variables-and-secrets.md)).
+- Security check: `npx zarpa doctor` ([doctor](doctor.md)).
+
+## Rules for agents
+
+1. Never ask for a secret in chat, never pass one as an argument, never print one. The person types it in `npx zarpa env set` or in the console.
+2. Secret keys (`zk_`) live on servers only. Browsers and mobile apps use a publishable key (`zpk_`) and user sessions. See [keys](keys.md).
+3. Never grant `read("any")` on data that is not meant to be public, and never write permissions for `any`/`guests`. See [permissions](permissions.md).
+4. Deletes, new web domains, sensitive function scopes and user credential changes made with an agent token wait for a person's approval. Report the approval and continue. See [approvals](approvals.md).
+5. When a command or API call fails, read its `fix` (id, kind, command) and do that. See [errors](errors.md).
