@@ -42,7 +42,7 @@ Two bearer links; whoever holds one reads that file.
 
 ## Deleting
 
-Deleting a bucket with an agent token waits for a person's approval ([approvals](approvals.md)). When that approval took a snapshot before the delete, the bucket's files are kept as long as the plan keeps snapshots (Free: 1 day), and restoring that snapshot within that time brings them back. Without such a snapshot (no snapshot storage on the server, a plan that keeps none, or a database too large to snapshot) deleted files cannot be recovered.
+Deleting a bucket with an agent token waits for a person's approval ([approvals](approvals.md)). When a bucket is deleted, by a person directly or through an approval, and a snapshot was taken just before the delete, its files are kept for the shorter of the plan's snapshot retention and 7 days; restoring that snapshot within that time brings them back. Without such a snapshot (no snapshot storage on the server, a plan that keeps none, or a database too large to snapshot) deleted files cannot be recovered, and a delete made with a server key erases them at once.
 
 ## Events
 

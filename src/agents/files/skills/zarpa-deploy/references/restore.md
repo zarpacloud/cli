@@ -5,8 +5,8 @@ Zarpa keeps snapshots of each project's database and can put one back, per proje
 ## Snapshots
 
 - **Nightly**: every night, for projects that changed.
-- **Before a change**: when a person approves a destructive operation (a collection, attribute, database or bucket delete, a schema prune, a restore), the project is dumped first and the snapshot is linked to the approval. This is the one to use after a bad delete.
-- Retention by plan: Free 1 day, Pro 7, Team 14, Dedicated 30.
+- **Before a change**: when a person approves a destructive operation (a collection, attribute, database or bucket delete, a schema prune, a restore), or deletes a bucket from the console, the project is dumped first and the snapshot is linked to that change. This is the one to use after a bad delete.
+- How long snapshots are kept depends on the plan ([limits and plans](limits-and-plans.md), the pricing page); `npx zarpa db snapshots` shows each one's expiry.
 - Restoring to an arbitrary moment is not available: the engine refuses it (`403 general_service_disabled`) and says to restore a snapshot instead.
 
 ```sh
@@ -34,7 +34,7 @@ A restore never runs in place: a new database is built from the snapshot, brough
 - Sessions and tokens revoked since then stay revoked; a newer password or a block of a user is kept (a restore never brings back a compromised password).
 - Pending mails, queued function events and open transactions are emptied; realtime clients resync.
 - Keys, platforms, functions, sites and mail providers (use deployments and rollback for code).
-- File objects: rows whose file is gone answer `404`. Files of a bucket deleted through an approval are kept only when a snapshot was taken before that delete, and only for the plan's snapshot retention (Free: 1 day; `zarpa db snapshots` shows each snapshot's expiry); restoring that snapshot within that time brings them back. With no snapshot (no snapshot storage on the server, a plan that keeps none, or a database too large to snapshot) they cannot be recovered.
+- File objects: rows whose file is gone answer `404`. Files of a bucket deleted by a person, directly or through an approval, are kept only when a snapshot was taken just before that delete, and only for the shorter of the plan's snapshot retention and 7 days; restoring that snapshot within that time brings them back. With no snapshot (no snapshot storage on the server, a plan that keeps none, or a database too large to snapshot) they cannot be recovered; a delete made with a server key erases them at once.
 
 ## After a bad delete
 
