@@ -67,8 +67,8 @@
     "id": "build_out_of_memory",
     "kind": "set_variable",
     "summary": {
-      "en": "The build ran out of memory. Limit the bundler with the site variable NODE_OPTIONS=--max-old-space-size=1536 and one build worker, or build on your machine and upload the result.",
-      "es": "El build se quedó sin memoria. Limita el empaquetador con la variable del sitio NODE_OPTIONS=--max-old-space-size=1536 y un solo proceso de build, o compila en tu equipo y sube el resultado."
+      "en": "The build ran out of memory. Set the non-secret site variable NODE_OPTIONS=--max-old-space-size=1536 (only this option, up to the build memory) and one build worker, or build on your machine and upload the result.",
+      "es": "El build se quedó sin memoria. Define la variable no secreta del sitio NODE_OPTIONS=--max-old-space-size=1536 (solo esa opción, hasta la memoria del build) y un solo proceso de build, o compila en tu equipo y sube el resultado."
     }
   },
   {
@@ -229,6 +229,62 @@
     "summary": {
       "en": "The project reached a limit of its plan. Upgrade the plan or free some room.",
       "es": "El proyecto alcanzó un límite de su plan. Mejora el plan o libera espacio."
+    }
+  },
+  {
+    "id": "traffic_limit_reached",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "The organization used its monthly traffic. It renews on the date in limit.resetsAt; upgrade the plan to continue now.",
+      "es": "La organización usó su tráfico del mes. Se renueva en la fecha de limit.resetsAt; mejora el plan para seguir ya."
+    }
+  },
+  {
+    "id": "requests_limit_reached",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "The organization used its monthly requests. They renew on the date in limit.resetsAt; upgrade the plan to continue now.",
+      "es": "La organización usó sus solicitudes del mes. Se renuevan en la fecha de limit.resetsAt; mejora el plan para seguir ya."
+    }
+  },
+  {
+    "id": "users_limit_reached",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "New users cannot sign in until the monthly active users renew or the plan grows; existing users keep working.",
+      "es": "Los usuarios nuevos no pueden entrar hasta que se renueven los usuarios activos del mes o crezca el plan; los existentes siguen funcionando."
+    }
+  },
+  {
+    "id": "storage_limit_reached",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "File or database storage is full: delete files or data, or upgrade the plan.",
+      "es": "El almacenamiento de archivos o de la base está lleno: borra archivos o datos, o mejora el plan."
+    }
+  },
+  {
+    "id": "spend_cap_reached",
+    "kind": "console",
+    "summary": {
+      "en": "The spending limit for this month was reached: raise it in Billing to continue now.",
+      "es": "Se alcanzó el tope de gasto del mes: súbelo en Facturación para seguir ya."
+    }
+  },
+  {
+    "id": "client_traffic_share",
+    "kind": "retry_after",
+    "summary": {
+      "en": "This address used its share of the project's traffic for today; try again later.",
+      "es": "Esta dirección usó su parte del tráfico del proyecto por hoy; vuelve a intentarlo más tarde."
+    }
+  },
+  {
+    "id": "signed_link_required",
+    "kind": "edit_file",
+    "summary": {
+      "en": "This bucket only serves files through signed links: create one with the signed-url route and use it instead.",
+      "es": "Este bucket solo entrega archivos con enlaces firmados: crea uno con la ruta signed-url y úsalo."
     }
   }
 ]

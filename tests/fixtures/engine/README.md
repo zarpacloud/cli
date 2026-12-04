@@ -6,8 +6,12 @@ replays them. Update
 them together with the engine.
 
 `fixes.json` is the engine's fix catalog (`contracts/fixes.json`) at engine
-`feat/onb-f` @ `d97e2b0`; `tests/fixhint.rs` checks every fix id the CLI
+`integ/v1` @ `1958f24` (with the traffic stop's fix ids); `tests/fixhint.rs` checks every fix id the CLI
 raises against it and the CLI's own catalog.
+
+`usage-now.json` is the shape golden of `GET /orgs/{org}/usage/now`
+(`contracts/usage-now.json`) at engine `integ/v1` @ `1958f24`; `tests/usage.rs`
+checks that every field `zarpa usage` reads is in it.
 
 `compat.json` is the engine's compatibility matrix (`contracts/compat.json`,
 the golden of `GET /v1/zarpa/compat`) at engine `feat/onb-f` @ `3677c97`

@@ -1384,11 +1384,13 @@ fn reserved_variable_keys_fail_validation_with_a_rename_hint() {
     let v = site_with_vars(json!([{ "name": "APPWRITE_REGION", "secret": false, "default": "eu" }]));
     assert_project_issue(&v, "/site/variables/0/name", "for example to REGION");
     // A site may set NODE_OPTIONS (its builds' heap), public and only --max-old-space-size.
-    let ok = site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--max-old-space-size=512" }]));
+    let ok =
+        site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--max-old-space-size=512" }]));
     assert!(manifest::validate(&ok, Mode::Project).is_ok());
     let v = site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--require ./hook.js" }]));
     assert_project_issue(&v, "/site/variables/0", "--max-old-space-size=<MB>");
-    let v = site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--max-old-space-size=8192" }]));
+    let v =
+        site_with_vars(json!([{ "name": "NODE_OPTIONS", "secret": false, "default": "--max-old-space-size=8192" }]));
     assert_project_issue(&v, "/site/variables/0", "from 256 to 4096");
     let v = site_with_vars(json!([{ "name": "NODE_OPTIONS" }]));
     assert_project_issue(&v, "/site/variables/0", "never get secret variables");

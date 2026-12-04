@@ -136,6 +136,13 @@ impl ConsoleApi {
         Ok(Me { org_id: http::str_field(&v, "/agentToken/orgId")? })
     }
 
+    /// `GET /orgs/{org}/usage/now`: the organization's live usage this UTC
+    /// month (engine golden `contracts/usage-now.json`; scope `read`; agent
+    /// tokens never get amounts).
+    pub fn usage_now(&self, org: &str) -> Result<Value, ApiError> {
+        self.call(Method::GET, &format!("/orgs/{}/usage/now", seg(org)?), None)
+    }
+
     /// `POST /orgs/{org}/projects {name, projectId}` (role admin+, scope `write`).
     pub fn create_project(&self, org: &str, id: &str, name: &str) -> Result<ProjectInfo, ApiError> {
         let path = format!("/orgs/{}/projects", seg(org)?);

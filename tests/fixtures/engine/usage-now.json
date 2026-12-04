@@ -1,0 +1,39 @@
+{
+  "alerts": [
+    {
+      "at": "string",
+      "cap": "integer",
+      "level": "string",
+      "resource": "string",
+      "used": "integer"
+    }
+  ],
+  "items": [
+    {
+      "cap": "integer",
+      "key": "string",
+      "pct": "number",
+      "reason": "null",
+      "state": "string",
+      "unit": "string",
+      "used": "integer"
+    }
+  ],
+  "period": {
+    "resetsAt": "string",
+    "start": "string"
+  },
+  "spend": {
+    "capCents": "integer",
+    "projectedMicros": "integer",
+    "spentMicros": "integer",
+    "state": "string"
+  },
+  "top": [
+    {
+      "bytes": "integer",
+      "path": "string",
+      "who": "string"
+    }
+  ]
+}

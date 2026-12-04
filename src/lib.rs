@@ -25,6 +25,7 @@ pub mod seed;
 pub mod source;
 pub mod term;
 pub mod unpack;
+pub mod usage;
 pub mod vars;
 
 /// Process exit codes, shared by every command.

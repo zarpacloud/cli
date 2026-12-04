@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use zarpa_cli::commands::site::{SiteAction, SiteArgs};
-use zarpa_cli::commands::{CliEnv, deploy, doctor, init, login, logout, mcp, site, templates, validate, whoami};
+use zarpa_cli::commands::{CliEnv, deploy, doctor, init, login, logout, mcp, site, templates, usage, validate, whoami};
 use zarpa_cli::locale::Locale;
 use zarpa_cli::manifest::Mode;
 
@@ -141,6 +141,28 @@ enum Command {
         /// Only the saved details; do not ask the engine.
         #[arg(long)]
         offline: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The organization's usage this month against its plan limits (traffic, requests, users,
+    /// storage, functions, realtime), the renewal date and what to do at a limit.
+    ///
+    /// Monthly limits belong to the organization: every project shares them. Other commands print
+    /// one line when something is at 80 % or more (at most every 10 minutes;
+    /// ZARPA_NO_USAGE_WARNING=1 turns it off).
+    Usage {
+        /// Organization id (default: the linked project's, else the token's).
+        #[arg(long)]
+        org: Option<String>,
+        /// Show the usage of this project's organization.
+        #[arg(long, conflicts_with = "org")]
+        project: Option<String>,
+        /// Project folder (its .zarpa/project.json names the organization).
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, help = ENDPOINT_HELP)]
+        endpoint: Option<String>,
+        /// The engine's answer as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -572,6 +594,7 @@ fn main() -> ExitCode {
     // clap exits with 2 on usage errors and 0 for --help / --version.
     let cli = Cli::parse();
     let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
+    let warn = warns_after(&cli.command);
     let code = match cli.command {
         Command::Validate { path, template } => {
             let mode = if template { Mode::Template } else { Mode::Project };
@@ -804,6 +827,12 @@ fn main() -> ExitCode {
         Command::Logout { endpoint, local, json } => {
             logout::run(&logout::LogoutArgs { endpoint, local, json }, CliEnv::from_process(), &mut out, &mut err)
         }
+        Command::Usage { org, project, dir, endpoint, json } => usage::run(
+            &usage::UsageArgs { org, project, dir, endpoint, json },
+            CliEnv::from_process(),
+            &mut out,
+            &mut err,
+        ),
         Command::Whoami { endpoint, offline, json } => {
             whoami::run(&whoami::WhoamiArgs { endpoint, offline, json }, CliEnv::from_process(), &mut out, &mut err)
         }
@@ -887,5 +916,32 @@ fn main() -> ExitCode {
         ),
     };
     let _ = out.flush();
+    if let Some(endpoint) = warn {
+        let var = |k: &str| std::env::var(k).ok();
+        if !zarpa_cli::usage::disabled(&var) {
+            // Read again without printing the login's expiry notice twice.
+            let env = CliEnv::from_vars(&var, &mut std::io::sink());
+            zarpa_cli::usage::after_command(&env, endpoint.as_deref(), time::OffsetDateTime::now_utc(), &mut err);
+        }
+    }
     ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+/// Commands that talk to the engine get the usage warning afterwards, with
+/// their `--endpoint`; `None` for the rest (offline commands, the MCP
+/// server, login and logout, and `usage` itself).
+fn warns_after(c: &Command) -> Option<Option<String>> {
+    match c {
+        Command::Deploy { endpoint, .. }
+        | Command::Doctor { endpoint, compat: false, .. }
+        | Command::Link { endpoint, .. }
+        | Command::Init { endpoint, .. }
+        | Command::Whoami { endpoint, offline: false, .. } => Some(endpoint.clone()),
+        Command::Site { .. }
+        | Command::Env { .. }
+        | Command::Db { .. }
+        | Command::Schema { .. }
+        | Command::Fn { .. } => Some(None),
+        _ => None,
+    }
 }

@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod schema;
 pub mod site;
 pub mod templates;
+pub mod usage;
 pub mod validate;
 pub mod whoami;
 
