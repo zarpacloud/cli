@@ -34,7 +34,7 @@ A restore never runs in place: a new database is built from the snapshot, brough
 - Sessions and tokens revoked since then stay revoked; a newer password or a block of a user is kept (a restore never brings back a compromised password).
 - Pending mails, queued function events and open transactions are emptied; realtime clients resync.
 - Keys, platforms, functions, sites and mail providers (use deployments and rollback for code).
-- File objects: rows whose file is gone answer `404`; files of a bucket deleted through an approval are kept 7 days and come back within that window.
+- File objects: rows whose file is gone answer `404`. Files of a bucket deleted through an approval are kept only when a snapshot was taken before that delete, and only for the plan's snapshot retention (Free: 1 day; `zarpa db snapshots` shows each snapshot's expiry); restoring that snapshot within that time brings them back. With no snapshot (no snapshot storage on the server, a plan that keeps none, or a database too large to snapshot) they cannot be recovered.
 
 ## After a bad delete
 
