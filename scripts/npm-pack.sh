@@ -65,8 +65,10 @@ for pair in "$@"; do
     const pkg = {
       name: e.NAME, version: e.VERSION,
       description: `The zarpa CLI binary for ${e.OS}-${e.CPU} (installed by the zarpa package).`,
+      homepage: "https://github.com/zarpacloud/cli#readme",
       license: "MIT", repository: "github:zarpacloud/cli",
       os: [e.OS], cpu: [e.CPU], files: ["bin/"], preferUnplugged: true,
+      publishConfig: { access: "public" },
     };
     process.stdout.write(JSON.stringify(pkg, null, 2) + "\n");
   ' >"$dir/package.json"
@@ -87,14 +89,12 @@ SCOPE="$scope" VERSION="$version" PLATFORMS="$all_platforms" node -e '
   fs.writeFileSync(process.argv[1] + "/bin/platforms.json", JSON.stringify(map, null, 2) + "\n");
   const optional = {};
   for (const name of Object.values(map)) optional[name] = e.VERSION;
-  const pkg = {
-    name: "zarpa", version: e.VERSION,
-    description: "Command-line tool for Zarpa: create, deploy and operate projects (npx zarpa).",
-    license: "MIT", repository: "github:zarpacloud/cli",
-    bin: { zarpa: "bin/zarpa.js" }, files: ["bin/"], engines: { node: ">=18" },
-    optionalDependencies: optional,
-  };
+  // npm/package.json holds the metadata; the version and the platform
+  // packages are filled in here.
+  const pkg = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  pkg.version = e.VERSION;
+  pkg.optionalDependencies = optional;
   fs.writeFileSync(process.argv[1] + "/package.json", JSON.stringify(pkg, null, 2) + "\n");
-' "$main"
+' "$main" npm/package.json
 (cd "$main" && npm pack --silent --pack-destination "$out" >/dev/null)
 ls "$out"/*.tgz

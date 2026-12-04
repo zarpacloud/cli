@@ -6,25 +6,32 @@ for common security mistakes.
 
 ## Install
 
-Once a release is published:
+Once the first release is published:
 
 ```sh
 npx zarpa --help            # npm: the binary for linux x64/arm64, macOS x64/arm64 or windows x64
-```
-
-Or download the archive for your platform from the release. Check it
-against `SHA256SUMS` (`sha256sum -c SHA256SUMS --ignore-missing`), then put
-`zarpa` on your `PATH`. You can also build from this repository:
-
-```sh
-cargo install --path .
+npm install -g zarpa        # or keep it installed
 ```
 
 The npm package `zarpa` is a small launcher. Its optional dependencies
 are one package per platform (`@zarpa/cli-<os>-<cpu>`), and npm installs
 only the one that matches the machine. The binary ships inside that
 package: nothing runs at install time and nothing is downloaded when the
-command runs.
+command runs. Node 18 or later.
+
+Without npm, download the archive for your platform from the GitHub
+release and check it before use:
+
+```sh
+minisign -Vm SHA256SUMS -P <the Zarpa public key from the release notes>
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+Then put `zarpa` on your `PATH`. You can also build from this repository:
+
+```sh
+cargo install --path .
+```
 
 ## Authentication
 

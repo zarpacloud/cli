@@ -1,0 +1,14 @@
+{
+  "name": "zarpa",
+  "version": "0.0.0-set-by-npm-pack",
+  "description": "Command-line tool for Zarpa, the Appwrite-compatible backend and hosting platform: link any app folder, deploy sites and functions, manage variables, videos and backups, and connect coding agents (npx zarpa).",
+  "keywords": ["zarpa", "cli", "deploy", "hosting", "backend", "appwrite", "mcp", "agents"],
+  "homepage": "https://github.com/zarpacloud/cli#readme",
+  "bugs": "https://github.com/zarpacloud/cli/issues",
+  "license": "MIT",
+  "repository": "github:zarpacloud/cli",
+  "bin": { "zarpa": "bin/zarpa.js" },
+  "files": ["bin/"],
+  "engines": { "node": ">=18" },
+  "publishConfig": { "access": "public" }
+}
