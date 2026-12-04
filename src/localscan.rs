@@ -177,8 +177,8 @@ pub struct BytesSummary {
     pub files: usize,
     /// Every file, as stored.
     pub total: u64,
-    /// What they weigh on the wire: text compressed (gzip, as the engine
-    /// serves it), everything else as it is.
+    /// What they weigh with text gzipped (what a compressing server
+    /// sends), everything else as it is.
     pub compressed: u64,
     /// The largest files, largest first.
     pub top: Vec<(String, u64)>,
@@ -344,13 +344,13 @@ pub fn traffic_findings(root: &str, s: &BytesSummary) -> Vec<TrafficFinding> {
     out
 }
 
-/// The summary as `deploy` prints it: total, on the wire, the largest
+/// The summary as `deploy` prints it: total, gzipped, the largest
 /// files, then one line per finding. Paths are escaped.
 pub fn render_summary(what: &str, s: &BytesSummary, out: &mut dyn std::io::Write) -> std::io::Result<()> {
     use crate::usage::bytes;
     writeln!(
         out,
-        "{what}: {} file(s), {} ({} compressed on the wire)",
+        "{what}: {} file(s), {} ({} gzipped)",
         s.files,
         bytes(s.total as i64),
         bytes(s.compressed as i64)

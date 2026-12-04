@@ -236,7 +236,7 @@ for a resource that stopped, what to do (with its fix id). Commands that talk
 to the engine print one line when something is at 80 % or more, at most once
 every 10 minutes and only from a cached check (silent when the engine cannot
 be reached); `ZARPA_NO_USAGE_WARNING=1` turns it off. `zarpa deploy --site`
-prints what the site's files weigh (in all and compressed), the five largest,
+prints what the site's files weigh (in all and gzipped), the five largest,
 and images over 500 KB, video files and source maps to fix.
 
 ### Which project a folder acts on
