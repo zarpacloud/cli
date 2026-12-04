@@ -483,6 +483,12 @@ The `id` is stable (for example `project_not_linked`, `variables_missing`,
 `relogin`, `edit_file`, `set_variable` or use the `console`. Ids the engine
 also returns mean the same thing there.
 
+An engine's fix is shown only in parts that are safe to act on: a link
+only on the engine's own origin (or the console you name in
+`ZARPA_CONSOLE_URL`), https except on this machine; a file only as a
+relative path inside the project; a command only when it is a plain
+`zarpa` command.
+
 ## Exit codes
 
 | Code | Meaning |

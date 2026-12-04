@@ -156,8 +156,7 @@ impl ApiError {
         } else {
             message
         };
-        let engine = url_host(&url);
-        let fix = body.get("fix").and_then(|f| sanitize_fix(f, engine.as_deref()));
+        let fix = body.get("fix").and_then(|f| sanitize_fix(f, &fix_origins(&url)));
         ApiError { status: status.as_u16(), kind, message, fix }
     }
 
@@ -183,6 +182,20 @@ fn url_host(u: &reqwest::Url) -> Option<String> {
     u.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase())
 }
 
+/// `ZARPA_CONSOLE_URL`: the console the person trusts for fix links, when
+/// it is not on the engine's own origin.
+pub const CONSOLE_URL_ENV: &str = "ZARPA_CONSOLE_URL";
+
+/// Origins a fix URL may point at: the engine that answered and the
+/// console named in `ZARPA_CONSOLE_URL`.
+fn fix_origins(answered: &reqwest::Url) -> Vec<String> {
+    let mut out = vec![answered.origin().ascii_serialization()];
+    if let Some(c) = std::env::var(CONSOLE_URL_ENV).ok().and_then(|c| reqwest::Url::parse(c.trim()).ok()) {
+        out.push(c.origin().ascii_serialization());
+    }
+    out
+}
+
 /// Fix kinds the engine publishes.
 const FIX_KINDS: [&str; 8] =
     ["run", "edit_file", "set_variable", "wait_approval", "console", "upgrade_plan", "retry_after", "relogin"];
@@ -201,23 +214,12 @@ fn loopback(host: &str) -> bool {
     host == "localhost" || host.ends_with(".localhost") || host == "::1" || host.starts_with("127.")
 }
 
-/// The last two labels of a host (`zarpa.run` for `console.zarpa.run`);
-/// an IP address is itself.
-fn registrable(host: &str) -> String {
-    let h = host.trim_end_matches('.');
-    if h.parse::<std::net::IpAddr>().is_ok() {
-        return h.to_string();
-    }
-    let labels: Vec<&str> = h.split('.').collect();
-    labels[labels.len().saturating_sub(2)..].join(".")
-}
-
 /// A fix the engine sent, reduced to what is safe to show (a fix is data
 /// from a server, and agents act on it):
 /// - `id` snake_case, `kind` a published kind, `summary` text; else no fix;
-/// - `url` only https (plain http only when both it and the engine are on
-///   this machine), no user info, on the engine's own site (same last two
-///   labels as `engine`, the host that answered);
+/// - `url` only https (plain http only on this machine), no user info, and
+///   an exact origin of `allowed` (the engine that answered, the console the
+///   person named);
 /// - `file` only a relative path inside the project (no `..`, no root, no
 ///   drive, no `~`);
 /// - `command` only a plain `zarpa` / `npx zarpa` command, never shell syntax;
@@ -225,7 +227,7 @@ fn registrable(host: &str) -> String {
 ///   at most a day.
 ///
 /// Anything else is dropped (the fix keeps its summary).
-pub fn sanitize_fix(fix: &Value, engine: Option<&str>) -> Option<Value> {
+pub fn sanitize_fix(fix: &Value, allowed: &[String]) -> Option<Value> {
     let f = fix.as_object()?;
     let text = |k: &str| f.get(k).and_then(Value::as_str);
     let id = text("id").filter(|s| FIX_ID_RE.is_match(s))?;
@@ -243,7 +245,7 @@ pub fn sanitize_fix(fix: &Value, engine: Option<&str>) -> Option<Value> {
     {
         out.insert("file".into(), Value::from(p));
     }
-    if let Some(u) = text("url").filter(|u| fix_url_ok(u, engine)) {
+    if let Some(u) = text("url").filter(|u| fix_url_ok(u, allowed)) {
         out.insert("url".into(), Value::from(u));
     }
     if let Some(names) = f.get("names").and_then(Value::as_array) {
@@ -267,18 +269,19 @@ pub fn sanitize_fix(fix: &Value, engine: Option<&str>) -> Option<Value> {
     Some(Value::Object(out))
 }
 
-fn fix_url_ok(raw: &str, engine: Option<&str>) -> bool {
-    let (Some(engine), Ok(u)) = (engine, reqwest::Url::parse(raw)) else { return false };
+fn fix_url_ok(raw: &str, allowed: &[String]) -> bool {
+    let Ok(u) = reqwest::Url::parse(raw) else { return false };
     let Some(host) = url_host(&u) else { return false };
     if !u.username().is_empty() || u.password().is_some() || raw.len() > 2048 {
         return false;
     }
     let scheme_ok = match u.scheme() {
         "https" => true,
-        "http" => loopback(&host) && loopback(engine),
+        "http" => loopback(&host),
         _ => false,
     };
-    scheme_ok && registrable(&host) == registrable(engine)
+    let origin = u.origin().ascii_serialization();
+    scheme_ok && allowed.contains(&origin)
 }
 
 /// The blocking HTTP client every engine call goes through.

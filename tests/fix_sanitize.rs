@@ -15,23 +15,29 @@ fn fix(extra: Value) -> Value {
 }
 
 #[test]
-fn urls_are_https_on_the_engine_site_only() {
-    let ok = |u: &str, engine: &str| sanitize_fix(&fix(json!({"url": u})), Some(engine)).unwrap().get("url").is_some();
-    assert!(ok("https://console.zarpa.run/o/p/sites", "api.zarpa.run"));
-    assert!(ok("https://api.zarpa.run/x", "api.zarpa.run"));
-    assert!(ok("http://localhost:5173/console", "localhost"));
-    assert!(!ok("javascript:alert(1)", "api.zarpa.run"));
-    assert!(!ok("http://console.zarpa.run/x", "api.zarpa.run"), "plain http off this machine");
-    assert!(!ok("https://evil.example/phish", "api.zarpa.run"));
-    assert!(!ok("https://zarpa.run.evil.example/x", "api.zarpa.run"));
-    assert!(!ok("https://user@console.zarpa.run/x", "api.zarpa.run"), "no userinfo");
-    // Without a known engine, no URL is shown.
-    assert!(sanitize_fix(&fix(json!({"url": "https://console.zarpa.run/"})), None).unwrap().get("url").is_none());
+fn urls_are_kept_only_on_the_exact_engine_or_console_origin() {
+    let allowed = ["https://api.zarpa.run".to_string(), "https://console.zarpa.run".to_string()];
+    let ok = |u: &str, allowed: &[String]| sanitize_fix(&fix(json!({"url": u})), allowed).unwrap().get("url").is_some();
+    assert!(ok("https://console.zarpa.run/o/p/sites", &allowed));
+    assert!(ok("https://api.zarpa.run/x", &allowed));
+    assert!(ok("http://localhost:5173/console", &["http://localhost:5173".to_string()]));
+    // Same last two labels is not enough: only the exact origins.
+    assert!(!ok("https://billing.zarpa.run/x", &allowed));
+    assert!(!ok("https://console.zarpa.run:8443/x", &allowed));
+    assert!(!ok("http://console.zarpa.run/x", &allowed), "another scheme is another origin");
+    assert!(!ok("javascript:alert(1)", &allowed));
+    assert!(!ok("https://evil.example/phish", &allowed));
+    assert!(!ok("https://user@console.zarpa.run/x", &allowed), "no userinfo");
+    assert!(!ok("http://evil.example/x", &["http://evil.example".to_string()]), "plain http only on this machine");
+    // Without a known origin, no URL is shown.
+    assert!(!ok("https://console.zarpa.run/", &[]));
 }
 
 #[test]
 fn files_are_relative_paths_inside_the_project() {
-    let ok = |p: &str| sanitize_fix(&fix(json!({"file": p})), Some("api.zarpa.run")).unwrap().get("file").is_some();
+    let ok = |p: &str| {
+        sanitize_fix(&fix(json!({"file": p})), &["https://api.zarpa.run".to_string()]).unwrap().get("file").is_some()
+    };
     assert!(ok("next.config.ts"));
     assert!(ok("apps/web/next.config.mjs"));
     for bad in ["../x", "/etc/passwd", "a/../../b", "C:\\x", "\\\\server\\x", "a\nb", "~/.bashrc", ""] {
@@ -41,8 +47,12 @@ fn files_are_relative_paths_inside_the_project() {
 
 #[test]
 fn commands_are_shown_only_when_they_are_plain_zarpa_commands() {
-    let ok =
-        |c: &str| sanitize_fix(&fix(json!({"command": c})), Some("api.zarpa.run")).unwrap().get("command").is_some();
+    let ok = |c: &str| {
+        sanitize_fix(&fix(json!({"command": c})), &["https://api.zarpa.run".to_string()])
+            .unwrap()
+            .get("command")
+            .is_some()
+    };
     assert!(ok("zarpa env set STRIPE_KEY"));
     assert!(ok("npx zarpa login --scopes read,deploy"));
     assert!(ok("zarpa link --yes"));
@@ -63,12 +73,12 @@ fn commands_are_shown_only_when_they_are_plain_zarpa_commands() {
 
 #[test]
 fn a_fix_with_a_bad_id_or_kind_is_dropped() {
-    assert!(sanitize_fix(&json!({"id": "Bad Id", "kind": "run", "summary": "x"}), None).is_none());
-    assert!(sanitize_fix(&json!({"id": "x", "kind": "shell", "summary": "x"}), None).is_none());
-    assert!(sanitize_fix(&json!({"id": "x", "kind": "run"}), None).is_none());
+    assert!(sanitize_fix(&json!({"id": "Bad Id", "kind": "run", "summary": "x"}), &[]).is_none());
+    assert!(sanitize_fix(&json!({"id": "x", "kind": "shell", "summary": "x"}), &[]).is_none());
+    assert!(sanitize_fix(&json!({"id": "x", "kind": "run"}), &[]).is_none());
     let names = sanitize_fix(
         &json!({"id": "x", "kind": "set_variable", "summary": "s", "names": ["OK_NAME", "bad name;rm"]}),
-        None,
+        &[],
     )
     .unwrap();
     assert_eq!(names["names"], json!(["OK_NAME"]));
