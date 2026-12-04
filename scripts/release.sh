@@ -133,9 +133,15 @@ done
 (cd "$out" && sha256 "${archives[@]}" >SHA256SUMS)
 if [ -n "${ZARPA_MINISIGN_KEY:-}" ]; then
   command -v minisign >/dev/null || { echo "release: ZARPA_MINISIGN_KEY is set but minisign is not installed" >&2; exit 1; }
+  # The public key people verify with is pinned in the repository (and on
+  # the website), never shipped with the release: it must exist first.
+  [ -f minisign.pub ] || { echo "release: commit the release public key as minisign.pub before signing" >&2; exit 1; }
   # minisign asks for the key's password on the terminal; it is never an argument.
   minisign -S -s "$ZARPA_MINISIGN_KEY" -m "$out/SHA256SUMS" -x "$out/SHA256SUMS.minisig" \
     -t "zarpa $version SHA256SUMS"
+  # The signature must verify with the pinned key (the right secret key was used).
+  minisign -Vm "$out/SHA256SUMS" -x "$out/SHA256SUMS.minisig" -p minisign.pub >/dev/null \
+    || { echo "release: SHA256SUMS.minisig does not verify with minisign.pub" >&2; exit 1; }
 fi
 rm -rf "$out/npm"
 scripts/npm-pack.sh "$out/npm" "${pairs[@]}" >/dev/null
@@ -155,6 +161,9 @@ fi
 echo
 echo "release: $version built in $out (nothing was published)"
 cat "$out/SHA256SUMS"
+if [ ! -f minisign.pub ]; then
+  echo "The release public key is not pinned yet: commit it as minisign.pub (and publish it on the website)."
+fi
 if [ ! -f "$out/SHA256SUMS.minisig" ]; then
   echo "Sign the checksums before the GitHub release (the owner's key):"
   echo "  minisign -S -s <secret key file> -m $out/SHA256SUMS -x $out/SHA256SUMS.minisig -t \"zarpa $version SHA256SUMS\""

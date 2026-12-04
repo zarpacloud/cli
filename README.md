@@ -20,10 +20,12 @@ package: nothing runs at install time and nothing is downloaded when the
 command runs. Node 18 or later.
 
 Without npm, download the archive for your platform from the GitHub
-release and check it before use:
+release and check it before use, with the public key kept in this
+repository (`minisign.pub`) and on the Zarpa website, never one taken from
+the release itself:
 
 ```sh
-minisign -Vm SHA256SUMS -P <the Zarpa public key from the release notes>
+minisign -Vm SHA256SUMS -p minisign.pub
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
@@ -447,10 +449,14 @@ Zed and Gemini CLI when their folder exists; `--all` writes for all six.
   your `zarpa login`.
 - Nothing outside the folder is written, and nothing through a symbolic
   link (one anywhere on a target's path stops the whole install).
-- A changed file you own gets a copy first (`<file>.zarpa-backup`).
+- A changed file you own gets a copy first, in `.zarpa/backups/<path>`
+  (git ignores that folder, so a backup of a config holding another
+  server's key is never committed). A rewritten file keeps its permissions;
+  an MCP config it creates is readable only by you.
   `AGENTS.md` and `GEMINI.md` change only between `<!-- zarpa:start -->` and
   `<!-- zarpa:end -->`. A config that already has a `zarpa` server, or that
-  is not plain JSON (comments), is left as it is.
+  is not plain JSON (comments), is left as it is; a `zarpa` server that
+  runs something else is reported, with both commands.
 - Running it again changes nothing. The skills are the ones built into this
   CLI, so they match the commands it has.
 
