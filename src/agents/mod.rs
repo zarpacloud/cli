@@ -431,6 +431,35 @@ fn backup_of(c: &Change) -> Option<&PathBuf> {
     }
 }
 
+/// One safe write: relative path, bytes, mode of a new file.
+type WriteFn<'a> = dyn Fn(&Path, &[u8], u32) -> Result<(), String> + 'a;
+
+/// Makes `.zarpa/backups` ready before the first backup: the folder is
+/// 0700 (backups may hold other servers' keys) and its `.gitignore` is
+/// exactly `*`; one a repository shipped with anything else is rewritten.
+fn prepare_backup_dir(dir: &Path, write: &WriteFn<'_>) -> Result<(), String> {
+    let folder = Path::new(BACKUP_DIR);
+    if let Some(link) = symlink_on_path(dir, folder) {
+        return Err(format!("{} is a symbolic link: zarpa never writes through links", link.display()));
+    }
+    let abs = dir.join(folder);
+    std::fs::create_dir_all(&abs).map_err(|e| format!("cannot create {}: {e}", abs.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&abs, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("cannot make {} private: {e}", abs.display()))?;
+    }
+    let ignore = folder.join(".gitignore");
+    let ok = std::fs::symlink_metadata(dir.join(&ignore)).is_ok_and(|m| m.file_type().is_file())
+        && std::fs::read(dir.join(&ignore)).is_ok_and(|b| b == b"*\n");
+    if !ok {
+        // A link planted there is replaced by the safe writer, never followed.
+        write(&ignore, b"*\n", 0o644)?;
+    }
+    Ok(())
+}
+
 /// Writes the plan: backups first (under `.zarpa/backups/`, which ignores
 /// itself for git), then each file through
 /// [`crate::fixes::write_replace_bytes`] (never through a link; the mode of
@@ -448,10 +477,7 @@ pub fn apply(dir: &Path, plan: &Plan) -> Result<Vec<PathBuf>, String> {
     for c in plan.writes() {
         if let Some(b) = backup_of(c) {
             if backups.is_empty() {
-                let ignore = Path::new(BACKUP_DIR).join(".gitignore");
-                if std::fs::symlink_metadata(dir.join(&ignore)).is_err() {
-                    write(&ignore, b"*\n", 0o644)?;
-                }
+                prepare_backup_dir(dir, &write)?;
             }
             let target = dir.join(&c.path);
             let old = std::fs::read(&target).map_err(|e| format!("cannot back up {}: {e}", c.path.display()))?;
