@@ -23,7 +23,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 - Code is uploaded without `.git`, `node_modules`, `.env*` and other secret files; a key in any uploaded file blocks the upload. Remove it and revoke it; never bypass the scan.
 - Next.js with a server needs `output: 'standalone'`; SvelteKit needs `@sveltejs/adapter-node`; any Node server must listen on `process.env.PORT`.
 - `NODE_OPTIONS` is a site variable only as a public `--max-old-space-size=<MB>` (256 to 4096); functions cannot set it.
-- Deletes, new custom domains and sensitive function scopes made with an agent token wait for an owner or admin: report the approval id and continue with other work.
+- Deletes, new custom domains and sensitive function scopes, and restores, made with an agent token wait for an owner or admin: report the approval id and continue with other work.
 - Prefer `--preview` for risky changes; `npx zarpa site rollback` undoes a bad release instantly.
 - Never pass `--yes` on behalf of a person for anything destructive.
 
@@ -38,6 +38,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 - `references/approvals.md`: what waits for a person and how to continue
 - `references/doctor.md`: findings and fixes
 - `references/errors.md`: every fix id
+- `references/restore.md`: snapshots, restore, undo
 - `references/limits-and-plans.md`: limits and the errors at a limit
 - `references/traffic.md`: keeping traffic low, the month's usage, what stops at a limit
 - `references/agents.md`: the MCP server, tools and client setup

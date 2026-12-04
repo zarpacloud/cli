@@ -10,6 +10,7 @@ Plans set limits per organization or project. Read the current values in the con
 - Realtime: open connections per project, messages per month; rooms: members per room, message size, frames per second, state size.
 - Mail: recipients per hour.
 - Video: on or off, number of videos, source size and duration, highest resolution, encode minutes per month.
+- Snapshots: Free 1 day, Pro 7, Team 14, Dedicated 30; restores are from snapshots.
 
 ## At a limit
 

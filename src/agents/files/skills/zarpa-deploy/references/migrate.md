@@ -16,6 +16,24 @@ npx zarpa import appwrite --endpoint https://cloud.appwrite.io/v1 --project <app
 - Not copied: sessions (people sign in again), keys, platforms, OAuth2 and mail provider settings.
 - `--dry-run` reports what would be copied. `--resume` continues a stopped import without duplicates (state in `.zarpa/import.json`: ids and counts only). The target is the folder's linked project (`--target-project` to choose).
 
+## From Supabase
+
+```sh
+npx zarpa import supabase --dry-run
+npx zarpa import supabase [--only users,tables] [--ca supabase-ca.pem] [--yes]
+```
+
+Through a database URL (from `SUPABASE_DB_URL`, a hidden prompt or stdin; used read-only): users with their bcrypt hashes, and the tables of `public` as collections with their rows. RLS policies become a checklist of permissions to set ([permissions](permissions.md)); they are not translated automatically. Edge functions, SQL functions and realtime channels are rewritten by hand.
+
+## From Firebase
+
+```sh
+firebase auth:export users.json --format=json
+npx zarpa import firebase --users users.json [--rules firestore.rules] [--yes]
+```
+
+Users with their password hashes (the hash signer key from `FIREBASE_HASH_KEY`, a hidden prompt or stdin; `--salt-separator`, `--rounds`, `--mem-cost` when the project's hash parameters differ). Firestore rules become a checklist. Firestore data, Storage and Cloud Functions are moved by hand.
+
 ## Code changes to expect
 
 - Supabase or Firebase client calls become Appwrite SDK calls (`Databases`, `Account`, `Storage`, `Functions`).

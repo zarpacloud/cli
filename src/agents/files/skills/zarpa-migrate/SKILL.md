@@ -13,6 +13,8 @@ Zarpa answers the Appwrite REST API, so Appwrite apps move by changing the endpo
 2. Link the folder to a Zarpa project (`zarpa-deploy` skill).
 3. Import (each command has `--dry-run`; run it first and show the report):
    - Appwrite: `npx zarpa import appwrite --endpoint <url> --project <id>`. The person provides the Appwrite key through `APPWRITE_API_KEY` or the hidden prompt.
+   - Supabase: `npx zarpa import supabase` (database URL from `SUPABASE_DB_URL` or the hidden prompt, used read-only).
+   - Firebase: `npx zarpa import firebase --users users.json` after `firebase auth:export users.json --format=json`.
 4. Code: swap the endpoint and project id; server code gets a new `zk_` key with only the scopes it needs; browsers get a `zpk_` key if the project requires one.
 5. Permissions: translate RLS policies or security rules into collection and document permissions (checklists come from the import), then `npx zarpa doctor`.
 6. Deploy, test sign-in (sessions are not copied: people sign in again) and switch traffic.

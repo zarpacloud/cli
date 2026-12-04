@@ -42,7 +42,7 @@ Two bearer links; whoever holds one reads that file.
 
 ## Deleting
 
-Deleting a bucket with an agent token waits for a person's approval ([approvals](approvals.md)).
+Deleting a bucket with an agent token waits for a person's approval ([approvals](approvals.md)). Objects of a bucket deleted through an approval are kept 7 days, so a restore in that window brings them back.
 
 ## Events
 
