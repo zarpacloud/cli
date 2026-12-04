@@ -348,7 +348,7 @@ fn backups_go_to_an_ignored_folder_and_are_named() {
     assert!(!all.iter().any(|n| n.ends_with(".zarpa-backup")), "{all:?}");
     assert_eq!(std::fs::read_to_string(dir.path().join(".zarpa/backups/.gitignore")).unwrap(), "*\n");
     assert_eq!(std::fs::read_to_string(dir.path().join(".zarpa/backups/AGENTS.md")).unwrap(), "# Mine\n");
-    assert!(out.contains(".zarpa/backups"), "{out}");
+    assert!(out.contains("backup(s) of the files changed are in .zarpa/backups/"), "{out}");
     // A second change never replaces the first backup.
     std::fs::write(dir.path().join("AGENTS.md"), "# Mine, again\n").unwrap();
     assert_eq!(install(&args(dir.path(), &[Client::Codex]), "").0, exit::OK);

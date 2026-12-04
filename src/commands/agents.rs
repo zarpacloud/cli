@@ -126,12 +126,17 @@ fn install(
         writeln!(out, "{}", json!({"files": files, "run": plan.commands, "written": true})).map_err(io)?;
         return Ok(exit::OK);
     }
-    writeln!(
-        out,
-        "wrote {writes} file(s){}",
-        if backups.is_empty() { String::new() } else { format!(", {} backup(s)", backups.len()) }
-    )
-    .map_err(io)?;
+    writeln!(out, "wrote {writes} file(s)").map_err(io)?;
+    if !backups.is_empty() {
+        // Named so the person knows where the old copies are (git ignores them).
+        writeln!(
+            out,
+            "{} backup(s) of the files changed are in {}/ (git ignores that folder; delete it when you are happy)",
+            backups.len(),
+            crate::agents::BACKUP_DIR
+        )
+        .map_err(io)?;
+    }
     print_commands(&plan.commands, out)?;
     Ok(exit::OK)
 }
