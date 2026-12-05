@@ -97,11 +97,14 @@ pub struct ApiError {
     /// The engine's machine-readable fix (`{id, kind, summary, command?,
     /// file?, names?, url?, approvalId?, retryAfter?}`), when it sent one.
     pub fix: Option<Value>,
+    /// The plan limit a `403 project_limit_exceeded` names (`{key, scope,
+    /// unit, used, cap, reason, resetsAt?}`), when the engine sent one.
+    pub limit: Option<Value>,
 }
 
 impl ApiError {
     pub fn local(kind: &str, message: impl Into<String>) -> ApiError {
-        ApiError { status: 0, kind: kind.into(), message: message.into(), fix: None }
+        ApiError { status: 0, kind: kind.into(), message: message.into(), fix: None, limit: None }
     }
 
     /// The `Fix:` line for a person, from the engine's fix.
@@ -157,7 +160,8 @@ impl ApiError {
             message
         };
         let fix = body.get("fix").and_then(|f| sanitize_fix(f, &fix_origins(&url)));
-        ApiError { status: status.as_u16(), kind, message, fix }
+        let limit = body.get("limit").filter(|l| l.is_object()).cloned();
+        ApiError { status: status.as_u16(), kind, message, fix, limit }
     }
 
     /// A `409 *_already_exists`: the resource is there from an earlier run.
