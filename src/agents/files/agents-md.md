@@ -16,7 +16,7 @@ Rules:
 1. Secret keys (`zk_`) stay on servers. Browsers use user sessions and the publishable key (`zpk_`). Never put a secret in `NEXT_PUBLIC_*`, `VITE_*` or `PUBLIC_*`.
 2. Never ask for a secret in chat, pass one as an argument or print one.
 3. No write permissions for `any` or `guests`; `read("any")` only for public data; tenant data uses team permissions.
-4. Deletes, custom domains, sensitive function scopes and user credential changes wait for an owner's approval: report the approval id, do not retry.
+4. Deletes (a live custom domain's removal too), new web platforms, sensitive function scopes and user credential changes wait for an owner's approval: report the approval id, do not retry.
 5. On an error, follow its fix (`Fix:` line or the `fix` object) before trying anything else.
 
 More: the `zarpa`, `zarpa-deploy` and `zarpa-migrate` skills, and the MCP server (`npx zarpa mcp`).

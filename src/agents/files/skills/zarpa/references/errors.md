@@ -143,6 +143,22 @@ Kind `run`. The folder holds several apps: name the app folder with `--root`.
 
 Kind `edit_file`. No app was found: add a `package.json` or an `index.html`, or name the folder with `--root`.
 
+## choose_site
+
+Kind `run`. The project has several sites: name the one the domain is for with `--site <id>`.
+
+## site_missing
+
+Kind `run`. The project has no site yet: deploy one with `npx zarpa deploy --site`, then connect the domain.
+
+## domain_check_name
+
+Kind `run`. Use a domain you own (`app.example.com`): not an IP address, a wildcard, a bare suffix or a Zarpa address.
+
+## domain_list
+
+Kind `run`. The domain is not connected to this project, or is already connected (here, or to a project that verified it first): see `npx zarpa domains list`.
+
 ## schema_destructive_change
 
 Kind `run`. The change removes data or changes a type. Review it with `npx zarpa schema diff`, then `npx zarpa schema prune` (which asks for approval); for a type change add a new attribute and backfill.

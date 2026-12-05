@@ -15,6 +15,7 @@ An owner or admin of the organization (a person, never a token) approves or reje
 | `project.delete` | deleting a project |
 | `database.delete`, `collection.delete`, `attribute.delete`, `bucket.delete` | schema deletes (also each removal of `zarpa schema prune`) |
 | `function.delete`, `site.delete` | deleting a function or a site |
+| `domain.delete` | removing a verified custom domain (adding or verifying one never waits) |
 | `platform.add` | a new web domain or app platform (not the project's own site hosts or `localhost`: those need no platform or are added at once) |
 | `user.update` | changing a user's password, email, phone or status |
 | `user.token` | creating a login token for a user (the person sees the secret, the agent never) |
@@ -32,5 +33,5 @@ Agent tokens can never decide approvals, manage members, invitations or agent to
 3. Check the result later: the MCP `approvals` tool, or the console. A pending approval ends `failed` if the project is deleted, the token revoked, or the requesting member loses the role or project.
 4. An agent's upload to a function with sensitive scopes is built but not activated until a person approves the activation.
 
-`npx zarpa deploy` prints each waiting approval (a custom domain, a sensitive function scope) and goes on with the rest.
+`npx zarpa deploy` prints each waiting approval (a new web platform, a sensitive function scope) and goes on with the rest.
 The error's `fix` has `kind: "wait_approval"` and the `approvalId` ([errors](errors.md#approval_required)).

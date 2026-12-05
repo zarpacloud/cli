@@ -62,4 +62,4 @@ Combine flags; they run in that order. A change that needs a removal or a type c
 ## Rooms and platforms
 
 - `rooms[]`: `id` (exact, or a prefix ending in `*`), `permissions` (only `read("role")` and `update("role")`), `maxMembers`, `graceSeconds` (0–120), `stateWriters` (`members` or `server`). Applied by `deploy --schema`, never deleted. See [rooms](rooms.md).
-- `platforms[]`: `type` `web` | `flutter-web` | `android` | `ios` | `other`, `hostname` (exact or `*.domain`) or `key` (package or bundle id). For custom domains and mobile apps; an agent's addition waits for approval.
+- `platforms[]`: `type` `web` | `flutter-web` | `android` | `ios` | `other`, `hostname` (exact or `*.domain`) or `key` (package or bundle id). For browser code on other hosts (a [custom domain](sites.md#custom-domains) too: connecting one adds no platform) and for mobile apps; an agent's addition waits for approval.

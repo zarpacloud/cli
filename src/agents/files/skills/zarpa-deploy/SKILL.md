@@ -16,6 +16,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 5. On failure, read the `Fix:` line or the `fix` object and do what its `kind` says; see `references/errors.md`. Do not guess when there is no fix: read the build log tail it printed.
 6. `npx zarpa doctor --json` and report findings.
 7. Before a launch or after a deploy that prints large images, video files or a warning line: `npx zarpa usage` and `references/traffic.md`. A `403 project_limit_exceeded` with `limit` or a paused site is a plan limit: tell the person the renewal date and that the owner can upgrade; never retry in a loop.
+8. Own domain: `npx zarpa domains add <domain> --json`, give the person the DNS records it prints, then `npx zarpa domains verify <domain>` once they are set (exit 1 until verified). See `references/sites.md`.
 
 ## Rules
 
@@ -23,7 +24,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 - Code is uploaded without `.git`, `node_modules`, `.env*` and other secret files; a key in any uploaded file blocks the upload. Remove it and revoke it; never bypass the scan.
 - Next.js with a server needs `output: 'standalone'`; SvelteKit needs `@sveltejs/adapter-node`; any Node server must listen on `process.env.PORT`.
 - `NODE_OPTIONS` is a site variable only as a public `--max-old-space-size=<MB>` (256 to 4096); functions cannot set it.
-- Deletes, new custom domains and sensitive function scopes, and restores, made with an agent token wait for an owner or admin: report the approval id and continue with other work.
+- Deletes (removing a verified custom domain too), new web platforms and sensitive function scopes, and restores, made with an agent token wait for an owner or admin: report the approval id and continue with other work.
 - Prefer `--preview` for risky changes; `npx zarpa site rollback` undoes a bad release instantly.
 - Never pass `--yes` on behalf of a person for anything destructive.
 
@@ -31,7 +32,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 
 - `references/quickstart.md`: the shortest path and the agent rules
 - `references/deploy.md`: login, link, deploy, previews, rollback, downloads, schema changes, CI, exit codes
-- `references/sites.md`: static vs server apps, frameworks, start commands, build memory, limits
+- `references/sites.md`: static vs server apps, frameworks, start commands, build memory, custom domains, limits
 - `references/functions.md`: function deploys, scopes, events, cron
 - `references/variables-and-secrets.md`: declaring variables, setting secrets safely, build vs runtime
 - `references/zarpa-json.md`: the manifest

@@ -40,5 +40,5 @@ cd blog && npm run dev
 1. Never ask for a secret in chat, never pass one as an argument, never print one. The person types it in `npx zarpa env set` or in the console.
 2. Secret keys (`zk_`) live on servers only. Browsers and mobile apps use a publishable key (`zpk_`) and user sessions. See [keys](keys.md).
 3. Never grant `read("any")` on data that is not meant to be public, and never write permissions for `any`/`guests`. See [permissions](permissions.md).
-4. Deletes, new web domains, sensitive function scopes and user credential changes made with an agent token wait for a person's approval. Report the approval and continue. See [approvals](approvals.md).
+4. Deletes, new web platforms, sensitive function scopes and user credential changes made with an agent token wait for a person's approval. Report the approval and continue. See [approvals](approvals.md).
 5. When a command or API call fails, read its `fix` (id, kind, command) and do that. See [errors](errors.md).

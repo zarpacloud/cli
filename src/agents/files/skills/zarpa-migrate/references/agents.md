@@ -29,7 +29,7 @@ One tool per area, each with an `op` argument; `op=help` returns the argument sh
 | `files` | buckets and files: small inline uploads, signed links |
 | `mail` | mail providers, connection test, send, status |
 | `fn` | functions: deploy inline code, build status, run, logs, variables (write-only), delete |
-| `site` | sites and apps: deploy inline files, status with URLs, roll back, list, delete |
+| `site` | sites and apps: deploy inline files, status with URLs, roll back, list, delete; custom domains (`domains`, `domain.add`, `domain.verify`, `domain.remove`) |
 | `rt` | realtime limits and usage, room rules |
 | `doctor` | security findings |
 | `usage` | the organization's monthly usage (`op=now`), top consumers, traffic tips from the doctor |
@@ -37,7 +37,7 @@ One tool per area, each with an `op` argument; `op=help` returns the argument sh
 
 The bridge adds two local tools that read only below the folder it started in: `deploy_dir` (deploy a function from a folder, after a key scan; up to 50 files, 256 KiB) and `doctor_local` (the key scan alone).
 
-Limits: 120 calls a minute and 4 at once per token. `fn op=deploy` and `site op=deploy` need the token's `deploy` scope. No tool creates keys or members, bulk-deletes or decides approvals.
+Limits: 120 calls a minute and 4 at once per token. `fn op=deploy` and `site op=deploy` (and the `site` domain ops that change something) need the token's `deploy` scope. No tool creates keys or members, bulk-deletes or decides approvals.
 
 ## Skills and instructions
 
