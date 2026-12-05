@@ -260,6 +260,12 @@ enum Command {
         #[command(subcommand)]
         action: AgentsCommand,
     },
+    /// Custom domains: connect your own domain (mitienda.com, app.mitienda.com) to a site,
+    /// see the DNS records to create, check them, remove a domain.
+    Domains {
+        #[command(subcommand)]
+        action: DomainsCommand,
+    },
     /// Videos: create from a stored file, follow the renditions, add captions, print the
     /// player address, delete.
     Videos {
@@ -318,6 +324,65 @@ enum AgentsCommand {
         dry_run: bool,
         #[arg(long)]
         json: bool,
+    },
+}
+
+/// Flags every `zarpa domains` subcommand takes.
+#[derive(clap::Args)]
+struct DomainTarget {
+    /// Project folder.
+    #[arg(long, default_value = ".")]
+    dir: PathBuf,
+    /// Project id (overrides .zarpa/project.json).
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long, help = ENDPOINT_HELP)]
+    endpoint: Option<String>,
+    /// The engine's answer as JSON (errors as {"error": {...}}).
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum DomainsCommand {
+    /// The project's domains: status, what is missing, last DNS check.
+    List {
+        /// Only this site's domains.
+        #[arg(long)]
+        site: Option<String>,
+        #[command(flatten)]
+        target: DomainTarget,
+    },
+    /// Connect a domain to a site and print the DNS records to create.
+    Add {
+        /// The domain (app.mitienda.com; a pasted https:// address works too).
+        domain: String,
+        /// Site id (default: the project's only site).
+        #[arg(long)]
+        site: Option<String>,
+        #[command(flatten)]
+        target: DomainTarget,
+    },
+    /// Check the domain's DNS records now. Exits 1 while it is not verified.
+    Verify {
+        domain: String,
+        /// Site id (default: the site the domain is connected to).
+        #[arg(long)]
+        site: Option<String>,
+        #[command(flatten)]
+        target: DomainTarget,
+    },
+    /// Disconnect a domain from its site. A live (verified) domain asks first.
+    Remove {
+        domain: String,
+        /// Site id (default: the site the domain is connected to).
+        #[arg(long)]
+        site: Option<String>,
+        /// Remove without asking.
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        target: DomainTarget,
     },
 }
 
@@ -1115,6 +1180,33 @@ fn main() -> ExitCode {
             let args = AgentsArgs { clients, dir, yes, dry_run, json, interactive: stdin.is_terminal() && !json };
             run(&args, &mut stdin.lock(), &mut out, &mut err)
         }
+        Command::Domains { action } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::domains::{self as dcmd, DomainsAction, DomainsArgs};
+            let (action, yes, t) = match action {
+                DomainsCommand::List { site, target } => (DomainsAction::List { site }, false, target),
+                DomainsCommand::Add { domain, site, target } => {
+                    (DomainsAction::Add { host: domain, site }, false, target)
+                }
+                DomainsCommand::Verify { domain, site, target } => {
+                    (DomainsAction::Verify { host: domain, site }, false, target)
+                }
+                DomainsCommand::Remove { domain, site, yes, target } => {
+                    (DomainsAction::Remove { host: domain, site }, yes, target)
+                }
+            };
+            let stdin = std::io::stdin();
+            let args = DomainsArgs {
+                action,
+                dir: t.dir,
+                project: t.project,
+                endpoint: t.endpoint,
+                json: t.json,
+                yes,
+                interactive: stdin.is_terminal() && !t.json,
+            };
+            dcmd::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
+        }
         Command::Videos { action } => {
             use std::io::IsTerminal;
             use zarpa_cli::commands::videos::{self as vcmd, PlayerOptions, VideosAction, VideosArgs};
@@ -1212,6 +1304,12 @@ fn warns_after(c: &Command) -> Option<Option<String>> {
         },
         Command::Schema { action } => match action {
             SchemaCommand::Diff { target } | SchemaCommand::Prune { target, .. } => e(&target.endpoint),
+        },
+        Command::Domains { action } => match action {
+            DomainsCommand::List { target, .. }
+            | DomainsCommand::Add { target, .. }
+            | DomainsCommand::Verify { target, .. }
+            | DomainsCommand::Remove { target, .. } => e(&target.endpoint),
         },
         Command::Videos { action } => match action {
             VideosCommand::List { target }

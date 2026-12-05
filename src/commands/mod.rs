@@ -5,6 +5,7 @@ pub mod agents;
 pub mod db;
 pub mod deploy;
 pub mod doctor;
+pub mod domains;
 pub mod download;
 pub mod env;
 pub(crate) mod functions;

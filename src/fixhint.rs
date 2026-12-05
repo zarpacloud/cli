@@ -117,6 +117,30 @@ pub const CATALOG: &[Entry] = &[
         "No app was found here: add a package.json or an index.html, or name the folder with --root.",
         "No se encontró ninguna app aquí: añade un package.json o un index.html, o indica la carpeta con --root.",
     ),
+    e(
+        "choose_site",
+        FixKind::Run,
+        "This project has several sites: name the one the domain is for with --site.",
+        "Este proyecto tiene varios sitios: indica con --site a cuál va el dominio.",
+    ),
+    e(
+        "site_missing",
+        FixKind::Run,
+        "This project has no site yet: publish one, then connect the domain.",
+        "Este proyecto aún no tiene sitio: publica uno y luego conecta el dominio.",
+    ),
+    e(
+        "domain_check_name",
+        FixKind::Run,
+        "Use a domain you own, such as app.example.com: not an IP address, a wildcard or a Zarpa address.",
+        "Usa un dominio tuyo, como app.ejemplo.com: no una dirección IP, un comodín ni una dirección de Zarpa.",
+    ),
+    e(
+        "domain_list",
+        FixKind::Run,
+        "See the domains this project has connected.",
+        "Mira los dominios que este proyecto tiene conectados.",
+    ),
 ];
 
 /// The catalog entry of `id`.
