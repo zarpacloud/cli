@@ -447,6 +447,13 @@ record is not visible yet, the domain points somewhere else, ...). With
 `--json` it prints the domain and the exit code still says whether it is
 verified. HTTPS is set up on the first visit.
 
+The TXT record is only needed for that first verification: you may delete
+it afterwards. Zarpa keeps checking where the domain points; if it stops
+pointing to the site, the project's owners are warned, the domain is
+disconnected after a few failed checks, and it comes back by itself
+within 7 days once its DNS points to the site again (`zarpa domains list`
+shows it).
+
 `zarpa domains list` shows every domain with its site, status, what is
 missing and the last check. `zarpa domains remove <domain>` disconnects
 one; a verified domain is live, so it asks first (`--yes` for scripts,

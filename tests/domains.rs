@@ -498,3 +498,43 @@ fn engines_without_custom_domains_or_tokens_without_write_stop_early() {
     assert!(err.contains("sites.write"), "{err}");
     any.assert_calls(0);
 }
+
+#[test]
+fn domains_that_stopped_pointing_are_explained() {
+    // Verified, but a re-check found it pointing elsewhere: exit 0, a warning.
+    let server = MockServer::start();
+    engine(&server);
+    let mut drifting = domain("app.mitienda.com", "blog", "verified", "target_mismatch", false);
+    drifting["failures"] = json!(1);
+    list_domains(&server, vec![drifting.clone()]);
+    server.mock(move |when, then| {
+        when.method(PATCH).path("/v1/sites/blog/domains/app.mitienda.com/verification");
+        then.status(200).json_body(drifting.clone());
+    });
+    let w = world(&server);
+    let verify = DomainsAction::Verify { host: "app.mitienda.com".into(), site: None };
+    let (code, out, _) = w.run(&server, &w.args(verify.clone()), "");
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(out.contains("is verified but the domain points somewhere else"), "{out}");
+    assert!(out.contains("TXT record is not needed any more"), "{out}");
+    let (_, out, _) = w.run(&server, &w.args(DomainsAction::List { site: None }), "");
+    assert!(out.contains("stopped pointing to the site"), "{out}");
+
+    // Disconnected for it: exit 1, comes back by itself.
+    let server = MockServer::start();
+    engine(&server);
+    let mut dropped = domain("app.mitienda.com", "blog", "failed", "target_missing", false);
+    dropped["failures"] = json!(3);
+    dropped["droppedAt"] = json!("2026-12-04T11:00:00.000+00:00");
+    list_domains(&server, vec![dropped.clone()]);
+    server.mock(move |when, then| {
+        when.method(PATCH).path("/v1/sites/blog/domains/app.mitienda.com/verification");
+        then.status(200).json_body(dropped.clone());
+    });
+    let w = world(&server);
+    let (code, out, _) = w.run(&server, &w.args(verify), "");
+    assert_eq!(code, exit::RUNTIME, "{out}");
+    assert!(out.contains("comes back by itself once it points back"), "{out}");
+    let (_, out, _) = w.run(&server, &w.args(DomainsAction::List { site: None }), "");
+    assert!(out.contains("disconnected"), "{out}");
+}

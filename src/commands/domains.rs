@@ -263,6 +263,17 @@ fn domains(
                 return Ok(code);
             }
             let shown = term::line(&or(s(&d, "domain"), &host));
+            if drifting(&d) {
+                writeln!(
+                    out,
+                    "{shown} is verified but {}; it still serves site {} for now and is disconnected after a few more \
+                     failed checks. The TXT record is not needed any more.",
+                    explain(&d),
+                    term::line(&site)
+                )
+                .map_err(io)?;
+                return Ok(code);
+            }
             if verified {
                 writeln!(
                     out,
@@ -274,6 +285,14 @@ fn domains(
                 return Ok(code);
             }
             writeln!(out, "{shown} is {}: {}", term::line(&or(s(&d, "status"), "pending")), explain(&d)).map_err(io)?;
+            if dropped(&d) {
+                writeln!(
+                    out,
+                    "It was disconnected because it stopped pointing to the site. Zarpa checks it every hour for 7 days \
+                     and it comes back by itself once it points back; the TXT record is not needed for that."
+                )
+                .map_err(io)?;
+            }
             if needs_records(s(&d, "reason")) {
                 writeln!(out, "Records the domain needs:").map_err(io)?;
                 for line in records(&d) {
@@ -518,8 +537,14 @@ pub fn explain(d: &Value) -> String {
 /// The DETAIL column of `list`: the address once verified, else what is
 /// missing in a few words.
 fn detail(d: &Value) -> String {
+    if drifting(d) {
+        return "stopped pointing to the site: fix its DNS before it is disconnected".into();
+    }
     if s(d, "status") == "verified" {
         return s(d, "url").to_string();
+    }
+    if dropped(d) {
+        return "disconnected: stopped pointing to the site (comes back once DNS is fixed)".into();
     }
     match s(d, "reason") {
         "txt_missing" => "TXT record not found yet".into(),
@@ -534,21 +559,38 @@ fn detail(d: &Value) -> String {
     }
 }
 
+/// A verified domain that a re-check found pointing elsewhere: still
+/// served, disconnected after a few more failed checks.
+fn drifting(d: &Value) -> bool {
+    s(d, "status") == "verified"
+        && d.get("failures").and_then(Value::as_i64).unwrap_or(0) > 0
+        && !matches!(s(d, "reason"), "" | "lookup_failed")
+}
+
+/// A domain disconnected for not pointing to the site any more; Zarpa
+/// re-checks it hourly for 7 days and it comes back by itself.
+fn dropped(d: &Value) -> bool {
+    s(d, "status") == "failed" && d.get("droppedAt").is_some_and(Value::is_string)
+}
+
 /// One line saying how the domain points to the site.
 fn apex_line(d: &Value) -> String {
     let target = term::line(s(d, "target"));
     if record(d, "ALIAS").is_some() {
         format!(
             "This is a root domain: it points to {target} with an ALIAS, ANAME or flattened CNAME record (ask your DNS \
-             provider which one it offers); the TXT record proves it is yours."
+             provider which one it offers); the TXT record proves it is yours (needed only for this first check)."
         )
     } else if d.get("apex").and_then(Value::as_bool) == Some(true) {
         format!(
             "This is a root domain: it points to Zarpa with A/AAAA records (an ALIAS, ANAME or flattened CNAME to \
-             {target} works too); the TXT record proves it is yours."
+             {target} works too); the TXT record proves it is yours (needed only for this first check)."
         )
     } else {
-        format!("This is a subdomain: its CNAME points it to {target}; the TXT record proves the domain is yours.")
+        format!(
+            "This is a subdomain: its CNAME points it to {target}; the TXT record proves the domain is yours (needed only for \
+             this first check)."
+        )
     }
 }
 
