@@ -524,6 +524,9 @@ pub fn explain(d: &Value) -> String {
         "taken" => "another Zarpa account has this domain connected and its TXT record is still published; if the \
                     domain is yours, keep only your TXT record and verify again"
             .into(),
+        "claim_outdated" => "another Zarpa project connected this domain after this claim was made; remove it \
+                             (zarpa domains remove) and add it again to get a new TXT value, then publish that one"
+            .into(),
         "claimed" => {
             "another Zarpa account proved with its own TXT record that the domain is theirs and connected it; \
                       if it is still yours, publish your TXT record again and verify"
@@ -560,6 +563,7 @@ fn detail(d: &Value) -> String {
         "lookup_failed" => "DNS did not answer, retrying".into(),
         "taken" => "connected by another account (its TXT is still published)".into(),
         "claimed" => "moved to another account that proved it owns the domain".into(),
+        "claim_outdated" => "older than the current connection: remove and add it again".into(),
         "expired" => "records not found within 7 days".into(),
         "" => "waiting for DNS".into(),
         other => or(s(d, "error"), other),

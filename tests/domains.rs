@@ -370,6 +370,20 @@ fn verify_exits_zero_only_once_verified() {
     let (code, out, _) = w.run(&server, &w.args(verify), "");
     assert_eq!(code, exit::RUNTIME);
     assert!(out.contains("proved with its own TXT record that the domain is theirs"), "{out}");
+
+    // A claim older than the current connection: told to add it again.
+    let server = MockServer::start();
+    engine(&server);
+    list_domains(&server, vec![domain("app.mitienda.com", "blog", "failed", "claim_outdated", false)]);
+    server.mock(|when, then| {
+        when.method(PATCH).path("/v1/sites/blog/domains/app.mitienda.com/verification");
+        then.status(200).json_body(domain("app.mitienda.com", "blog", "failed", "claim_outdated", false));
+    });
+    let w = world(&server);
+    let verify = DomainsAction::Verify { host: "app.mitienda.com".into(), site: None };
+    let (code, out, _) = w.run(&server, &w.args(verify), "");
+    assert_eq!(code, exit::RUNTIME);
+    assert!(out.contains("add it again to get a new TXT value"), "{out}");
 }
 
 #[test]
