@@ -233,6 +233,22 @@ fn add_with_site_prints_the_records_and_the_next_step() {
     assert_eq!(code, exit::OK);
     assert!(out.contains("This is a root domain") && out.contains("A/AAAA"), "{out}");
     assert!(out.contains("203.0.113.10") && out.contains("2001:db8::10"), "{out}");
+
+    // A server that publishes no addresses asks a root domain for an ALIAS.
+    let server = MockServer::start();
+    engine(&server);
+    let mut d = domain("otra.com", "blog", "pending", "", true);
+    d["records"][1] = json!({"type": "ALIAS", "name": "otra.com", "value": "blog-k3j2ab.sites.zarpausercontent.com"});
+    d["records"].as_array_mut().unwrap().truncate(2);
+    server.mock(move |when, then| {
+        when.method(POST).path("/v1/sites/blog/domains");
+        then.status(201).json_body(d.clone());
+    });
+    let w = world(&server);
+    let (code, out, _) = w.run(&server, &w.args(add("otra.com", Some("blog"))), "");
+    assert_eq!(code, exit::OK);
+    assert!(out.contains("This is a root domain") && out.contains("ALIAS, ANAME or flattened CNAME"), "{out}");
+    assert!(out.contains("ALIAS") && !out.contains("A/AAAA"), "{out}");
 }
 
 #[test]

@@ -462,7 +462,7 @@ fn needs_records(reason: &str) -> bool {
     matches!(reason, "" | "txt_missing" | "txt_mismatch" | "target_missing" | "target_mismatch" | "expired")
 }
 
-/// The record of `kind` (`TXT`, `CNAME`) the domain asks for.
+/// The record of `kind` (`TXT`, `CNAME`, `ALIAS`) the domain asks for.
 fn record<'a>(d: &'a Value, kind: &str) -> Option<&'a Value> {
     d.get("records")?.as_array()?.iter().find(|r| s(r, "type") == kind)
 }
@@ -472,8 +472,14 @@ pub fn explain(d: &Value) -> String {
     let txt = record(d, "TXT");
     let txt_name = term::line(txt.map_or("the TXT record", |r| s(r, "name")));
     let target = term::line(s(d, "target"));
-    // A root domain points with address records, a subdomain with a CNAME.
-    let (create, fix) = if d.get("apex").and_then(Value::as_bool) == Some(true) {
+    // A root domain points with address records (or, when the server
+    // publishes none, an ALIAS/ANAME), a subdomain with a CNAME.
+    let (create, fix) = if record(d, "ALIAS").is_some() {
+        (
+            format!("create an ALIAS (or ANAME, flattened CNAME) record to {target}"),
+            format!("its ALIAS/ANAME record must point to {target}, with any other A or AAAA record removed"),
+        )
+    } else if d.get("apex").and_then(Value::as_bool) == Some(true) {
         (
             format!("create the A and AAAA records below (or an ALIAS/ANAME record to {target})"),
             format!(
@@ -531,7 +537,12 @@ fn detail(d: &Value) -> String {
 /// One line saying how the domain points to the site.
 fn apex_line(d: &Value) -> String {
     let target = term::line(s(d, "target"));
-    if d.get("apex").and_then(Value::as_bool) == Some(true) {
+    if record(d, "ALIAS").is_some() {
+        format!(
+            "This is a root domain: it points to {target} with an ALIAS, ANAME or flattened CNAME record (ask your DNS \
+             provider which one it offers); the TXT record proves it is yours."
+        )
+    } else if d.get("apex").and_then(Value::as_bool) == Some(true) {
         format!(
             "This is a root domain: it points to Zarpa with A/AAAA records (an ALIAS, ANAME or flattened CNAME to \
              {target} works too); the TXT record proves it is yours."

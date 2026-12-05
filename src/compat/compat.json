@@ -231,7 +231,7 @@
     },
     {
       "name": "sites",
-      "notes": "Static sites and apps with a server, deployments, variables, logs and rollback. Not served: templates, Git deployments and usage.",
+      "notes": "Static sites and apps with a server, deployments, variables, logs, rollback and custom domains (/v1/sites/{siteId}/domains, not Appwrite proxy rules). Not served: templates, Git deployments and usage.",
       "status": "partial"
     },
     {
