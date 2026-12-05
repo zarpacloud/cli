@@ -425,12 +425,8 @@ fn engine(what: &str, host: Option<&str>, e: &ApiError) -> Problem {
             Problem::new(exit::USAGE, &e.kind, format!("{host} cannot be connected: {}", term::line(&e.message)))
                 .fixed_by(&Fix::of("domain_check_name", None))
         }
-        "domain_already_exists" => Problem::new(
-            exit::RUNTIME,
-            &e.kind,
-            format!("{host} is already connected, to this project or to another one that verified it first"),
-        )
-        .fixed_by(&Fix::of("domain_list", Some("zarpa domains list".into()))),
+        "domain_already_exists" => Problem::new(exit::RUNTIME, &e.kind, format!("{host} is already in this project"))
+            .fixed_by(&Fix::of("domain_list", Some("zarpa domains list".into()))),
         "domain_not_found" => not_connected(&host),
         "site_not_found" => {
             Problem::new(exit::RUNTIME, &e.kind, format!("{what}: that site does not exist in this project"))
@@ -478,7 +474,10 @@ fn limit_key(e: &ApiError) -> Option<&str> {
 
 /// Whether the DNS records are what is missing.
 fn needs_records(reason: &str) -> bool {
-    matches!(reason, "" | "txt_missing" | "txt_mismatch" | "target_missing" | "target_mismatch" | "expired")
+    matches!(
+        reason,
+        "" | "txt_missing" | "txt_mismatch" | "target_missing" | "target_mismatch" | "expired" | "taken" | "claimed"
+    )
 }
 
 /// The record of `kind` (`TXT`, `CNAME`, `ALIAS`) the domain asks for.
@@ -522,7 +521,14 @@ pub fn explain(d: &Value) -> String {
         "lookup_failed" => {
             "the DNS servers did not answer; this is usually temporary, try again in a few minutes".into()
         }
-        "taken" => "another Zarpa project already verified this domain".into(),
+        "taken" => "another Zarpa account has this domain connected and its TXT record is still published; if the \
+                    domain is yours, keep only your TXT record and verify again"
+            .into(),
+        "claimed" => {
+            "another Zarpa account proved with its own TXT record that the domain is theirs and connected it; \
+                      if it is still yours, publish your TXT record again and verify"
+                .into()
+        }
         "expired" => {
             "the records did not show up within 7 days; create them, then run zarpa domains verify again".into()
         }
@@ -552,7 +558,8 @@ fn detail(d: &Value) -> String {
         "target_missing" => "does not point to Zarpa yet".into(),
         "target_mismatch" => "points somewhere else".into(),
         "lookup_failed" => "DNS did not answer, retrying".into(),
-        "taken" => "verified by another project".into(),
+        "taken" => "connected by another account (its TXT is still published)".into(),
+        "claimed" => "moved to another account that proved it owns the domain".into(),
         "expired" => "records not found within 7 days".into(),
         "" => "waiting for DNS".into(),
         other => or(s(d, "error"), other),

@@ -223,8 +223,10 @@ without a value stops the deploy with the `zarpa env set` command to run.
 Secret values are typed by a person (`zarpa env set NAME` prompts with the
 typing hidden, or reads a pipe) and never printed, listed or written to a
 file. `zarpa deploy --schema` also applies the room rules (created or
-brought in line, never deleted) and the platforms; a custom domain added
-with an agent token waits for an owner's or admin's approval. A function
+brought in line, never deleted) and the platforms; a new web platform
+added with an agent token waits for an owner's or admin's approval. (Custom
+domains, `zarpa domains`, need an approval only to remove a verified
+one.) A function
 asking for a sensitive scope (for example `users.read`) also waits for
 approval: the deploy says so and goes on with the next one. A folder that
 was never linked stops with `Fix: zarpa link` (or runs it, in a terminal).
@@ -453,6 +455,11 @@ pointing to the site, the project's owners are warned, the domain is
 disconnected after a few failed checks, and it comes back by itself
 within 7 days once its DNS points to the site again (`zarpa domains list`
 shows it).
+
+A domain connected on another Zarpa account can still be added: whoever
+publishes their own TXT record (with the other account's one gone) gets
+it when they verify; while the other account's TXT record is still
+published, `verify` answers that the domain is taken.
 
 `zarpa domains list` shows every domain with its site, status, what is
 missing and the last check. `zarpa domains remove <domain>` disconnects

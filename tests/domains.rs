@@ -353,8 +353,23 @@ fn verify_exits_zero_only_once_verified() {
     let w = world(&server);
     let (code, out, _) = w.run(&server, &w.args(verify), "");
     assert_eq!(code, exit::RUNTIME);
-    assert!(out.contains("is failed: another Zarpa project already verified this domain"), "{out}");
-    assert!(!out.contains("Records the domain needs"), "{out}");
+    assert!(out.contains("is failed: another Zarpa account has this domain connected"), "{out}");
+    // Proving it with this claim's own TXT is the way to take it over.
+    assert!(out.contains("Records the domain needs") && out.contains("zarpa-verify=9f8e"), "{out}");
+
+    // Moved to another account that proved ownership: told so, exit 1.
+    let server = MockServer::start();
+    engine(&server);
+    list_domains(&server, vec![domain("app.mitienda.com", "blog", "failed", "claimed", false)]);
+    server.mock(|when, then| {
+        when.method(PATCH).path("/v1/sites/blog/domains/app.mitienda.com/verification");
+        then.status(200).json_body(domain("app.mitienda.com", "blog", "failed", "claimed", false));
+    });
+    let w = world(&server);
+    let verify = DomainsAction::Verify { host: "app.mitienda.com".into(), site: None };
+    let (code, out, _) = w.run(&server, &w.args(verify), "");
+    assert_eq!(code, exit::RUNTIME);
+    assert!(out.contains("proved with its own TXT record that the domain is theirs"), "{out}");
 }
 
 #[test]
@@ -454,7 +469,7 @@ fn the_plan_limit_is_explained_with_its_numbers_and_fix() {
 fn domain_errors_are_explained() {
     let cases = [
         (400, "domain_invalid", exit::USAGE, "cannot be connected"),
-        (409, "domain_already_exists", exit::RUNTIME, "is already connected"),
+        (409, "domain_already_exists", exit::RUNTIME, "is already in this project"),
         (404, "domain_not_found", exit::RUNTIME, "is not connected to this project"),
         (403, "general_service_disabled", exit::MISSING_CAPABILITIES, "does not offer custom domains"),
     ];
