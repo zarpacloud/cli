@@ -77,7 +77,7 @@ impl Problem {
         Problem { code, kind: kind.into(), message: message.into(), fix: None, limit: None }
     }
 
-    fn with_fix(mut self, fix: &Fix) -> Problem {
+    fn fixed_by(mut self, fix: &Fix) -> Problem {
         self.fix = Some(Box::new((fix.json(), fix.human())));
         self
     }
@@ -167,7 +167,7 @@ fn domains(
         DomainsAction::List { .. } => String::new(),
         DomainsAction::Add { host, .. } | DomainsAction::Verify { host, .. } | DomainsAction::Remove { host, .. } => {
             normalize_host(host).map_err(|m| {
-                Problem::new(exit::USAGE, "domain_invalid", m).with_fix(&Fix::of("domain_check_name", None))
+                Problem::new(exit::USAGE, "domain_invalid", m).fixed_by(&Fix::of("domain_check_name", None))
             })?
         }
     };
@@ -357,7 +357,7 @@ fn only_site(api: &ProjectApi, project: &str, host: &str) -> Result<String, Prob
             "site_missing",
             format!("project {} has no site yet: a domain shows a site, so publish one first", term::line(project)),
         )
-        .with_fix(&Fix::of("site_missing", Some("zarpa deploy --site".into())))),
+        .fixed_by(&Fix::of("site_missing", Some("zarpa deploy --site".into())))),
         many => {
             let list: Vec<String> = many.iter().map(|x| term::line(x)).collect();
             Err(Problem::new(
@@ -370,7 +370,7 @@ fn only_site(api: &ProjectApi, project: &str, host: &str) -> Result<String, Prob
                     list.join(", ")
                 ),
             )
-            .with_fix(&Fix::of("choose_site", Some(format!("zarpa domains add {host} --site {}", list[0])))))
+            .fixed_by(&Fix::of("choose_site", Some(format!("zarpa domains add {host} --site {}", list[0])))))
         }
     }
 }
@@ -394,7 +394,7 @@ fn find(api: &ProjectApi, host: &str, site: Option<&str>) -> Result<Value, Probl
 
 fn not_connected(host: &str) -> Problem {
     Problem::new(exit::RUNTIME, "domain_not_found", format!("{host} is not connected to this project"))
-        .with_fix(&Fix::of("domain_list", Some("zarpa domains list".into())))
+        .fixed_by(&Fix::of("domain_list", Some("zarpa domains list".into())))
 }
 
 /// An engine error as a [`Problem`]: the domain errors in plain words,
@@ -404,14 +404,14 @@ fn engine(what: &str, host: Option<&str>, e: &ApiError) -> Problem {
     let mut p = match e.kind.as_str() {
         "domain_invalid" => {
             Problem::new(exit::USAGE, &e.kind, format!("{host} cannot be connected: {}", term::line(&e.message)))
-                .with_fix(&Fix::of("domain_check_name", None))
+                .fixed_by(&Fix::of("domain_check_name", None))
         }
         "domain_already_exists" => Problem::new(
             exit::RUNTIME,
             &e.kind,
             format!("{host} is already connected, to this project or to another one that verified it first"),
         )
-        .with_fix(&Fix::of("domain_list", Some("zarpa domains list".into()))),
+        .fixed_by(&Fix::of("domain_list", Some("zarpa domains list".into()))),
         "domain_not_found" => not_connected(&host),
         "site_not_found" => {
             Problem::new(exit::RUNTIME, &e.kind, format!("{what}: that site does not exist in this project"))
@@ -472,10 +472,17 @@ pub fn explain(d: &Value) -> String {
     let txt = record(d, "TXT");
     let txt_name = term::line(txt.map_or("the TXT record", |r| s(r, "name")));
     let target = term::line(s(d, "target"));
-    let points = if d.get("apex").and_then(Value::as_bool) == Some(true) {
-        "its A and AAAA records (or an ALIAS/ANAME record)"
+    // A root domain points with address records, a subdomain with a CNAME.
+    let (create, fix) = if d.get("apex").and_then(Value::as_bool) == Some(true) {
+        (
+            format!("create the A and AAAA records below (or an ALIAS/ANAME record to {target})"),
+            format!(
+                "its A and AAAA records must be exactly the ones below, with any other A or AAAA record removed \
+                 (or an ALIAS/ANAME record to {target})"
+            ),
+        )
     } else {
-        "its CNAME record"
+        (format!("create the CNAME record to {target}"), format!("its CNAME record must point to {target}"))
     };
     match s(d, "reason") {
         "txt_missing" => format!(
@@ -485,8 +492,8 @@ pub fn explain(d: &Value) -> String {
             "the TXT record {txt_name} has another value; it must be exactly {}",
             term::line(txt.map_or("the value below", |r| s(r, "value")))
         ),
-        "target_missing" => format!("the domain does not point to Zarpa yet: create {points}"),
-        "target_mismatch" => format!("the domain points somewhere else: {points} must point to {target}"),
+        "target_missing" => format!("the domain does not point to Zarpa yet: {create}"),
+        "target_mismatch" => format!("the domain points somewhere else: {fix}"),
         "lookup_failed" => {
             "the DNS servers did not answer; this is usually temporary, try again in a few minutes".into()
         }

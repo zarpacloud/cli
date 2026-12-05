@@ -52,6 +52,10 @@ fn every_cli_raised_fix_id_exists_in_engine_golden_or_local_catalog() {
         "runtime_unsupported",
         "device_code_expired",
         "device_access_denied",
+        "choose_site",
+        "site_missing",
+        "domain_check_name",
+        "domain_list",
     ] {
         assert!(raised.iter().any(|r| r == must), "{must} not found in src/: {raised:?}");
         assert!(fixhint::entry(must).is_some(), "{must} missing from the catalog");
