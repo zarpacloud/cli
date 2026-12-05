@@ -125,6 +125,10 @@ zarpa deploy --functions          # create/update zarpa.json's functions, upload
 zarpa deploy --site               # publish zarpa.json's site, static or with a server (built by the engine)
 zarpa deploy --site --prebuilt dist [--preview]   # upload a finished static build; --preview keeps the live one
 zarpa site list | rollback [--to <id>] | open [--deployment <id>] [--no-browser]
+zarpa domains list [--site <id>] [--json]   # your own domains, their status and what is missing; see Custom domains
+zarpa domains add <domain> [--site <id>]    # connect app.mitienda.com or mitienda.com; prints the DNS records to create
+zarpa domains verify <domain>               # check the DNS now; exit 1 until the domain is verified
+zarpa domains remove <domain> [--yes]       # a live domain asks first
 zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle, and the local build's traffic findings
 zarpa usage [--org <id> | --project <id>] [--json]   # this month's usage against the plan limits and the renewal date
 zarpa doctor --compat [--json]    # Appwrite, Supabase and Firebase use, file by file, and a migration plan
@@ -426,6 +430,33 @@ server, and the player removes it from the address bar.
 `zarpa doctor` also reports video findings (a public video from a private
 file, a missing source, profiles that only upscale, failed encodes).
 
+## Custom domains
+
+`zarpa domains add app.mitienda.com` connects your own domain to the
+project's site (`--site <id>` when the project has several) and prints the
+DNS records to create where the domain's DNS is managed: a TXT record that
+proves the domain is yours, and a CNAME that points a subdomain to the
+site. A root domain (`mitienda.com`) gets A and AAAA records instead (an
+ALIAS, ANAME or flattened CNAME to the printed target works too). A pasted
+address (`https://app.mitienda.com/`) is fine: only its host is used.
+
+Zarpa checks the records every few minutes for 7 days.
+`zarpa domains verify <domain>` checks them now: it exits 0 once the
+domain is verified, and 1 while it is not, saying what is missing (the TXT
+record is not visible yet, the domain points somewhere else, ...). With
+`--json` it prints the domain and the exit code still says whether it is
+verified. HTTPS is set up on the first visit.
+
+`zarpa domains list` shows every domain with its site, status, what is
+missing and the last check. `zarpa domains remove <domain>` disconnects
+one; a verified domain is live, so it asks first (`--yes` for scripts,
+exit 2 without it when nobody can answer). With an agent token, removing a
+verified domain waits for an owner or admin to approve it in the console.
+
+How many domains a project can connect depends on the plan; at the limit
+the error says how many are in use and how to free one. An engine that
+does not offer custom domains exits 3.
+
 ## Agents
 
 `zarpa agents install` teaches coding agents about Zarpa in this project
@@ -478,7 +509,7 @@ environment.
 Errors the CLI can explain end with a `Fix:` line; with `--json` they are
 `{"error": {"type", "message", "fix": {"id", "kind", "summary", "command"}}}`.
 The `id` is stable (for example `project_not_linked`, `variables_missing`,
-`choose_project`, `choose_root`, `project_out_of_reach`,
+`choose_project`, `choose_root`, `choose_site`, `project_out_of_reach`,
 `device_code_expired`) and `kind` says what to do: `run` a command,
 `relogin`, `edit_file`, `set_variable` or use the `console`. Ids the engine
 also returns mean the same thing there.
@@ -494,9 +525,9 @@ relative path inside the project; a command only when it is a plain
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Runtime error (network, engine, files), critical/high doctor findings, a failed build, or a key in the files to upload |
+| 1 | Runtime error (network, engine, files), critical/high doctor findings, a failed build, a key in the files to upload, or a domain `zarpa domains verify` could not verify yet |
 | 2 | Usage error, invalid manifest, untrusted endpoint, a project folder you did not choose, a runtime the engine does not run, or a token without the `deploy` scope |
-| 3 | The engine lacks a capability the template (or the command, such as `zarpa videos`) requires |
+| 3 | The engine lacks a capability the template (or the command, such as `zarpa videos` or `zarpa domains`) requires |
 | 4 | Applying the schema would need a destructive change |
 
 ## Development
