@@ -82,7 +82,7 @@ fn engine(server: &MockServer) {
 }
 
 fn domain(host: &str, site: &str, status: &str, reason: &str, apex: bool) -> Value {
-    let target = format!("{site}-k3j2ab.sites.zarpausercontent.com");
+    let target = format!("{site}-k3j2ab.sites.onzarpa.com");
     let mut records =
         vec![json!({"type": "TXT", "name": format!("_zarpa-challenge.{host}"), "value": "zarpa-verify=9f8e"})];
     if apex {
@@ -210,7 +210,7 @@ fn add_with_site_prints_the_records_and_the_next_step() {
     assert_eq!(code, exit::OK, "{out}\n{err}");
     assert!(out.contains("app.mitienda.com is connected to site blog"), "{out}");
     assert!(out.contains("_zarpa-challenge.app.mitienda.com") && out.contains("zarpa-verify=9f8e"), "{out}");
-    assert!(out.contains("CNAME") && out.contains("blog-k3j2ab.sites.zarpausercontent.com"), "{out}");
+    assert!(out.contains("CNAME") && out.contains("blog-k3j2ab.sites.onzarpa.com"), "{out}");
     assert!(out.contains("This is a subdomain"), "{out}");
     assert!(out.contains("Next: zarpa domains verify app.mitienda.com"), "{out}");
     args.json = true;
@@ -238,7 +238,7 @@ fn add_with_site_prints_the_records_and_the_next_step() {
     let server = MockServer::start();
     engine(&server);
     let mut d = domain("otra.com", "blog", "pending", "", true);
-    d["records"][1] = json!({"type": "ALIAS", "name": "otra.com", "value": "blog-k3j2ab.sites.zarpausercontent.com"});
+    d["records"][1] = json!({"type": "ALIAS", "name": "otra.com", "value": "blog-k3j2ab.sites.onzarpa.com"});
     d["records"].as_array_mut().unwrap().truncate(2);
     server.mock(move |when, then| {
         when.method(POST).path("/v1/sites/blog/domains");
