@@ -1,0 +1,7 @@
+{
+  "name": "p",
+  "dependencies": {
+    "pocketbase": "^0.26.0",
+    "svelte": "5.0.0"
+  }
+}

@@ -1,4 +1,4 @@
-//! `zarpa doctor --compat`: the scan of Appwrite, Supabase and Firebase
+//! `zarpa doctor --compat`: the scan of Appwrite, Supabase, Firebase and PocketBase
 //! use, against the embedded matrix (and the engine's when it answers).
 use httpmock::prelude::*;
 use serde_json::{Value, json};
@@ -89,6 +89,52 @@ fn firebase_app_reports_firestore_auth_storage_functions_with_plan() {
         plan.iter().any(|s| s.contains("scrypt")) && plan.iter().any(|s| s.contains("firestore.rules")),
         "{plan:?}"
     );
+}
+
+#[test]
+fn pocketbase_app_reports_sdk_calls_filters_hooks_with_plan() {
+    let r = scan("pocketbase-svelte");
+    let at = |usage: &str| {
+        let f = find(&r, usage);
+        (f.file.clone(), f.line, f.status.clone())
+    };
+    assert_eq!(at("new PocketBase()"), ("src/lib/pb.ts".into(), 2, "partial".into()));
+    let login = find(&r, "collection('users').authWithPassword");
+    assert!(login.zarpa.contains("createEmailPasswordSession"), "{}", login.zarpa);
+    assert_eq!(at("collection('users').requestOTP"), ("src/lib/pb.ts".into(), 4, "unsupported".into()));
+    assert_eq!(find(&r, "authStore").line, 5);
+    let list = find(&r, "collection('posts').getList");
+    assert!(list.zarpa.contains("databases.listDocuments"), "{}", list.zarpa);
+    // A simple filter gets its Query calls; one with @request is by hand.
+    let simple = find(&r, "filter 'published = true && views > 10'");
+    assert_eq!(simple.zarpa, "queries: [Query.equal(\"published\", true), Query.greaterThan(\"views\", 10)]");
+    assert!(find(&r, "filter 'author = @request.auth.id'").zarpa.contains("by hand"));
+    assert_eq!(find(&r, "expand").line, 2);
+    assert!(find(&r, "collection('posts').getOne").zarpa.contains("getDocument"));
+    assert!(find(&r, "collection('posts').create").zarpa.contains("createDocument"));
+    assert!(find(&r, "collection('posts').subscribe").zarpa.contains("client.subscribe"));
+    assert!(find(&r, "files.getURL").zarpa.contains("getFileView"));
+    assert_eq!(at("pb_hooks"), ("pb_hooks/main.pb.js".into(), 1, "partial".into()));
+    assert_eq!(find(&r, "pb_migrations").file, "pb_migrations/1700000000_created_posts.js");
+    let plan = &r.plan.iter().find(|p| p.source == "pocketbase").unwrap().steps;
+    for want in ["zarpa import pocketbase", "bcrypt", "filter string", "expand", "API rules", "pb_hooks"] {
+        assert!(plan.iter().any(|s| s.contains(want)), "{want} in {plan:?}");
+    }
+    // Rendered for a person, under its own heading.
+    let mut out = Vec::new();
+    compat::render(&r, &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("pocketbase:") && text.contains("x src/lib/pb.ts:4"), "{text}");
+    // A chain Prettier broke after `.collection(…)` is found on its first line; Array.filter is not a filter.
+    let wrapped = find(&r, "collection('comments').getFirstListItem");
+    assert_eq!((wrapped.file.as_str(), wrapped.line), ("src/lib/posts.ts", 8));
+    assert_eq!(r.findings.iter().filter(|f| f.usage.starts_with("filter")).count(), 2, "{:#?}", r.findings);
+    // Other apps get no PocketBase findings.
+    assert!(!scan("supabase-vite").findings.iter().any(|f| f.source == "pocketbase"));
+    // pb_hooks without the SDK: the hooks only, not another SDK's collection() or expand.
+    let h = scan("pocketbase-hooks-only");
+    let pb: Vec<&str> = h.findings.iter().filter(|f| f.source == "pocketbase").map(|f| f.usage.as_str()).collect();
+    assert_eq!(pb, ["pb_hooks"], "{pb:?}");
 }
 
 #[test]

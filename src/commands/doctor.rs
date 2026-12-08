@@ -28,7 +28,7 @@ pub struct DoctorArgs {
     pub project: Option<String>,
     pub endpoint: Option<String>,
     pub json: bool,
-    /// `--compat`: scan the code for Appwrite, Supabase and Firebase use
+    /// `--compat`: scan the code for Appwrite, Supabase, Firebase and PocketBase use
     /// instead (local; no project or token needed).
     pub compat: bool,
 }

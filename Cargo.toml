@@ -37,6 +37,10 @@ keyring = { version = "3.6", default-features = false, features = ["apple-native
 postgres = "=0.19.14"
 rand = "0.9"
 regex = "1"
+# `zarpa import pocketbase --sqlite pb_data/data.db` reads the users'
+# bcrypt hashes from PocketBase's own SQLite file, opened read-only. Bundled
+# SQLite: built with the C compiler `ring` already needs, no system library.
+rusqlite = { version = "=0.37.0", features = ["bundled"] }
 # Hidden prompt for secret values (`zarpa env set`) on every platform:
 # the terminal's echo is off while the person types. Apache-2.0.
 rpassword = "=7.4.0"
