@@ -682,12 +682,14 @@ impl Ctx<'_> {
                 self.tr(
                     &format!(
                         "Esperando la aprobación de un dueño o admin en la consola (aprobación {}): {label} se enlaza \
-                         a {shown_repo} (rama {shown_branch}, carpeta {folder}) cuando la aprueben.",
+                         a {shown_repo} (rama {shown_branch}, carpeta {folder}) y {shown_branch} se publica en \
+                         cuanto la aprueben. Solo se aplica si el token es de un dueño o admin.",
                         term::line(&approval)
                     ),
                     &format!(
                         "Waiting for an owner or admin to approve it in the console (approval {}): {label} links to \
-                         {shown_repo} (branch {shown_branch}, folder {folder}) once approved.",
+                         {shown_repo} (branch {shown_branch}, folder {folder}) and {shown_branch} is published as \
+                         soon as it is approved. It applies only when the token belongs to an owner or admin.",
                         term::line(&approval)
                     ),
                 )
@@ -722,9 +724,15 @@ impl Ctx<'_> {
         writeln!(
             out,
             "{}",
+            // Linking queues the first deployment itself: suggesting a deploy
+            // here would spend a second build.
             self.tr(
-                "Siguiente: zarpa github deploy publica la rama ahora; zarpa github status muestra cómo va.",
-                "Next: zarpa github deploy publishes the branch now; zarpa github status shows how it goes."
+                &format!(
+                    "El primer despliegue de {shown_branch} ya está en cola; zarpa github status muestra cómo va."
+                ),
+                &format!(
+                    "The first deployment of {shown_branch} is already queued; zarpa github status shows how it goes."
+                ),
             )
         )?;
         Ok(())

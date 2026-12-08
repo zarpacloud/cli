@@ -208,6 +208,9 @@ fn connect_uses_git_remote_branch_and_folder() {
     let en = err.find("Note:").expect("English note");
     assert!(es < en, "{err}");
     assert!(err.contains("--branch release"), "{err}");
+    // Linking already queued the first deployment: no second one is suggested.
+    assert!(out.contains("already queued") && out.contains("zarpa github status"), "{out}");
+    assert!(!out.contains("zarpa github deploy"), "{out}");
     other.assert_calls(1);
     acme.assert_calls(1);
     put.assert_calls(1);
@@ -339,6 +342,8 @@ fn connect_as_agent_reports_pending_approval() {
     assert_eq!(code, exit::OK, "{out}\n{err}");
     assert!(out.contains("Esperando la aprobación de un dueño o admin"), "{out}");
     assert!(out.contains("apr_7"), "{out}");
+    assert!(out.contains("se publica en cuanto la aprueben"), "{out}");
+    assert!(!out.contains("zarpa github deploy"), "{out}");
 
     let mut args = w.args(connect());
     args.json = true;

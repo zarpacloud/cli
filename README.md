@@ -418,7 +418,7 @@ the GitHub account or organization that owns the repositories. After that:
 zarpa github connect            # inside the repository: origin remote, main branch, current folder
 zarpa github connect --repo acme/web --branch main --root apps/web
 zarpa github status             # repository, branch, folder and the last 5 deployments
-zarpa github deploy             # deploy the production branch now and wait (--branch, --no-wait)
+zarpa github deploy             # deploy the tip again later (connect already queued the first); --branch, --no-wait
 zarpa github disconnect         # what is published stays online
 ```
 
@@ -432,9 +432,14 @@ zarpa github disconnect         # what is published stays online
 - When no GitHub account connected to the organization can see the
   repository, `connect` exits 2 with the fix `github_app_not_installed` and
   the console page where an owner or admin installs the app.
+- Linking publishes the branch at once: the first deployment is queued
+  when the link is made (`zarpa github status` follows it), so there is no
+  need to run `deploy` after `connect`.
 - With an agent token, linking a repository waits for an owner or admin to
-  approve it in the console: `connect` prints the approval id and exits 0.
-  Deploying and disconnecting are direct. Every write needs the `deploy`
+  approve it in the console, and the branch is published as soon as it is
+  approved: `connect` prints the approval id and exits 0. The approval
+  applies only when the token belongs to an owner or admin (a developer's
+  ends as failed). Deploying and disconnecting are direct. Every write needs the `deploy`
   scope.
 - `deploy` exits 0 once published, printing the address and the preview;
   1 when the deployment fails, with the engine's fix and the last lines of
