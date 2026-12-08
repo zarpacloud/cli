@@ -537,8 +537,38 @@ fn engines_without_custom_domains_or_tokens_without_write_stop_early() {
     let w = world(&server);
     let (code, _, err) = w.run(&server, &w.args(add("app.mitienda.com", Some("blog"))), "");
     assert_eq!(code, exit::USAGE, "{err}");
-    assert!(err.contains("sites.write"), "{err}");
+    // Clients review M3: the refusal names the scope the engine asks for.
+    assert!(err.contains("lack domains.write"), "{err}");
     any.assert_calls(0);
+}
+
+/// Clients review M3: a key with domains.write alone (no sites.*) may
+/// change domains; the engine's 401 is explained with the domains fix.
+#[test]
+fn domains_write_alone_is_enough_to_connect() {
+    let server = MockServer::start();
+    engine_with(&server, true, &["domains.read", "domains.write"]);
+    let added = server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/blog/domains");
+        then.status(201).json_body(domain("app.mitienda.com", "blog", "pending", "", false));
+    });
+    let w = world(&server);
+    let (code, out, err) = w.run(&server, &w.args(add("app.mitienda.com", Some("blog"))), "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    added.assert_calls(1);
+
+    let server = MockServer::start();
+    engine_with(&server, true, &["domains.write"]);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/blog/domains");
+        then.status(401).json_body(
+            json!({"message": "The key lacks domains.write.", "code": 401, "type": "general_unauthorized_scope", "version": "x"}),
+        );
+    });
+    let w = world(&server);
+    let (code, _, err) = w.run(&server, &w.args(add("app.mitienda.com", Some("blog"))), "");
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("changing custom domains needs domains.write"), "{err}");
 }
 
 #[test]
@@ -901,29 +931,55 @@ fn list_walks_pages_and_filters() {
     assert!(out.contains("no domains match"), "{out}");
 }
 
+/// Clients review M2: verify and remove find a domain by the engine's
+/// exact `domain=` filter (one page, any length up to 253), never `search`
+/// (100 characters at most, and it matches longer names too).
 #[test]
-fn verify_finds_the_domain_with_a_search_across_pages() {
+fn verify_and_remove_find_the_domain_by_its_exact_name() {
     let server = MockServer::start();
     engine(&server);
-    // The search also matches longer names; only the exact one counts.
-    let near = vec![domain("x.shop.com.mx", "blog", "pending", "", false)];
-    let exact = vec![domain("shop.com", "front", "pending", "", false)];
-    server.mock(move |when, then| {
-        when.method(GET).path("/v1/domains").query_param("search", "shop.com").query_param_missing("cursor");
-        then.status(200).json_body(json!({"total": 2, "domains": near, "nextCursor": "c1"}));
-    });
-    server.mock(move |when, then| {
-        when.method(GET).path("/v1/domains").query_param("search", "shop.com").query_param("cursor", "c1");
-        then.status(200).json_body(json!({"total": 2, "domains": exact, "nextCursor": null}));
-    });
-    let check = server.mock(|when, then| {
-        when.method(PATCH).path("/v1/sites/front/domains/shop.com/verification");
-        then.status(200).json_body(domain("shop.com", "front", "verified", "", false));
-    });
+    let long = format!("{}.{}.shop.com", "a".repeat(63), "b".repeat(63));
+    let exact = vec![domain(&long, "front", "pending", "", false)];
+    let lookup = {
+        let long = long.clone();
+        server.mock(move |when, then| {
+            when.method(GET).path("/v1/domains").query_param("domain", &long).query_param_missing("search");
+            then.status(200).json_body(json!({"total": 1, "domains": exact, "nextCursor": null}));
+        })
+    };
+    let check = {
+        let path = format!("/v1/sites/front/domains/{long}/verification");
+        let body = domain(&long, "front", "verified", "", false);
+        server.mock(move |when, then| {
+            when.method(PATCH).path(path);
+            then.status(200).json_body(body);
+        })
+    };
+    let gone = {
+        let path = format!("/v1/sites/front/domains/{long}");
+        server.mock(move |when, then| {
+            when.method(DELETE).path(path);
+            then.status(204);
+        })
+    };
     let w = world(&server);
-    let (code, out, err) = w.run(&server, &w.args(DomainsAction::Verify { host: "shop.com".into(), site: None }), "");
+    let (code, out, err) = w.run(&server, &w.args(DomainsAction::Verify { host: long.clone(), site: None }), "");
     assert_eq!(code, exit::OK, "{out}\n{err}");
     check.assert_calls(1);
+    let (code, out, err) = w.run(&server, &w.args(DomainsAction::Remove { host: long.clone(), site: None }), "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    gone.assert_calls(1);
+    lookup.assert_calls(2);
+    // Not connected: the exact filter finds nothing, nothing is changed.
+    let none = MockServer::start();
+    engine(&none);
+    none.mock(|when, then| {
+        when.method(GET).path("/v1/domains").query_param("domain", "nope.shop.com");
+        then.status(200).json_body(json!({"total": 0, "domains": [], "nextCursor": null}));
+    });
+    let w = world(&none);
+    let (code, _, err) = w.run(&none, &w.args(DomainsAction::Verify { host: "nope.shop.com".into(), site: None }), "");
+    assert_ne!(code, exit::OK, "{err}");
 }
 
 #[test]

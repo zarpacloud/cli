@@ -25,7 +25,7 @@
 //!
 //! With `--json`, success prints the engine's objects on stdout, and an
 //! error prints `{"error": {type, message, fix?, limit?}}` on stdout.
-use super::hosting::{self, s};
+use super::hosting::s;
 use super::{CliEnv, Failure, project_target};
 use crate::capabilities;
 use crate::console::{ConsoleApi, seg};
@@ -287,7 +287,7 @@ fn domains(
         KeySource::Session(console, target.project.clone()),
     );
     if !matches!(args.action, DomainsAction::List { .. } | DomainsAction::Events { .. }) {
-        hosting::require_scope(&api, "sites.write")?;
+        require_domains_write(&api)?;
     }
     let io = |e: std::io::Error| Problem::from(super::runtime(e));
     match &args.action {
@@ -542,6 +542,32 @@ fn only_site(api: &ProjectApi, project: &str, again: &str) -> Result<String, Pro
     }
 }
 
+/// What a key needs to change custom domains: the engine takes
+/// `domains.write` or the older `sites.write` (clients review M3).
+pub const DOMAINS_WRITE: [&str; 2] = ["domains.write", "sites.write"];
+
+/// How to get a key that may change domains.
+pub const DOMAINS_SCOPE_FIX: &str = "changing custom domains needs domains.write: a console member who can deploy \
+     (developer or above) has it; an agent token has it only with the \"deploy\" scope (create one in the Zarpa \
+     console, Connect > Agents, and export it as ZARPA_TOKEN)";
+
+/// Refuses before any change when the session key holds neither scope of
+/// [`DOMAINS_WRITE`]; the refusal names `domains.write`, as the engine's
+/// `401` does.
+fn require_domains_write(api: &ProjectApi) -> Result<(), Problem> {
+    let scopes = api.session_scopes().map_err(super::runtime)?;
+    if let Some(have) = scopes
+        && !have.iter().any(|x| DOMAINS_WRITE.contains(&x.as_str()))
+    {
+        return Err(Problem::new(
+            exit::USAGE,
+            "general_unauthorized_scope",
+            format!("this token's keys for the project lack domains.write: {DOMAINS_SCOPE_FIX}"),
+        ));
+    }
+    Ok(())
+}
+
 /// The domain `host` of the project (of site `site` when given).
 fn find(api: &ProjectApi, host: &str, site: Option<&str>) -> Result<Value, Problem> {
     let found = match site {
@@ -550,10 +576,10 @@ fn find(api: &ProjectApi, host: &str, site: Option<&str>) -> Result<Value, Probl
             api.get_opt(&path).map_err(|e| engine(&format!("reading {host}"), Some(host), &e))?
         }
         None => {
-            // The search narrows the pages to names containing the host;
-            // only the exact name counts.
+            // The engine's exact filter (any case, up to 253 characters;
+            // `search` stops at 100 and matches longer names too).
             let mut hit = None;
-            walk(api, &[("search", host.to_string())], |d| {
+            walk(api, &[("domain", host.to_string())], |d| {
                 if s(d, "domain") == host {
                     hit = Some(d.clone());
                 }
@@ -874,11 +900,9 @@ fn engine(what: &str, host: Option<&str>, e: &ApiError) -> Problem {
                 ),
             )
         }
-        "general_unauthorized_scope" if e.status == 401 => Problem::new(
-            exit::USAGE,
-            &e.kind,
-            format!("{what}: {e}. Connecting domains needs it too: {}", hosting::DEPLOY_SCOPE_FIX),
-        ),
+        "general_unauthorized_scope" if e.status == 401 => {
+            Problem::new(exit::USAGE, &e.kind, format!("{what}: {e}. {DOMAINS_SCOPE_FIX}"))
+        }
         _ => Problem::new(exit::RUNTIME, &e.kind, format!("{what}: {e}")),
     };
     if let Some(fix) = &e.fix
