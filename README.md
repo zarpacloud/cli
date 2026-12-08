@@ -1,12 +1,17 @@
 # zarpa
 
-Command-line tool for [Zarpa](https://github.com/OmeniusCorp). It creates
-projects from templates, applies a template's schema, and checks a project
-for common security mistakes.
+## What it is
 
-## Install
+Command-line tool for [Zarpa](https://github.com/zarpacloud). It creates
+projects from templates, applies a template's schema, deploys sites and
+functions, manages domains, videos and messages, answers your users' privacy
+requests, and checks a project for common security mistakes.
 
-Once the first release is published:
+## Install and use
+
+### Install
+
+The first release is coming soon: the npm package `zarpa` and the release archives are not published yet. Until then, build it from this repository (below). Once it is published:
 
 ```sh
 npx zarpa --help            # npm: the binary for linux x64/arm64, macOS x64/arm64 or windows x64
@@ -35,7 +40,7 @@ Then put `zarpa` on your `PATH`. You can also build from this repository:
 cargo install --path .
 ```
 
-## Authentication
+### Authentication
 
 Log in once from a browser:
 
@@ -93,7 +98,7 @@ acts with at most the role of the member who approved it.
 export ZARPA_TOKEN=zat_...
 ```
 
-## Which engine gets the token
+### Which engine gets the token
 
 The token goes to the first of these that is set:
 
@@ -101,7 +106,8 @@ The token goes to the first of these that is set:
 2. `ZARPA_ENDPOINT`
 3. `{"endpoint": "<url>"}` in `$XDG_CONFIG_HOME/zarpa/config.json` (default
    `~/.config/zarpa/config.json`), which `zarpa login` writes
-4. `https://api.zarpa.run`
+4. `https://api.zarpa.run` (the hosted service, coming soon; until then pass
+   `--endpoint` or set `ZARPA_ENDPOINT` to your own engine)
 
 A project folder never chooses the engine. When `.zarpa/project.json` names
 a different engine, the command refuses and sends nothing. Don't work around
@@ -109,7 +115,7 @@ this by exporting `ZARPA_ENDPOINT` to whatever a repository says. Pass
 `--endpoint` only for an engine you trust. Plain `http://` is accepted only
 for `localhost`, `127.0.0.0/8` and `::1`.
 
-## Commands
+### Commands
 
 ```sh
 zarpa login | logout | whoami     # see Authentication
@@ -192,7 +198,7 @@ and never creates a second project. `deploy --schema` is additive only: it
 never deletes or alters existing attributes or indexes, and it never loads
 demo data.
 
-### Linking any app folder
+#### Linking any app folder
 
 `zarpa link` makes a folder you already have a Zarpa project folder. It
 reads the folder (never runs it) to find the framework, whether the app is
@@ -214,7 +220,7 @@ your own `git config user.name`/`user.email`; without an identity the
 repository is created with nothing committed. `zarpa init` does the same
 for a new template folder.
 
-### Variables, rooms and platforms (schema version 2)
+#### Variables, rooms and platforms (schema version 2)
 
 `zarpa.json` version 2 declares the site's and functions' `variables`
 (names, never values, except a public `default`), function `scopes`, room
@@ -253,7 +259,7 @@ videos (`publicReferrers`: `any` or `platforms`, `allowedOrigins`,
 `zarpa validate` checks it now. `zarpa deploy` does not apply it: nothing is protected by
 this block until the console's traffic settings apply it, once they are available.
 
-### Usage and limits
+#### Usage and limits
 
 Monthly limits (traffic, requests, active users, storage, function
 executions, realtime messages) belong to the organization. `zarpa usage`
@@ -265,7 +271,7 @@ be reached); `ZARPA_NO_USAGE_WARNING=1` turns it off. `zarpa deploy --site`
 prints what the site's files weigh (in all and gzipped), the five largest,
 and images over 500 KB, video files and source maps to fix.
 
-### Which project a folder acts on
+#### Which project a folder acts on
 
 `deploy`, `doctor` and `init --resume` act on the project that
 `.zarpa/project.json` names only when you chose that project for this
@@ -290,7 +296,7 @@ public. Passing `--project` there applies **that folder's** `zarpa.json`
 (and, on resume, its demo data) to your project, so pass it only for a
 folder you created yourself.
 
-## Files in a project folder
+### Files in a project folder
 
 - `.env.local` (mode 0600) holds the endpoint, project and database ids,
   the server key (`SERVER_API_KEY`) and the demo login. Next.js reads it.
@@ -302,7 +308,7 @@ folder you created yourself.
 `init` adds `.env*.local` and `.zarpa/` to the project's `.gitignore`. Never
 commit either of them.
 
-## Deploying code (functions and sites)
+### Deploying code (functions and sites)
 
 `deploy --functions` and `deploy --site` need an agent token with the
 `deploy` scope, for a member who is a developer or above. Without it the
@@ -404,7 +410,7 @@ archive is built from them. Upload rules:
   (best effort). This happens when a chunk fails, on Ctrl-C and on SIGTERM.
   Without it, the engine would keep the upload's slot for 24 hours.
 
-## Deploying from GitHub
+### Deploying from GitHub
 
 Link a site (or a function) to a GitHub repository and every push to its
 production branch is built and published by Zarpa, with a preview for each
@@ -450,7 +456,7 @@ zarpa github disconnect         # what is published stays online
   `LANG` (Spanish or English), and so does what Zarpa writes on GitHub for
   a link made from the CLI.
 
-## Videos
+### Videos
 
 `zarpa videos create media/intro-mp4 --profiles 360p,720p` makes a video
 from a file already in the `media` bucket and queues one rendition per
@@ -482,7 +488,7 @@ server, and the player removes it from the address bar.
 `zarpa doctor` also reports video findings (a public video from a private
 file, a missing source, profiles that only upscale, failed encodes).
 
-## Custom domains
+### Custom domains
 
 `zarpa domains add app.mitienda.com` connects your own domain to the
 project's site (`--site <id>` when the project has several) and prints the
@@ -517,7 +523,7 @@ yours and points it to the site. The TXT record plus a CNAME to the site
 stays printed as the alternative for DNS providers that flatten or proxy
 CNAME records.
 
-### Many domains (apps that host their customers' domains)
+#### Many domains (apps that host their customers' domains)
 
 `zarpa domains add a.com b.com …` or `zarpa domains add --file
 dominios.txt` connects many names at once (one per line in the file;
@@ -554,7 +560,7 @@ How many domains a project can connect depends on the plan; at the limit
 the error says how many are in use and how to free one. An engine that
 does not offer custom domains exits 3.
 
-## Messages: resend, retry, SMS and WhatsApp
+### Messages: resend, retry, SMS and WhatsApp
 
 `zarpa messages` covers email, SMS and WhatsApp messages of a project.
 Message bodies are never printed, and addresses and numbers are shortened
@@ -578,7 +584,7 @@ sends twice. `retry` asks first on a terminal and needs `--yes` elsewhere
 reason on its line. A message can be resent only while its content is kept
 (7 days by default, set in the project's messaging settings).
 
-## Privacy requests of your app's users
+### Privacy requests of your app's users
 
 `zarpa privacy` answers your users' requests under LGPD, GDPR, LOPDP or
 CCPA. Your users delete their own account from your app (the SDK's
@@ -600,7 +606,7 @@ such a key in the console, put it in an environment variable and name the
 variable with `--key-env` (the key itself is never an argument). `restore`
 needs `users.write` and asks first like `retry`.
 
-## Agents
+### Agents
 
 `zarpa agents install` teaches coding agents about Zarpa in this project
 folder (`--dir`, default `.`):
@@ -634,7 +640,7 @@ Zed and Gemini CLI when their folder exists; `--all` writes for all six.
 - Running it again changes nothing. The skills are the ones built into this
   CLI, so they match the commands it has.
 
-## The app's server key
+### The app's server key
 
 `init` mints `SERVER_API_KEY` with exactly the scopes the template's
 `serverKey.scopes` lists: data (`documents.*`, `rows.*`, `files.*`) and,
@@ -647,7 +653,7 @@ that member below developer deletes the key, and an app that uses it stops worki
 production, create a key in the console and put it in your host's
 environment.
 
-## Errors and fixes
+### Errors and fixes
 
 Errors the CLI can explain end with a `Fix:` line; with `--json` they are
 `{"error": {"type", "message", "fix": {"id", "kind", "summary", "command"}}}`.
@@ -663,7 +669,7 @@ only on the engine's own origin (or the console you name in
 relative path inside the project; a command only when it is a plain
 `zarpa` command.
 
-## Exit codes
+### Exit codes
 
 | Code | Meaning |
 |---|---|
@@ -673,10 +679,24 @@ relative path inside the project; a command only when it is a plain
 | 3 | The engine lacks a capability the template (or the command, such as `zarpa videos` or `zarpa domains`) requires |
 | 4 | Applying the schema would need a destructive change |
 
-## Development
+## Test locally
+
+Rust 1.94 or later (the version is pinned in `rust-toolchain.toml`). From a
+clone of this repository:
 
 ```sh
-scripts/check.sh                         # fmt, clippy -D warnings, tests, npm package smoke (Linux)
+cargo build                      # target/debug/zarpa ($CARGO_TARGET_DIR/debug/zarpa when that is set)
+cargo test                       # unit tests, and every command against a mocked engine
+target/debug/zarpa --help
+scripts/check.sh                 # fmt, clippy -D warnings, tests, npm package smoke (Linux)
+```
+
+The tests never reach the internet: each command runs against a local mock
+of the engine (the live tests in `tests/live.rs` are skipped unless you
+point them at an engine). To try the CLI against a real engine, run one locally (see
+the engine's README) and pass `--endpoint http://localhost:<port>`.
+
+```sh
 scripts/live-test.sh <engine-checkout>   # live tests against a throwaway engine dev stack
 scripts/release.sh --builder zigbuild    # release archives, SHA256SUMS and npm packages in dist/<version>
 ```
@@ -690,3 +710,11 @@ prints the `npm publish` commands and the files for the GitHub release. The
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Links
+
+- This repository: [github.com/zarpacloud/cli](https://github.com/zarpacloud/cli) (issues welcome).
+- The TypeScript SDK: [github.com/zarpacloud/sdk](https://github.com/zarpacloud/sdk).
+- App templates: [github.com/zarpacloud/templates](https://github.com/zarpacloud/templates).
+- Skills and guides for coding agents: [github.com/zarpacloud/skills](https://github.com/zarpacloud/skills).
+- Everything else: [github.com/zarpacloud](https://github.com/zarpacloud).
