@@ -598,6 +598,7 @@ zarpa privacy restore <userId> --yes       # cancel a deletion: they keep their 
 zarpa privacy erasures --key-env ADMIN_KEY # deletion records (a hash of the id, when, how many rows)
 zarpa privacy erasures --verify <userId> --key-env ADMIN_KEY   # exits 1 when there is no record
 zarpa privacy export <userId> -o ana.json --key-env ADMIN_KEY  # every page, in a new file only you can read
+                                           # (--json prints it instead; nothing else goes to the terminal)
 ```
 
 Reading users' data (`pending`, `erasures`, `export`) needs a project key

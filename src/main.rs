@@ -639,8 +639,8 @@ enum PrivacyCommand {
         #[command(flatten)]
         target: KeyedFlags,
     },
-    /// A user's data as JSON, every page (needs users.read). With -o the file is created
-    /// new, readable only by you.
+    /// A user's data as JSON, every page (needs users.read), into a new file only you can
+    /// read (-o). --json prints it instead.
     Export {
         user: String,
         #[arg(short, long)]

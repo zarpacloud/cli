@@ -7,9 +7,9 @@
 //!   a terminal; `--yes` elsewhere.
 //! - `erasures [--verify <userId>]`: the deletion records, or whether one
 //!   user id was deleted (exit 1 when there is no record).
-//! - `export <userId> [-o file]`: the user's data as JSON, every page, for a
-//!   request that came by email. A file is created new (never overwritten)
-//!   and readable only by you.
+//! - `export <userId> -o file`: the user's data as JSON, every page, for a
+//!   request that came by email. The file is created new (never overwritten)
+//!   and readable only by you; `--json` prints it instead.
 //!
 //! There is no command that deletes accounts or organizations: a user
 //! deletes their own account from the app, a person does it in the console.
@@ -142,6 +142,14 @@ fn privacy(
         PrivacyAction::Restore { user } | PrivacyAction::Export { user, .. } => check_id("user", user)?,
         PrivacyAction::Erasures { verify: Some(user) } => check_id("user", user)?,
         _ => {}
+    }
+    // A user's data is personal: it goes to a file, or to stdout only when asked for as JSON.
+    if let PrivacyAction::Export { output: None, .. } = &args.action
+        && !args.json
+    {
+        return Err(usage(
+            "the export holds the user's personal data: write it to a file with -o <file> (or pass --json to print it)",
+        ));
     }
     if let PrivacyAction::Export { output: Some(path), .. } = &args.action
         && path.exists()

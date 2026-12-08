@@ -133,6 +133,7 @@ fn export_without_a_users_read_key_says_how() {
     let w = world(&server);
     let mut args = w.args(PrivacyAction::Export { user: "u1".into(), output: None });
     args.target.key_env = None;
+    args.json = true;
     let (code, _, err) = w.run(&server, &args, "");
     assert_eq!(code, exit::RUNTIME);
     assert!(err.contains("users.read") && err.contains("--key-env"), "{err}");
@@ -233,4 +234,18 @@ fn show_reads_the_console_settings() {
     show.assert_calls(1);
     assert!(out.contains("days to change their mind: 7"), "{out}");
     assert!(out.contains("main/notes: documents whose ownerId is the user are deleted"), "{out}");
+}
+
+#[test]
+fn export_to_the_terminal_needs_json() {
+    let server = MockServer::start();
+    let any = server.mock(|_, then| {
+        then.status(500);
+    });
+    let w = world(&server);
+    let args = w.args(PrivacyAction::Export { user: "u1".into(), output: None });
+    let (code, out, err) = w.run(&server, &args, "");
+    assert_eq!(code, exit::USAGE, "{out}\n{err}");
+    assert!(err.contains("-o <file>"), "{err}");
+    any.assert_calls(0);
 }
