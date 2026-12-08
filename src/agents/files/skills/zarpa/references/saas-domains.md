@@ -19,7 +19,7 @@ Server code with a project API key holding `sites.read` and `sites.write` (an ap
 
 ```ts
 import { createServerClient, domains, readServerConfig } from '@zarpa/sdk/server';
-const api = domains(createServerClient(readServerConfig(process.env)));
+const api = domains(createServerClient(readServerConfig({ ...process.env, SERVER_API_KEY: process.env.DOMAINS_API_KEY })));
 const d = await api.add(siteId, 'tienda.cliente.com'); // show d.records
 const results = await api.addMany(siteId, names); // 100 per request, one result per name
 ```
@@ -47,7 +47,7 @@ const resolver = tenants.createResolver({ appHosts: ['app.miapp.com'], baseDomai
 const r = await resolver.resolve(request); // null: answer 404
 ```
 
-It reads only `Host`, which the engine sets (never `X-Forwarded-Host`), and caches answers a minute. Under a wildcard every name keeps its own cookies: the engine drops cookies set for the parent.
+`byDomain` returns the customer only when the domain is theirs and verified (status from the events), never on the name alone. The resolver reads only `Host`, which the engine sets (never `X-Forwarded-Host`), and caches answers a minute. Under a wildcard every name keeps its own cookies: the engine drops cookies set for the parent.
 
 ## From Cloudflare for SaaS
 
