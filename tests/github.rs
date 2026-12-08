@@ -989,3 +989,91 @@ fn a_function_links_without_previews_and_names_its_scopes() {
     let (_, _, es) = w.run_in(&server, &args, Locale::Es);
     assert!(es.contains("todos los permisos que ella usa"), "{es}");
 }
+
+/// Final review, clients M9: `status`, `deploy` and `disconnect` with
+/// `--function` reach the function's own routes, never a site's.
+#[test]
+fn function_status_deploy_and_disconnect_use_the_function_routes() {
+    let server = MockServer::start();
+    engine_with(&server, true, &["functions.read", "functions.write"]);
+    let get = server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/fn1/vcs");
+        then.status(200).json_body(link("main", "fns/hello"));
+    });
+    let mut ready = run_json("run7", "ready", Value::Null, "dfn7");
+    ready["previewUrl"] = json!("");
+    let list = server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/fn1/vcs/runs");
+        then.status(200).json_body(json!({"total": 1, "runs": [ready]}));
+    });
+    let post = server.mock(|when, then| {
+        when.method(POST)
+            .path("/v1/functions/fn1/deployments/vcs")
+            .json_body(json!({"type": "branch", "reference": "", "activate": true}));
+        then.status(202).json_body(run_json("run7", "queued", Value::Null, ""));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/fn1");
+        then.status(200).json_body(json!({"$id": "fn1", "name": "hello"}));
+    });
+    let del = server.mock(|when, then| {
+        when.method(DELETE).path("/v1/functions/fn1/vcs");
+        then.status(204);
+    });
+    let sites = server.mock(|when, then| {
+        when.path_prefix("/v1/sites/");
+        then.status(500);
+    });
+    let w = world(&server);
+    let as_function = |action: GithubAction| {
+        let mut args = w.args(action);
+        args.target = GithubTarget::Function("fn1".into());
+        args
+    };
+    // status: the link and its runs.
+    let (code, out, err) = w.run(&server, &as_function(GithubAction::Status));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("acme/mono") && out.contains("fns/hello") && out.contains("Commit of run7"), "{out}");
+    // deploy: queued on the function's route, then ready from its runs.
+    let (code, out, err) = w.run(&server, &as_function(deploy(None, true)));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("ready") && out.contains("Commit of run7"), "{out}");
+    post.assert_calls(1);
+    // --json carries the run as the engine answered it.
+    let mut args = as_function(deploy(None, true));
+    args.json = true;
+    let (code, out, _) = w.run(&server, &args);
+    assert_eq!(code, exit::OK);
+    let last: Value = serde_json::from_str(out.trim().lines().last().unwrap()).unwrap();
+    assert_eq!((last["$id"].as_str(), last["state"].as_str()), (Some("run7"), Some("ready")));
+    // disconnect: the function's link goes, what is published stays.
+    let (code, out, err) = w.run(&server, &as_function(GithubAction::Disconnect));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("stays online"), "{out}");
+    del.assert_calls(1);
+    assert!(get.calls() >= 1 && list.calls() >= 2, "status and the waits read the function's runs");
+    sites.assert_calls(0);
+}
+
+/// The engine's give-ups read as words in both languages, never the raw id.
+#[test]
+fn given_up_runs_are_explained() {
+    for (reason, en, es) in [
+        ("attempts_exhausted", "failed several times in a row", "falló varias veces seguidas"),
+        ("github_unavailable", "GitHub did not answer for a day", "GitHub no respondió durante un día"),
+    ] {
+        let server = MockServer::start();
+        engine(&server);
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/sites/web/deployments/vcs");
+            then.status(202).json_body(run_json("run4", "queued", Value::Null, ""));
+        });
+        runs(&server, vec![run_json("run4", "failed", json!(reason), "")]);
+        let w = world(&server);
+        let (code, _, err) = w.run(&server, &w.args(deploy(None, true)));
+        assert_eq!(code, exit::RUNTIME, "{err}");
+        assert!(err.contains(en) && !err.contains(reason), "{err}");
+        let (_, _, err) = w.run_in(&server, &w.args(deploy(None, true)), Locale::Es);
+        assert!(err.contains(es), "{err}");
+    }
+}

@@ -1030,6 +1030,15 @@ impl Ctx<'_> {
                 self.tr("la rama no existe en el repositorio", "the branch does not exist in the repository")
             }
             "pr_closed" => self.tr("el pull request se cerró", "the pull request was closed"),
+            // The engine's give-ups (final review, pipeline I2 / clients M5).
+            "attempts_exhausted" => self.tr(
+                "falló varias veces seguidas; zarpa github deploy lo intenta de nuevo",
+                "it failed several times in a row; zarpa github deploy tries again",
+            ),
+            "github_unavailable" => self.tr(
+                "GitHub no respondió durante un día; zarpa github deploy lo publica",
+                "GitHub did not answer for a day; zarpa github deploy publishes it",
+            ),
             other => match reason_fix(other) {
                 Some((es, en)) => self.tr(es, en),
                 None => term::line(other),
