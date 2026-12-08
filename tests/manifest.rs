@@ -1191,6 +1191,9 @@ fn function_scopes_unknown_scope_refused() {
     // `account` is a user scope, never a key's.
     v["functions"][0]["scopes"] = json!(["account"]);
     assert_project_issue(&v, "/functions/0/scopes/0", "account");
+    // The custom domain scopes (a function that registers a SaaS's tenants).
+    v["functions"][0]["scopes"] = json!(["domains.read", "domains.write"]);
+    assert!(manifest::validate(&v, Mode::Project).is_ok(), "{:#?}", manifest::validate(&v, Mode::Project).err());
     // Every engine key scope and its aliases are accepted.
     v["functions"][0]["scopes"] = json!(manifest::FUNCTION_SCOPES.to_vec());
     assert!(manifest::validate(&v, Mode::Project).is_ok(), "{:#?}", manifest::validate(&v, Mode::Project).err());
