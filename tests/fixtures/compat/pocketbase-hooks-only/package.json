@@ -1,0 +1,6 @@
+{
+  "name": "h",
+  "dependencies": {
+    "firebase": "^11.0.0"
+  }
+}

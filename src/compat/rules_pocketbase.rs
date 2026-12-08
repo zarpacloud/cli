@@ -13,9 +13,10 @@ static NEW_CLIENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnew\s+Pocke
 static CALL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\.collection\s*\(\s*([^()]*?)\s*\)\s*\.\s*([A-Za-z0-9_]+)\s*\(").expect("collection regex")
 });
-/// `filter: '…'` (or "…") and `pb.filter('…'`.
+/// `filter: '…'` (or "…") and `pb.filter('…'` (not `Array.filter` or jQuery's).
 static FILTER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?:\bfilter\s*:\s*|\.filter\s*\(\s*)(?:'([^']*)'|"([^"]*)"|`([^`]*)`)"#).expect("filter regex")
+    Regex::new(r#"(?:\bfilter\s*:\s*|\bpb\s*\.\s*filter\s*\(\s*)(?:'([^']*)'|"([^"]*)"|`([^`]*)`)"#)
+        .expect("filter regex")
 });
 static EXPAND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bexpand\s*:").expect("expand regex"));
 static FILES: LazyLock<Regex> =
@@ -98,8 +99,12 @@ fn clause(c: &str) -> Option<String> {
     };
     let f = serde_json::to_string(field).ok()?;
     Some(match (&caps[2], value.as_str()) {
-        ("=", "null") => format!("Query.isNull({f})"),
-        ("!=", "null") => format!("Query.isNotNull({f})"),
+        // PocketBase's `x = ""` means empty or missing, and the import
+        // leaves empty values out: on Zarpa both are a missing value.
+        ("=", "null" | "\"\"") => format!("Query.isNull({f})"),
+        ("!=", "null" | "\"\"") => format!("Query.isNotNull({f})"),
+        // `%` is a wildcard in PocketBase's `~`, a literal in contains.
+        ("~" | "!~", v) if v.contains('%') => return None,
         ("=", v) => format!("Query.equal({f}, {v})"),
         ("!=", v) => format!("Query.notEqual({f}, {v})"),
         (">", v) => format!("Query.greaterThan({f}, {v})"),
@@ -147,6 +152,9 @@ pub fn apply(pkg: &Pkg, files: &[(String, String)], r: &mut Report) {
     let add = |r: &mut Report, usage: &str, path: &str, line: usize, status: &str, zarpa: &str, effort: &str| {
         r.findings.push(finding("pocketbase", usage, path, line, status, zarpa, effort));
     };
+    // Only `pb_hooks` or `pb_migrations`, without the SDK: the app code is
+    // not PocketBase's (a Firestore `.collection('x')` is not a record call).
+    let sdk = uses(pkg, &["pocketbase"]);
     for (path, text) in files {
         if server_dir(path, "pb_hooks") {
             hooks += 1;
@@ -176,8 +184,22 @@ pub fn apply(pkg: &Pkg, files: &[(String, String)], r: &mut Report) {
             }
             continue;
         }
-        for (i, line) in text.lines().enumerate() {
+        if !sdk {
+            continue;
+        }
+        // `expand:` is a PocketBase option only where the file talks to it.
+        let pb_file = text.contains("pocketbase") || text.contains(".collection(");
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().copied().enumerate() {
             let n = i + 1;
+            // A chain broken after `.collection(…)` (Prettier) continues on the next line.
+            let joined;
+            let call_line = if line.contains(".collection(") && !CALL.is_match(line) && i + 1 < lines.len() {
+                joined = format!("{line}{}", lines[i + 1].trim());
+                joined.as_str()
+            } else {
+                line
+            };
             if NEW_CLIENT.is_match(line) {
                 add(
                     r,
@@ -189,7 +211,7 @@ pub fn apply(pkg: &Pkg, files: &[(String, String)], r: &mut Report) {
                     "low",
                 );
             }
-            for c in CALL.captures_iter(line) {
+            for c in CALL.captures_iter(call_line) {
                 calls += 1;
                 let name = c[1].trim_matches(|ch| matches!(ch, '\'' | '"' | '`'));
                 let shown = if c[1].starts_with(['\'', '"', '`']) { format!("'{name}'") } else { "…".into() };
@@ -222,7 +244,7 @@ pub fn apply(pkg: &Pkg, files: &[(String, String)], r: &mut Report) {
                 let shown: String = text.chars().take(80).collect();
                 add(r, &format!("filter '{shown}'"), path, n, "partial", &zarpa, "medium");
             }
-            if EXPAND.is_match(line) {
+            if pb_file && EXPAND.is_match(line) {
                 expands += 1;
                 add(
                     r,
@@ -305,6 +327,9 @@ mod tests {
         );
         assert_eq!(filter_to_queries("title ~ 'abc'").as_deref(), Some("Query.contains(\"title\", \"abc\")"));
         assert_eq!(filter_to_queries("slug = {:slug}").as_deref(), Some("Query.equal(\"slug\", slug)"));
+        // Empty means missing: the import leaves empty values out.
+        assert_eq!(filter_to_queries("parent = \"\"").as_deref(), Some("Query.isNull(\"parent\")"));
+        assert_eq!(filter_to_queries("parent != ''").as_deref(), Some("Query.isNotNull(\"parent\")"));
     }
 
     #[test]
@@ -317,6 +342,7 @@ mod tests {
             "a = b",
             "",
             "x = ${y}",
+            "title ~ 'a%b'",
         ] {
             assert_eq!(filter_to_queries(f), None, "{f}");
         }

@@ -125,8 +125,16 @@ fn pocketbase_app_reports_sdk_calls_filters_hooks_with_plan() {
     compat::render(&r, &mut out).unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("pocketbase:") && text.contains("x src/lib/pb.ts:4"), "{text}");
+    // A chain Prettier broke after `.collection(…)` is found on its first line; Array.filter is not a filter.
+    let wrapped = find(&r, "collection('comments').getFirstListItem");
+    assert_eq!((wrapped.file.as_str(), wrapped.line), ("src/lib/posts.ts", 8));
+    assert_eq!(r.findings.iter().filter(|f| f.usage.starts_with("filter")).count(), 2, "{:#?}", r.findings);
     // Other apps get no PocketBase findings.
     assert!(!scan("supabase-vite").findings.iter().any(|f| f.source == "pocketbase"));
+    // pb_hooks without the SDK: the hooks only, not another SDK's collection() or expand.
+    let h = scan("pocketbase-hooks-only");
+    let pb: Vec<&str> = h.findings.iter().filter(|f| f.source == "pocketbase").map(|f| f.usage.as_str()).collect();
+    assert_eq!(pb, ["pb_hooks"], "{pb:?}");
 }
 
 #[test]
