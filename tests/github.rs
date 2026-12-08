@@ -649,3 +649,42 @@ fn connect_needs_the_read_scope() {
     assert_eq!(v["error"]["type"], "scope_missing");
     list.assert_calls(0);
 }
+
+#[test]
+fn spanish_agrees_with_a_function_and_translates_states() {
+    let server = MockServer::start();
+    engine_with(&server, true, &["functions.read", "functions.write"]);
+    let mut l = link("main", "");
+    l["status"] = json!("active");
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/fn1/vcs");
+        then.status(200).json_body(l);
+    });
+    let mut ready = run_json("run1", "ready", Value::Null, "d1");
+    ready["kind"] = json!("production");
+    let failed = run_json("run2", "failed", json!("github_root_missing"), "");
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/functions/fn1/vcs/runs");
+        then.status(200).json_body(json!({"total": 2, "runs": [ready, failed]}));
+    });
+    server.mock(|when, then| {
+        when.method(DELETE).path("/v1/functions/fn1/vcs");
+        then.status(204);
+    });
+    let w = world(&server);
+    let mut args = w.args(GithubAction::Status);
+    args.target = GithubTarget::Function("fn1".into());
+    let (code, out, err) = w.run_in(&server, &args, Locale::Es);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.starts_with("La función fn1"), "{out}");
+    assert!(out.contains("estado: activo"), "{out}");
+    assert!(out.contains("publicado") && out.contains("falló") && out.contains("producción"), "{out}");
+    for raw in ["ready", "failed", "production", "active"] {
+        assert!(!out.contains(raw), "{raw} untranslated: {out}");
+    }
+
+    args.action = GithubAction::Disconnect;
+    let (code, out, _) = w.run_in(&server, &args, Locale::Es);
+    assert_eq!(code, exit::OK);
+    assert!(out.starts_with("La función fn1 ya no está enlazada"), "{out}");
+}

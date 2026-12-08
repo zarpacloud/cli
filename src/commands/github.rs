@@ -142,6 +142,51 @@ fn github_fix(id: &str) -> Option<&'static GithubFix> {
     GITHUB_FIXES.iter().find(|f| f.id == id)
 }
 
+/// `text` with its first letter in upper case (a line that starts with
+/// «el sitio …»).
+fn cap(text: &str) -> String {
+    let mut c = text.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+/// A run's state in the person's language.
+fn state_word(l: Locale, state: &str) -> String {
+    if !l.spanish() {
+        return term::line(state);
+    }
+    match state {
+        "queued" => "en cola".into(),
+        "fetching" => "descargando".into(),
+        "deploying" => "desplegando".into(),
+        "ready" => "publicado".into(),
+        "failed" => "falló".into(),
+        "canceled" => "cancelado".into(),
+        "skipped" => "omitido".into(),
+        other => term::line(other),
+    }
+}
+
+/// A run's kind in the person's language.
+fn kind_word(l: Locale, kind: &str) -> String {
+    match (l.spanish(), kind) {
+        (true, "production") => "producción".into(),
+        (true, "preview") => "vista previa".into(),
+        (_, other) => term::line(other),
+    }
+}
+
+/// A link's status in the person's language.
+fn link_status_word(l: Locale, status: &str) -> String {
+    match (l.spanish(), status) {
+        (true, "active") => "activo".into(),
+        (true, "disconnected") => "desconectado".into(),
+        (_, other) => term::line(other),
+    }
+}
+
 /// Spanish or English text, by `LANG`.
 fn tr(l: Locale, es: &str, en: &str) -> String {
     if l.spanish() { es.to_string() } else { en.to_string() }
@@ -238,6 +283,15 @@ impl Resource {
             (true, false) => format!("function {id}"),
             (false, true) => format!("el sitio {id}"),
             (false, false) => format!("site {id}"),
+        }
+    }
+
+    /// A Spanish adjective that agrees with the target (`enlazado` →
+    /// `enlazada` for «la función»); English words pass unchanged.
+    fn agree(&self, l: Locale, word: &str) -> String {
+        match word.strip_suffix('o') {
+            Some(stem) if self.function && l.spanish() => format!("{stem}a"),
+            _ => word.to_string(),
         }
     }
 
@@ -746,19 +800,20 @@ impl Ctx<'_> {
             writeln!(out, "{v}")?;
             return Ok(());
         }
+        let linked = self.res.agree(l, "enlazado");
         writeln!(
             out,
             "{}",
-            self.tr(
+            cap(&self.tr(
                 &format!(
-                    "{label} quedó enlazado a {shown_repo} (rama {shown_branch}, carpeta {folder}): cada push a \
+                    "{label} quedó {linked} a {shown_repo} (rama {shown_branch}, carpeta {folder}): cada push a \
                      {shown_branch} se publica solo."
                 ),
                 &format!(
                     "{label} is linked to {shown_repo} (branch {shown_branch}, folder {folder}): every push to \
                      {shown_branch} publishes it."
                 ),
-            )
+            ))
         )?;
         if previews && !self.res.function {
             writeln!(
@@ -804,10 +859,13 @@ impl Ctx<'_> {
             writeln!(
                 out,
                 "{}",
-                self.tr(
-                    &format!("{label} no está enlazado a un repositorio de GitHub (zarpa github connect lo enlaza)"),
+                cap(&self.tr(
+                    &format!(
+                        "{label} no está {} a un repositorio de GitHub (zarpa github connect lo enlaza)",
+                        self.res.agree(l, "enlazado")
+                    ),
                     &format!("{label} is not linked to a GitHub repository (zarpa github connect links it)"),
-                )
+                ))
             )?;
             return Ok(());
         }
@@ -817,21 +875,14 @@ impl Ctx<'_> {
         };
         let on_off = |b: bool| if b { self.tr("sí", "on") } else { self.tr("no", "off") };
         let flag = |k: &str, default: bool| link.get(k).and_then(Value::as_bool).unwrap_or(default);
-        writeln!(out, "{label} ← {}", term::line(s(&link, "repository")))?;
+        writeln!(out, "{} ← {}", cap(&label), term::line(s(&link, "repository")))?;
+        let status = link_status_word(l, s(&link, "status"));
         writeln!(
             out,
             "  {}",
             self.tr(
-                &format!(
-                    "rama: {} · carpeta: {root} · estado: {}",
-                    term::line(s(&link, "branch")),
-                    term::line(s(&link, "status"))
-                ),
-                &format!(
-                    "branch: {} · folder: {root} · status: {}",
-                    term::line(s(&link, "branch")),
-                    term::line(s(&link, "status"))
-                ),
+                &format!("rama: {} · carpeta: {root} · estado: {status}", term::line(s(&link, "branch")),),
+                &format!("branch: {} · folder: {root} · status: {status}", term::line(s(&link, "branch")),),
             )
         )?;
         if !self.res.function {
@@ -869,8 +920,8 @@ impl Ctx<'_> {
         let mut rows = vec![head.map(String::from).to_vec()];
         for r in &last {
             rows.push(vec![
-                s(r, "state").into(),
-                s(r, "kind").into(),
+                state_word(l, s(r, "state")),
+                kind_word(l, s(r, "kind")),
                 s(r, "branch").into(),
                 commit_cell(r),
                 s(r, "$createdAt").chars().take(16).collect::<String>().replace('T', " "),
@@ -938,6 +989,7 @@ impl Ctx<'_> {
     fn disconnect(&self, out: &mut dyn Write) -> Result<(), StepError> {
         let what = self.tr("desenlazando el repositorio", "unlinking the repository");
         let label = self.res.label(self.l);
+        let linked = self.res.agree(self.l, "enlazado");
         let answer = match self.api.delete_answer(&format!("{}/vcs", self.res.path)) {
             Ok(a) => Some(a),
             Err(e) if e.status == 404 && e.kind == "general_route_not_found" => None,
@@ -957,22 +1009,23 @@ impl Ctx<'_> {
         let line = match (approval, removed) {
             (Some(a), _) => self.tr(
                 &format!(
-                    "Esperando la aprobación de un dueño o admin en la consola (aprobación {}); hasta entonces sigue enlazado.",
-                    term::line(&a)
+                    "Esperando la aprobación de un dueño o admin en la consola (aprobación {}); hasta entonces sigue {}.",
+                    term::line(&a),
+                    self.res.agree(self.l, "enlazado")
                 ),
                 &format!(
                     "Waiting for an owner or admin to approve it in the console (approval {}); it stays linked until then.",
                     term::line(&a)
                 ),
             ),
-            (None, true) => self.tr(
-                &format!("{label} ya no está enlazado a GitHub; lo publicado sigue en línea."),
+            (None, true) => cap(&self.tr(
+                &format!("{label} ya no está {linked} a GitHub; lo publicado sigue en línea."),
                 &format!("{label} is no longer linked to GitHub; what is published stays online."),
-            ),
-            (None, false) => self.tr(
-                &format!("{label} no estaba enlazado a un repositorio; no hay nada que desenlazar."),
+            )),
+            (None, false) => cap(&self.tr(
+                &format!("{label} no estaba {linked} a un repositorio; no hay nada que desenlazar."),
                 &format!("{label} was not linked to a repository; nothing to unlink."),
-            ),
+            )),
         };
         writeln!(out, "{line}")?;
         Ok(())
@@ -1024,8 +1077,8 @@ impl Ctx<'_> {
                 writeln!(
                     out,
                     "{}: {}{commit}",
-                    self.tr("despliegue desde GitHub", "deployment from GitHub"),
-                    term::line(&state)
+                    self.tr("Despliegue desde GitHub", "Deployment from GitHub"),
+                    state_word(self.l, &state)
                 )
                 .map_err(io)?;
                 shown = state.clone();
@@ -1040,7 +1093,7 @@ impl Ctx<'_> {
                     self.tr(
                         &format!(
                             "sigue {} tras {} s; el despliegue continúa en Zarpa (zarpa github status muestra cómo va)",
-                            term::line(&state),
+                            state_word(self.l, &state),
                             every.timeout.as_secs()
                         ),
                         &format!(
@@ -1086,10 +1139,15 @@ impl Ctx<'_> {
         writeln!(
             out,
             "{}",
-            self.tr(
-                &format!("{} publicado: {}", self.res.label(self.l), term::line(&message)),
+            cap(&self.tr(
+                &format!(
+                    "{} {}: {}",
+                    self.res.label(self.l),
+                    self.res.agree(self.l, "publicado"),
+                    term::line(&message)
+                ),
                 &format!("{} published: {}", self.res.label(self.l), term::line(&message)),
-            )
+            ))
         )?;
         if let Some(url) = live.filter(|u| !u.is_empty()) {
             writeln!(out, "  url: {}", term::line(&url))?;
@@ -1105,11 +1163,11 @@ impl Ctx<'_> {
     /// tail of the build log.
     fn ended(&self, run: Value) -> Problem {
         let label = self.res.label(self.l);
-        let state = term::line(s(&run, "state"));
+        let state = state_word(self.l, s(&run, "state"));
         let why = self.reason(&run).map(|r| format!(": {r}")).unwrap_or_default();
         let mut message = self.tr(
-            &format!("el despliegue de {label} desde GitHub terminó {state}{why}"),
-            &format!("the GitHub deployment of {label} ended {state}{why}"),
+            &format!("el despliegue de {label} desde GitHub no se publicó (estado: {state}){why}"),
+            &format!("the GitHub deployment of {label} was not published (state: {state}){why}"),
         );
         let mut fix = None;
         let dep = s(&run, "deploymentId");
