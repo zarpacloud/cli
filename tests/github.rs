@@ -737,3 +737,141 @@ fn deploy_wait_rides_out_transient_errors() {
     assert_eq!(code, exit::RUNTIME, "{err}");
     down.assert_calls(4);
 }
+
+#[test]
+fn unlink_without_a_link_changes_nothing() {
+    let server = MockServer::start();
+    engine(&server);
+    let del = server.mock(|when, then| {
+        when.method(DELETE).path("/v1/sites/web/vcs");
+        then.status(404).json_body(json!({"message": "This site is not linked to a repository.", "code": 404,
+                                          "type": "general_route_not_found", "version": "x"}));
+    });
+    let w = world(&server);
+    let (code, out, err) = w.run(&server, &w.args(GithubAction::Disconnect));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("nothing to unlink"), "{out}");
+    let mut args = w.args(GithubAction::Disconnect);
+    args.json = true;
+    let (code, out, _) = w.run(&server, &args);
+    assert_eq!(code, exit::OK);
+    assert_eq!(serde_json::from_str::<Value>(out.trim()).unwrap(), json!({"disconnected": false}));
+    del.assert_calls(2);
+
+    // A site that does not exist is an error, not "nothing to unlink".
+    let server = MockServer::start();
+    engine(&server);
+    server.mock(|when, then| {
+        when.method(DELETE).path("/v1/sites/web/vcs");
+        then.status(404).json_body(json!({"message": "Site not found.", "code": 404, "type": "site_not_found",
+                                          "version": "x"}));
+    });
+    let w = world(&server);
+    let (code, _, err) = w.run(&server, &w.args(GithubAction::Disconnect));
+    assert_eq!(code, exit::RUNTIME, "{err}");
+}
+
+#[test]
+fn repository_lookup_follows_pages() {
+    let server = MockServer::start();
+    engine(&server);
+    installations(&server, vec![installation("123", "acme")]);
+    let base = "/v1/zarpa/console/orgs/o/vcs/installations/123/repositories";
+    let first = server.mock(|when, then| {
+        when.method(GET).path(base).query_param("search", "mono").query_param("page", "1");
+        then.status(200).json_body(json!({"repositories": [
+            {"id": "1", "fullName": "acme/mono-old", "private": true, "defaultBranch": "main", "pushedAt": null}
+        ], "hasMore": true}));
+    });
+    let second = server.mock(|when, then| {
+        when.method(GET).path(base).query_param("search", "mono").query_param("page", "2");
+        then.status(200).json_body(json!({"repositories": [
+            {"id": "987", "fullName": "acme/mono", "private": true, "defaultBranch": "main", "pushedAt": null}
+        ], "hasMore": true}));
+    });
+    let third = server.mock(|when, then| {
+        when.method(GET).path(base).query_param("page", "3");
+        then.status(200).json_body(json!({"repositories": [], "hasMore": false}));
+    });
+    let put = server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web/vcs").json_body_includes(r#"{"repositoryId": "987"}"#);
+        then.status(200).json_body(link("main", "packages/web"));
+    });
+    let w = world(&server);
+    let (code, out, err) = w.run(&server, &w.args(connect()));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    first.assert_calls(1);
+    second.assert_calls(1);
+    // Found on page 2: no page further is asked for.
+    third.assert_calls(0);
+    put.assert_calls(1);
+}
+
+#[test]
+fn no_request_carries_a_token_in_its_address_or_body() {
+    use httpmock::HttpMockRequest;
+    use std::sync::{Arc, Mutex};
+    let agent_token = format!("zat_{}", "g1".repeat(24));
+    let secrets = [SECRET.to_string(), agent_token, "zk_session".to_string()];
+    // Inspects every request (and never answers one): what leaked, and how
+    // many requests it saw.
+    let seen = Arc::new(Mutex::new((0usize, Vec::<String>::new())));
+    let inspect = {
+        let seen = Arc::clone(&seen);
+        let secrets = secrets.clone();
+        move |req: &HttpMockRequest| {
+            let text = format!("{} {}", req.uri_str(), req.body_string());
+            let mut s = seen.lock().unwrap();
+            s.0 += 1;
+            s.1.extend(secrets.iter().filter(|x| text.contains(x.as_str())).map(|x| format!("{x} in {text}")));
+            false
+        }
+    };
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.is_true(inspect.clone());
+        then.status(599);
+    });
+    // The inspector catches a leak when there is one.
+    let control = reqwest::blocking::Client::new();
+    control.post(format!("{}/probe?k={SECRET}", server.base_url())).body("x").send().unwrap();
+    assert_eq!(seen.lock().unwrap().1.len(), 1);
+    seen.lock().unwrap().1.clear();
+
+    engine(&server);
+    installations(&server, vec![installation("123", "acme")]);
+    repositories(
+        &server,
+        "123",
+        vec![json!({"id": "987", "fullName": "acme/mono", "private": true, "defaultBranch": "main", "pushedAt": null})],
+    );
+    server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web/vcs");
+        then.status(200).json_body(link("main", "packages/web"));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web/vcs");
+        then.status(200).json_body(link("main", "packages/web"));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/web/deployments/vcs");
+        then.status(202).json_body(run_json("run7", "queued", Value::Null, ""));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web");
+        then.status(200).json_body(json!({"$id": "web", "url": "https://web.sites.onzarpa.com"}));
+    });
+    runs(&server, vec![run_json("run7", "ready", Value::Null, "d7")]);
+    server.mock(|when, then| {
+        when.method(DELETE).path("/v1/sites/web/vcs");
+        then.status(204);
+    });
+    let w = world(&server);
+    for action in [connect(), GithubAction::Status, deploy(Some("main"), true), GithubAction::Disconnect] {
+        let (code, out, err) = w.run(&server, &w.args(action));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+    }
+    let s = seen.lock().unwrap();
+    assert!(s.0 >= 15, "the inspector saw only {} requests", s.0);
+    assert!(s.1.is_empty(), "{:?}", s.1);
+}
