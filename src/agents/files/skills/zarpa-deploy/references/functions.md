@@ -66,4 +66,4 @@ Set with `npx zarpa env set NAME --function <id>` or in the console. Secret valu
 - Open files: 1024 per function, 8192 per app.
 - Load limit: 10 s + 1 s per 16 MiB of bundle, which counts as memory.
 - A new project's first call is seconds slower: warm it.
-- An interrupted run (platform restart) ends `failed`, unbilled and never retried (events, slots too): keep work idempotent. Cuts your new projects cause are billed.
+- An interrupted run ends `failed`, never retried (events, cron too): keep work idempotent. Not billed, unless your own new project caused it: then the time it ran is.
