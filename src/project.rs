@@ -225,6 +225,38 @@ impl ProjectApi {
         }
     }
 
+    /// Uploads a storage file of `size` bytes read from `file`, keeping its
+    /// id, 5 MiB at a time: at most one chunk is in memory, whatever the
+    /// file's size. `409` counts as already there.
+    pub fn upload_file_from(
+        &self,
+        bucket: &str,
+        file_id: &str,
+        name: &str,
+        file: &mut std::fs::File,
+        size: u64,
+        permissions: &[String],
+    ) -> Result<Created, ApiError> {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        let total = usize::try_from(size).map_err(|_| ApiError::local("argument_invalid", "the file is too large"))?;
+        let mut fields = vec![("fileId", file_id.to_string())];
+        fields.extend(permissions.iter().map(|p| ("permissions[]", p.clone())));
+        let path = format!("/storage/buckets/{}/files", seg(bucket)?);
+        let file_name = if name.is_empty() { file_id } else { name };
+        let mut read = |start: usize, end: usize| -> Result<Vec<u8>, ApiError> {
+            let io = |e: std::io::Error| ApiError::local("file_read_failed", format!("reading the file: {e}"));
+            file.seek(SeekFrom::Start(start as u64)).map_err(io)?;
+            let mut buf = vec![0; end - start];
+            file.read_exact(&mut buf).map_err(io)?;
+            Ok(buf)
+        };
+        match self.upload_chunks(&path, &fields, ("file", file_name, "application/octet-stream"), total, &mut read) {
+            Ok(_) => Ok(Created::New),
+            Err(e) if e.already_exists() => Ok(Created::Existed),
+            Err(e) => Err(e),
+        }
+    }
+
     /// One page of a list route: at most `limit` items after `after`
     /// (`cursorAfter`), from the answer's `field` list.
     pub fn page(&self, path: &str, field: &str, after: Option<&str>, limit: usize) -> Result<Vec<Value>, ApiError> {
@@ -255,23 +287,37 @@ impl ProjectApi {
         &self,
         path: &str,
         fields: &[(&str, String)],
-        (part_name, file_name, mime): (&str, &str, &str),
+        part: (&str, &str, &str),
         archive: &[u8],
     ) -> Result<Value, ApiError> {
-        let total = archive.len();
+        self.upload_chunks(path, fields, part, archive.len(), &mut |start, end| Ok(archive[start..end].to_vec()))
+    }
+
+    /// The chunked upload of `total` bytes, each chunk taken from `chunk(start, end)`.
+    fn upload_chunks(
+        &self,
+        path: &str,
+        fields: &[(&str, String)],
+        (part_name, file_name, mime): (&str, &str, &str),
+        total: usize,
+        chunk: &mut dyn FnMut(usize, usize) -> Result<Vec<u8>, ApiError>,
+    ) -> Result<Value, ApiError> {
         let chunks = total.div_ceil(UPLOAD_CHUNK).max(1);
         let mut upload_id: Option<String> = None;
         let mut last = Value::Null;
         for index in 0..chunks {
             let start = index * UPLOAD_CHUNK;
             let end = (start + UPLOAD_CHUNK).min(total);
-            let part = &archive[start..end];
+            let part = match chunk(start, end) {
+                Ok(p) => p,
+                Err(e) => return Err(self.abandon(e)),
+            };
             let resp = self.with_key(|key| {
                 let mut form = reqwest::blocking::multipart::Form::new();
                 for (k, v) in fields {
                     form = form.text(k.to_string(), v.clone());
                 }
-                let code = reqwest::blocking::multipart::Part::bytes(part.to_vec())
+                let code = reqwest::blocking::multipart::Part::bytes(part.clone())
                     .file_name(file_name.to_string())
                     .mime_str(mime)
                     .map_err(|e| ApiError::local("argument_invalid", e.to_string()))?;

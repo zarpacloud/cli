@@ -244,7 +244,7 @@ enum Command {
         /// Print {"findings": [...]} as JSON.
         #[arg(long)]
         json: bool,
-        /// Scan the code for Appwrite, Supabase and Firebase use: what Zarpa serves, file by
+        /// Scan the code for Appwrite, Supabase, Firebase and PocketBase use: what Zarpa serves, file by
         /// file, and a migration plan (local; no project needed).
         #[arg(long)]
         compat: bool,
@@ -675,6 +675,39 @@ enum ImportCommand {
         #[arg(long)]
         zarpa_endpoint: Option<String>,
     },
+    /// From PocketBase (0.23+): collections with their records, users with their bcrypt hashes,
+    /// and files. Sign in with POCKETBASE_TOKEN, or POCKETBASE_ADMIN_EMAIL and
+    /// POCKETBASE_ADMIN_PASSWORD (or the hidden prompt). API rules become a checklist.
+    Pocketbase {
+        /// The PocketBase server, e.g. http://127.0.0.1:8090 (default: POCKETBASE_URL).
+        #[arg(long)]
+        url: Option<String>,
+        /// Only these parts: schema,users,data,files.
+        #[arg(long)]
+        only: Option<String>,
+        /// PocketBase's pb_data/data.db, opened read-only, to keep the users' passwords when the
+        /// server has no SQL API (before 0.39).
+        #[arg(long)]
+        sqlite: Option<PathBuf>,
+        #[arg(long)]
+        resume: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        yes: bool,
+        /// Refused: a token on the command line stays in shell history.
+        #[arg(long, hide = true)]
+        token: Option<String>,
+        /// Refused: a password on the command line stays in shell history.
+        #[arg(long, hide = true)]
+        password: Option<String>,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        target_project: Option<String>,
+        #[arg(long)]
+        zarpa_endpoint: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1043,6 +1076,46 @@ fn main() -> ExitCode {
                 zarpa_endpoint,
                 key_on_argv: signer_key.is_some(),
                 key_env: std::env::var(zarpa_cli::import::firebase::KEY_ENV).ok(),
+                tty: stdin.is_terminal(),
+                ..ImportArgs::default()
+            };
+            run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
+        }
+        Command::Import {
+            source:
+                ImportCommand::Pocketbase {
+                    url,
+                    only,
+                    sqlite,
+                    resume,
+                    dry_run,
+                    yes,
+                    token,
+                    password,
+                    dir,
+                    target_project,
+                    zarpa_endpoint,
+                },
+        } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::import::{ImportArgs, Kind, run};
+            use zarpa_cli::import::pocketbase::{EMAIL_ENV, PASSWORD_ENV, TOKEN_ENV, URL_ENV};
+            let stdin = std::io::stdin();
+            let args = ImportArgs {
+                kind: Kind::Pocketbase,
+                pb_url: url.or_else(|| std::env::var(URL_ENV).ok()),
+                sqlite,
+                only,
+                resume,
+                dry_run,
+                yes,
+                dir,
+                target_project,
+                zarpa_endpoint,
+                key_on_argv: token.is_some() || password.is_some(),
+                key_env: std::env::var(PASSWORD_ENV).ok(),
+                pb_token_env: std::env::var(TOKEN_ENV).ok(),
+                pb_email_env: std::env::var(EMAIL_ENV).ok(),
                 tty: stdin.is_terminal(),
                 ..ImportArgs::default()
             };

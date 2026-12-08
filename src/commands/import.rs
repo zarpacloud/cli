@@ -1,5 +1,6 @@
 //! `zarpa import appwrite --endpoint <url> --project <id> [--only
-//! schema,users,teams,data,files,code] [--resume] [--dry-run] [--yes]`.
+//! schema,users,teams,data,files,code] [--resume] [--dry-run] [--yes]`,
+//! and `zarpa import supabase|firebase|pocketbase`.
 //!
 //! The source key comes from `APPWRITE_API_KEY`, a prompt with the typing
 //! hidden, or stdin when it is piped; never from an argument. The key and
@@ -28,6 +29,7 @@ pub enum Kind {
     Appwrite,
     Supabase,
     Firebase,
+    Pocketbase,
 }
 
 /// Parsed flags of `zarpa import appwrite|supabase|firebase`.
@@ -44,6 +46,14 @@ pub struct ImportArgs {
     pub salt_separator: Option<String>,
     pub rounds: Option<u32>,
     pub mem_cost: Option<u32>,
+    /// PocketBase: the server (`--url` or `POCKETBASE_URL`).
+    pub pb_url: Option<String>,
+    /// PocketBase: its `data.db`, read-only, for the password hashes.
+    pub sqlite: Option<PathBuf>,
+    /// PocketBase: `POCKETBASE_TOKEN` (a superuser token).
+    pub pb_token_env: Option<String>,
+    /// PocketBase: `POCKETBASE_ADMIN_EMAIL` (the password is `key_env`).
+    pub pb_email_env: Option<String>,
     /// The Appwrite endpoint (`https://cloud.appwrite.io/v1`).
     pub endpoint: String,
     /// The Appwrite project id.
@@ -78,6 +88,7 @@ fn secret_of(kind: Kind) -> (&'static str, &'static str) {
         Kind::Appwrite => (KEY_ENV, "Appwrite API key of the source project"),
         Kind::Supabase => (crate::import::supabase::URL_ENV, "Supabase database URL (read-only use)"),
         Kind::Firebase => (crate::import::firebase::KEY_ENV, "Firebase password hash signer key (base64)"),
+        Kind::Pocketbase => ("POCKETBASE_TOKEN or POCKETBASE_ADMIN_PASSWORD", "PocketBase superuser password"),
     }
 }
 
@@ -335,6 +346,72 @@ fn other(
             let result = firebase::run(&users, &params, &dst, &args.dir, &mut state, out);
             finish_run(args, &state, result, out)
         }
+        Kind::Pocketbase => pocketbase_import(args, env, input, out, err),
         Kind::Appwrite => unreachable!("handled by import"),
     }
+}
+
+/// How to sign in to PocketBase: a superuser token, or a superuser's email
+/// (from the environment, or typed at the terminal) and password (from the
+/// environment, a hidden prompt or stdin).
+fn pocketbase_auth(
+    args: &ImportArgs,
+    input: &mut dyn BufRead,
+    err: &mut dyn Write,
+) -> Result<crate::import::pocketbase::Auth, Failure> {
+    use crate::import::pocketbase::{Auth, EMAIL_ENV, TOKEN_ENV};
+    if let Some(t) = args.pb_token_env.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        return Ok(Auth::Token(Secret::new(t)));
+    }
+    let email = match args.pb_email_env.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+        Some(e) => e.to_string(),
+        None if args.tty => {
+            let _ = write!(err, "PocketBase superuser email: ");
+            let _ = err.flush();
+            let mut line = String::new();
+            input.read_line(&mut line).map_err(|e| usage(format!("cannot read the email: {e}")))?;
+            line.trim().to_string()
+        }
+        None => String::new(),
+    };
+    if email.is_empty() {
+        return Err(usage(format!(
+            "sign in to PocketBase as a superuser: set {TOKEN_ENV}, or {EMAIL_ENV} with POCKETBASE_ADMIN_PASSWORD \
+             (or type the password at the hidden prompt)"
+        )));
+    }
+    Ok(Auth::Password { email, password: read_key(args, input)? })
+}
+
+fn pocketbase_import(
+    args: &ImportArgs,
+    env: CliEnv,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<i32, Failure> {
+    use crate::import::pocketbase::{self, Hashes, URL_ENV};
+    let io = |e: std::io::Error| runtime(e);
+    let phases = pocketbase::phases(args.only.as_deref()).map_err(usage)?;
+    let url = args.pb_url.as_deref().map(str::trim).filter(|u| !u.is_empty()).ok_or_else(|| {
+        usage(format!("--url (or {URL_ENV}) names the PocketBase server, e.g. http://127.0.0.1:8090"))
+    })?;
+    let base = Endpoint::parse(url).map_err(|e| usage(format!("--url: {e}")))?;
+    // A wrong file fails before anything else is asked.
+    let sqlite = match &args.sqlite {
+        Some(p) => Some(Hashes::open_sqlite(p).map_err(|e| usage(format!("--sqlite: {e:#}")))?),
+        None => None,
+    };
+    let tag = format!("pocketbase:{}", base.base());
+    let (dst, mut state, project) = target(args, &env, &tag, out, err)?;
+    let auth = pocketbase_auth(args, input, err)?;
+    let src = pocketbase::Source::connect(base.base(), auth).map_err(|e| runtime(format!("{e:#}")))?;
+    let inv = pocketbase::inventory(&src, &phases, sqlite).map_err(|e| runtime(format!("{e:#}")))?;
+    pocketbase::print_inventory(&inv, &phases, out).map_err(io)?;
+    writeln!(out, "into Zarpa project {}", term::line(&project)).map_err(io)?;
+    if !go_on(args, input, out, err)? {
+        return Ok(exit::OK);
+    }
+    let result = pocketbase::run(&src, &dst, &args.dir, &mut state, &phases, &inv, out);
+    finish_run(args, &state, result, out)
 }
