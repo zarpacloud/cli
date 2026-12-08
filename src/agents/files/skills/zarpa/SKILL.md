@@ -39,6 +39,7 @@ Zarpa serves the Appwrite REST API (use `appwrite` 29.x in browsers and `node-ap
 - `references/mail.md`: the project's own provider, sending, system templates
 - `references/video.md`: videos, renditions, captions, playback
 - `references/sdk.md`: Appwrite SDKs and `@zarpa/sdk`
+- `references/saas-domains.md`: multi-tenant apps: customers' own domains, domain events, host to tenant
 - `references/limits-and-plans.md`: plan limits and fixed limits
 - `references/traffic.md`: keeping traffic low, usage, what stops at a limit
 - `references/compat.md`: what is served, what answers 501

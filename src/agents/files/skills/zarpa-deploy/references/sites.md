@@ -40,7 +40,7 @@ Use hashed file names (cached a year), images under 500 KB, no videos or source 
 
 ## Custom domains
 
-`npx zarpa domains add <domain> [--site <id>]` (MCP `site` op `domain.add`; `deploy` scope, no approval) prints: TXT `_zarpa-challenge.<domain>` = `zarpa-verify=<token>` (first proof only) and a CNAME to the site's default host (root domain: A/AAAA or ALIAS). `npx zarpa domains verify <domain>` checks now (exit 1 until verified); HTTPS follows. Later only the pointing is re-checked (6 h; hourly when failing): the first failure warns the owners, 3 drop it; fixed DNS restores it within 7 days (later: TXT again). Not a web platform: API calls from its pages need one. Removing a verified one with an agent token waits for approval. `custom_domains` per project: Free 1, Pro 10, Team 50.
+`npx zarpa domains add <domain> [--site <id>]` (MCP `site` op `domain.add`; `deploy` scope, no approval) prints: a subdomain one CNAME to `<token>.edge.zarpa.run` (or TXT + CNAME), a root TXT + A/AAAA or ALIAS, a wildcard two CNAMEs ([SaaS](saas-domains.md)). `npx zarpa domains verify <domain>` checks now (exit 1 until verified); HTTPS follows. Later only the pointing is re-checked (6 h; hourly when failing): the first failure warns the owners, 3 drop it; fixed DNS restores it within 7 days (later: TXT again). Not a web platform: API calls from its pages need one. Removing a verified one with an agent token waits for approval. `custom_domains` per project: Free 0, Pro 10, Team 50.
 
 ## Limits
 
