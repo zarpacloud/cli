@@ -1,0 +1,4 @@
+[
+  { "$id": "welcome", "title": "Welcome", "body": "Your first note.", "pinned": true, "dueAt": "@now+2d" },
+  { "$id": "groceries", "title": "Groceries", "body": "Milk, bread", "pinned": false, "dueAt": "@now-3d" }
+]

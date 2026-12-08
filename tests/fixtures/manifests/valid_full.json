@@ -1,0 +1,102 @@
+{
+  "$schema": "https://github.com/OmeniusCorp/zarpa-cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "acortador",
+  "name": {
+    "es": "Acortador de enlaces",
+    "en": "Link shortener",
+    "pt": "Encurtador de links",
+    "zh": "短链接",
+    "ja": "リンク短縮"
+  },
+  "description": {
+    "es": "Crea enlaces cortos, cuenta clics y mira de dónde vienen.",
+    "en": "Create short links, count clicks and see where they come from.",
+    "pt": "Crie links curtos, conte cliques e veja de onde vêm.",
+    "zh": "创建短链接，统计点击并查看来源。",
+    "ja": "短いリンクを作成し、クリック数と流入元を確認します。"
+  },
+  "category": "tool",
+  "accent": "#2563eb",
+  "requires": ["db", "auth", "storage", "functions", "cron"],
+  "database": { "id": "main", "name": "Main" },
+  "collections": [
+    {
+      "id": "links",
+      "name": "Links",
+      "documentSecurity": true,
+      "permissions": ["create(\"users\")"],
+      "attributes": [
+        { "key": "slug", "type": "string", "required": true, "size": 64 },
+        { "key": "target", "type": "url", "required": true },
+        { "key": "title", "type": "string", "required": false, "size": 200, "default": "" },
+        { "key": "clicks", "type": "integer", "required": false, "min": 0, "default": 0 },
+        { "key": "status", "type": "enum", "required": false, "elements": ["active", "paused"], "default": "active" },
+        { "key": "tags", "type": "string", "required": false, "array": true, "size": 32 },
+        { "key": "expiresAt", "type": "datetime", "required": false }
+      ],
+      "indexes": [
+        { "key": "slug_unique", "type": "unique", "attributes": ["slug"] },
+        { "key": "recent", "type": "key", "attributes": ["status", "$createdAt"], "orders": ["ASC", "DESC"] },
+        { "key": "title_search", "type": "fulltext", "attributes": ["title"] }
+      ]
+    },
+    {
+      "id": "pages",
+      "name": "Public pages",
+      "public": true,
+      "documentSecurity": false,
+      "permissions": ["read(\"any\")", "write(\"team:editors/owner\")"],
+      "attributes": [
+        { "key": "heading", "type": "string", "required": true, "size": 120 },
+        { "key": "ratio", "type": "float", "required": false, "min": 0, "max": 1.5 },
+        { "key": "visible", "type": "boolean", "required": false, "default": true }
+      ],
+      "indexes": []
+    }
+  ],
+  "buckets": [
+    {
+      "id": "covers",
+      "name": "Covers",
+      "fileSecurity": true,
+      "permissions": ["create(\"users/verified\")"],
+      "maximumFileSize": 5000000,
+      "allowedFileExtensions": ["png", "jpg", "webp"]
+    }
+  ],
+  "functions": [
+    {
+      "id": "rollup",
+      "name": "Daily click rollup",
+      "path": "functions/rollup",
+      "runtime": "node-22",
+      "entrypoint": "src/main.js",
+      "execute": ["team:editors"],
+      "schedule": "0 3 * * *",
+      "events": ["databases.main.collections.links.documents.*.create"],
+      "timeout": 60
+    }
+  ],
+  "serverKey": { "scopes": ["documents.read", "documents.write"] },
+  "env": [
+    {
+      "name": "SHORT_DOMAIN",
+      "secret": false,
+      "required": false,
+      "default": "localhost:3000",
+      "description": { "es": "Dominio de los enlaces cortos.", "en": "Domain of the short links." }
+    },
+    {
+      "name": "SAFE_BROWSING_KEY",
+      "secret": true,
+      "required": false,
+      "description": { "es": "Llave opcional para revisar destinos.", "en": "Optional key to check targets." }
+    }
+  ],
+  "seed": {
+    "users": [{ "id": "demo", "name": "Demo", "email": "demo@example.com" }],
+    "documentsDir": "seed"
+  },
+  "app": { "framework": "nextjs", "port": 3000 }
+}

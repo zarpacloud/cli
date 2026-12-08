@@ -1,0 +1,624 @@
+//! The `zarpa.json` contract: schema rules, semantic rules and `zarpa validate`.
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use zarpa_cli::commands::validate;
+use zarpa_cli::exit;
+use zarpa_cli::manifest::{AttrType, BUILTIN_ENV, Capability, Issue, RUNTIME_SCOPES, validate};
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/manifests").join(name)
+}
+
+fn load(name: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(fixture(name)).unwrap()).unwrap()
+}
+
+fn issues(v: &Value) -> Vec<Issue> {
+    validate(v).expect_err("manifest should be invalid")
+}
+
+/// Some issue sits at exactly `path` and its message mentions `needle`.
+fn assert_issue(v: &Value, path: &str, needle: &str) {
+    let all = issues(v);
+    assert!(
+        all.iter().any(|i| i.path == path && i.message.contains(needle)),
+        "no issue at {path:?} mentioning {needle:?}; got {all:#?}"
+    );
+}
+
+/// The minimal manifest with one collection, ready to be bent by a test.
+fn with_collection(collection: Value) -> Value {
+    let mut v = load("valid_min.json");
+    v["requires"] = json!(["db"]);
+    v["collections"] = json!([collection]);
+    v
+}
+
+fn links() -> Value {
+    json!({
+        "id": "links", "name": "Links", "documentSecurity": false,
+        "permissions": [],
+        "attributes": [{ "key": "slug", "type": "string", "required": true, "size": 64 }],
+        "indexes": []
+    })
+}
+
+// ---- fixtures --------------------------------------------------------------
+
+#[test]
+fn valid_full_fixture_passes() {
+    let m = validate(&load("valid_full.json")).expect("valid_full.json is valid");
+    assert_eq!(m.id, "acortador");
+    assert_eq!(m.collections.len(), 2);
+    assert_eq!(m.collections[0].attributes[0].kind, AttrType::String);
+    assert!(m.requires.contains(&Capability::Functions));
+    assert!(m.collections[1].public);
+}
+
+#[test]
+fn valid_min_fixture_passes_with_defaults() {
+    let m = validate(&load("valid_min.json")).expect("valid_min.json is valid");
+    assert_eq!((m.database.id.as_str(), m.database.name.as_str()), ("main", "Main"));
+    assert!(m.collections.is_empty() && m.buckets.is_empty() && m.functions.is_empty() && m.env.is_empty());
+    assert!(m.server_key.is_none() && m.seed.is_none());
+}
+
+#[test]
+fn constants_match_the_contract() {
+    assert_eq!(
+        RUNTIME_SCOPES,
+        ["documents.read", "documents.write", "rows.read", "rows.write", "files.read", "files.write"]
+    );
+    assert_eq!(
+        BUILTIN_ENV,
+        [
+            "NEXT_PUBLIC_ZARPA_ENDPOINT",
+            "NEXT_PUBLIC_ZARPA_PROJECT",
+            "NEXT_PUBLIC_ZARPA_DATABASE",
+            "ZARPA_API_KEY",
+            "ZARPA_DEMO_EMAIL",
+            "ZARPA_DEMO_PASSWORD"
+        ]
+    );
+}
+
+// ---- schema rules ----------------------------------------------------------
+
+#[test]
+fn missing_locale_is_reported() {
+    let mut v = load("valid_full.json");
+    v["name"].as_object_mut().unwrap().remove("ja");
+    assert_issue(&v, "/name", "ja");
+}
+
+#[test]
+fn unknown_field_is_reported() {
+    let mut v = load("valid_min.json");
+    v["colour"] = json!("red");
+    assert_issue(&v, "", "colour");
+}
+
+#[test]
+fn bad_template_id_is_reported() {
+    let mut v = load("valid_min.json");
+    v["id"] = json!("Bad_Id");
+    assert_issue(&v, "/id", "Bad_Id");
+}
+
+#[test]
+fn unknown_capability_is_reported() {
+    let mut v = load("valid_min.json");
+    v["requires"] = json!(["db", "gpu"]);
+    assert_issue(&v, "/requires/1", "gpu");
+}
+
+#[test]
+fn bucket_over_five_gigabytes_is_reported() {
+    let mut v = load("valid_full.json");
+    v["buckets"][0]["maximumFileSize"] = json!(5_000_000_001u64);
+    assert_issue(&v, "/buckets/0/maximumFileSize", "5000000000");
+}
+
+#[test]
+fn function_timeout_is_bounded() {
+    let mut v = load("valid_full.json");
+    v["functions"][0]["timeout"] = json!(901);
+    assert_issue(&v, "/functions/0/timeout", "900");
+}
+
+#[test]
+fn seed_user_email_must_be_an_email() {
+    let mut v = load("valid_full.json");
+    v["seed"]["users"][0]["email"] = json!("not-an-email");
+    assert_issue(&v, "/seed/users/0/email", "email");
+}
+
+#[test]
+fn invalid_json_type_does_not_panic() {
+    assert_issue(&json!([]), "", "object");
+}
+
+// ---- semantic rules --------------------------------------------------------
+
+#[test]
+fn public_role_without_public_flag_fails() {
+    let mut c = links();
+    c["permissions"] = json!(["read(\"any\")"]);
+    assert_issue(&with_collection(c), "/collections/0/permissions", "public");
+}
+
+#[test]
+fn guests_role_on_bucket_without_public_flag_fails() {
+    let mut v = load("valid_full.json");
+    v["buckets"][0]["permissions"] = json!(["read(\"guests\")"]);
+    assert_issue(&v, "/buckets/0/permissions", "public");
+}
+
+#[test]
+fn public_collection_with_pii_field_fails() {
+    let mut c = links();
+    c["public"] = json!(true);
+    c["permissions"] = json!(["read(\"any\")"]);
+    c["attributes"] = json!([{ "key": "email", "type": "email", "required": false }]);
+    assert_issue(&with_collection(c), "/collections/0", "email");
+}
+
+#[test]
+fn pii_words_match_whole_words_only() {
+    let mut c = links();
+    c["public"] = json!(true);
+    c["attributes"] = json!([
+        { "key": "structure", "type": "string", "required": false, "size": 10 },
+        { "key": "midnight", "type": "boolean", "required": false }
+    ]);
+    assert!(validate(&with_collection(c.clone())).is_ok());
+    c["attributes"] = json!([{ "key": "ownerRuc", "type": "string", "required": false, "size": 13 }]);
+    assert_issue(&with_collection(c), "/collections/0", "ownerRuc");
+}
+
+#[test]
+fn index_on_unknown_attribute_fails() {
+    let mut c = links();
+    c["indexes"] = json!([{ "key": "by_nope", "type": "key", "attributes": ["nope"] }]);
+    assert_issue(&with_collection(c), "/collections/0/indexes/0", "nope");
+}
+
+#[test]
+fn index_on_array_attribute_or_fulltext_on_number_fails() {
+    let mut c = links();
+    c["attributes"] = json!([
+        { "key": "tags", "type": "string", "required": false, "array": true, "size": 10 },
+        { "key": "n", "type": "integer", "required": false }
+    ]);
+    c["indexes"] = json!([
+        { "key": "by_tags", "type": "key", "attributes": ["tags"] },
+        { "key": "ft", "type": "fulltext", "attributes": ["n"] },
+        { "key": "two", "type": "key", "attributes": ["n"], "orders": ["ASC", "DESC"] }
+    ]);
+    let v = with_collection(c);
+    assert_issue(&v, "/collections/0/indexes/0", "array");
+    assert_issue(&v, "/collections/0/indexes/1", "fulltext");
+    assert_issue(&v, "/collections/0/indexes/2/orders", "orders");
+}
+
+#[test]
+fn duplicate_ids_and_keys_are_reported() {
+    let mut c = links();
+    c["attributes"] = json!([
+        { "key": "slug", "type": "string", "required": true, "size": 64 },
+        { "key": "Slug", "type": "string", "required": true, "size": 64 }
+    ]);
+    let mut v = with_collection(c.clone());
+    v["collections"] = json!([c.clone(), c]);
+    assert_issue(&v, "/collections/0/attributes/1/key", "Slug");
+    assert_issue(&v, "/collections/1/id", "links");
+
+    let mut v = load("valid_full.json");
+    let env0 = v["env"][0].clone();
+    v["env"].as_array_mut().unwrap().push(env0);
+    assert_issue(&v, "/env/2/name", "SHORT_DOMAIN");
+}
+
+#[test]
+fn string_needs_size_and_enum_needs_elements() {
+    let mut c = links();
+    c["attributes"] = json!([
+        { "key": "a", "type": "string", "required": false },
+        { "key": "b", "type": "string", "required": false, "size": 16385 },
+        { "key": "c", "type": "enum", "required": false }
+    ]);
+    let v = with_collection(c);
+    assert_issue(&v, "/collections/0/attributes/0", "size");
+    assert_issue(&v, "/collections/0/attributes/1", "16384");
+    assert_issue(&v, "/collections/0/attributes/2", "elements");
+}
+
+#[test]
+fn defaults_follow_engine_rules() {
+    let mut c = links();
+    c["attributes"] = json!([
+        { "key": "a", "type": "string", "required": true, "size": 5, "default": "x" },
+        { "key": "b", "type": "string", "required": false, "array": true, "size": 5, "default": "x" },
+        { "key": "c", "type": "integer", "required": false, "default": "1" },
+        { "key": "d", "type": "enum", "required": false, "elements": ["on"], "default": "off" },
+        { "key": "e", "type": "string", "required": false, "size": 2, "default": "ñññ" },
+        { "key": "f", "type": "integer", "required": false, "min": 5, "max": 1 }
+    ]);
+    let v = with_collection(c);
+    assert_issue(&v, "/collections/0/attributes/0/default", "required");
+    assert_issue(&v, "/collections/0/attributes/1/default", "array");
+    assert_issue(&v, "/collections/0/attributes/2/default", "integer");
+    assert_issue(&v, "/collections/0/attributes/3/default", "elements");
+    assert_issue(&v, "/collections/0/attributes/4/default", "2");
+    assert_issue(&v, "/collections/0/attributes/5", "min");
+}
+
+#[test]
+fn bad_permission_syntax_fails() {
+    let mut c = links();
+    c["permissions"] = json!(["read(any)"]);
+    assert_issue(&with_collection(c), "/collections/0/permissions/0", "read(any)");
+}
+
+#[test]
+fn permission_grammar_accepts_every_role_form() {
+    let mut c = links();
+    c["permissions"] = json!([
+        "read(\"users\")",
+        "read(\"users/verified\")",
+        "update(\"user:abc123\")",
+        "update(\"user:abc123/verified\")",
+        "delete(\"team:t1\")",
+        "delete(\"team:t1/owner\")",
+        "write(\"member:m1\")",
+        "create(\"label:vip\")"
+    ]);
+    assert!(validate(&with_collection(c.clone())).is_ok());
+    for bad in [
+        "read(\"label:no-dash\")",
+        "admin(\"users\")",
+        "read(\"user:\")",
+        "read('users')",
+        "read(\"team:.x\")",
+        "read(\"user:-a\")",
+        "read(\"users/unverified\")",
+    ] {
+        c["permissions"] = json!([bad]);
+        assert_issue(&with_collection(c.clone()), "/collections/0/permissions/0", bad);
+    }
+}
+
+#[test]
+fn function_execute_roles_are_checked() {
+    let mut v = load("valid_full.json");
+    v["functions"][0]["execute"] = json!(["users", "read(\"users\")"]);
+    assert_issue(&v, "/functions/0/execute/1", "read(\"users\")");
+}
+
+#[test]
+fn functions_require_capability() {
+    let mut v = load("valid_full.json");
+    v["requires"] = json!(["db"]);
+    assert_issue(&v, "/requires", "functions");
+    assert_issue(&v, "/requires", "cron");
+    assert_issue(&v, "/requires", "storage");
+    assert_issue(&v, "/requires", "auth");
+}
+
+#[test]
+fn collections_require_db() {
+    let mut v = with_collection(links());
+    v["requires"] = json!([]);
+    assert_issue(&v, "/requires", "db");
+}
+
+#[test]
+fn schedule_needs_five_fields() {
+    let mut v = load("valid_full.json");
+    v["functions"][0]["schedule"] = json!("every day");
+    assert_issue(&v, "/functions/0/schedule", "5");
+}
+
+#[test]
+fn secret_env_cannot_be_public() {
+    let mut v = load("valid_min.json");
+    v["env"] = json!([{
+        "name": "NEXT_PUBLIC_STRIPE_SECRET", "secret": true, "required": true,
+        "description": { "es": "x", "en": "x" }
+    }]);
+    assert_issue(&v, "/env/0", "NEXT_PUBLIC_");
+}
+
+#[test]
+fn secret_env_cannot_ship_a_default() {
+    let mut v = load("valid_full.json");
+    v["env"][1]["default"] = json!("sk_live_123");
+    assert_issue(&v, "/env/1/default", "secret");
+}
+
+#[test]
+fn env_cannot_shadow_builtin() {
+    let mut v = load("valid_min.json");
+    v["env"] = json!([{
+        "name": "ZARPA_API_KEY", "secret": true, "required": true,
+        "description": { "es": "x", "en": "x" }
+    }]);
+    assert_issue(&v, "/env/0/name", "ZARPA_API_KEY");
+}
+
+#[test]
+fn env_cannot_use_the_zarpa_namespace() {
+    for (name, secret) in [("NEXT_PUBLIC_ZARPA_API_KEY", false), ("ZARPA_REGION", false), ("ZARPA_OTHER_KEY", true)] {
+        let mut v = load("valid_min.json");
+        v["env"] = json!([{
+            "name": name, "secret": secret, "required": false,
+            "description": { "es": "x", "en": "x" }
+        }]);
+        assert_issue(&v, "/env/0/name", "ZARPA_ / NEXT_PUBLIC_ZARPA_ prefix");
+    }
+    // Names that only contain ZARPA elsewhere stay valid.
+    let mut v = load("valid_min.json");
+    v["env"] = json!([{
+        "name": "MY_ZARPA_REGION", "secret": false, "required": false,
+        "description": { "es": "x", "en": "x" }
+    }]);
+    assert!(validate(&v).is_ok(), "{:?}", validate(&v).err());
+}
+
+#[test]
+fn server_key_scopes_are_runtime_only() {
+    let mut v = load("valid_full.json");
+    v["serverKey"] = json!({ "scopes": ["collections.write"] });
+    assert_issue(&v, "/serverKey/scopes/0", "collections.write");
+}
+
+#[test]
+fn template_paths_stay_inside_the_template() {
+    let mut v = load("valid_full.json");
+    v["functions"][0]["path"] = json!("../outside");
+    v["functions"][0]["entrypoint"] = json!("/etc/passwd");
+    v["seed"]["documentsDir"] = json!("seed/../../x");
+    assert_issue(&v, "/functions/0/path", "inside");
+    assert_issue(&v, "/functions/0/entrypoint", "inside");
+    assert_issue(&v, "/seed/documentsDir", "inside");
+}
+
+// ---- permission contract and smaller checks --------------------------------
+
+const PUBLIC_WRITE_NEEDLES: [&str; 3] = ["forbids public writes", "server route", "project key"];
+
+#[test]
+fn public_write_is_refused_even_when_public() {
+    for action in ["create", "update", "delete", "write"] {
+        for role in ["any", "guests"] {
+            let perm = format!("{action}(\"{role}\")");
+            let mut c = links();
+            c["public"] = json!(true);
+            c["permissions"] = json!(["read(\"any\")", perm]);
+            let v = with_collection(c);
+            for needle in PUBLIC_WRITE_NEEDLES {
+                assert_issue(&v, "/collections/0/permissions/1", needle);
+            }
+            assert_issue(&v, "/collections/0/permissions/1", &perm);
+        }
+    }
+}
+
+#[test]
+fn public_write_is_refused_without_public_flag_too() {
+    let mut c = links();
+    c["permissions"] = json!(["create(\"any\")"]);
+    assert_issue(&with_collection(c), "/collections/0/permissions/0", "forbids public writes");
+}
+
+#[test]
+fn bucket_cannot_allow_anonymous_upload() {
+    for perm in ["create(\"any\")", "create(\"guests\")", "write(\"any\")", "update(\"guests\")", "delete(\"any\")"] {
+        let mut v = load("valid_full.json");
+        v["buckets"][0]["public"] = json!(true);
+        v["buckets"][0]["permissions"] = json!(["read(\"any\")", perm]);
+        for needle in PUBLIC_WRITE_NEEDLES {
+            assert_issue(&v, "/buckets/0/permissions/1", needle);
+        }
+    }
+}
+
+#[test]
+fn public_flag_still_unlocks_public_read() {
+    let mut v = load("valid_full.json");
+    v["buckets"][0]["public"] = json!(true);
+    v["buckets"][0]["permissions"] = json!(["read(\"any\")", "create(\"users\")"]);
+    assert!(validate(&v).is_ok(), "{:#?}", validate(&v).err());
+}
+
+#[test]
+fn attribute_default_formats_are_checked() {
+    let mut c = links();
+    c["attributes"] = json!([
+        { "key": "u", "type": "url", "required": false, "default": "nope" },
+        { "key": "d", "type": "datetime", "required": false, "default": "yesterday" },
+        { "key": "i", "type": "ip", "required": false, "default": "1.2.3" },
+        { "key": "e", "type": "email", "required": false, "default": "no-at-sign" },
+        { "key": "j", "type": "url", "required": false, "default": "javascript:alert(1)" }
+    ]);
+    let v = with_collection(c.clone());
+    for (i, kind) in ["url", "datetime", "ip", "email", "url"].iter().enumerate() {
+        assert_issue(&v, &format!("/collections/0/attributes/{i}/default"), kind);
+    }
+    c["attributes"] = json!([
+        { "key": "u", "type": "url", "required": false, "default": "https://example.com/a" },
+        { "key": "d", "type": "datetime", "required": false, "default": "2026-01-01T00:00:00Z" },
+        { "key": "i", "type": "ip", "required": false, "default": "::1" },
+        { "key": "e", "type": "email", "required": false, "default": "a@example.com" }
+    ]);
+    assert!(validate(&with_collection(c)).is_ok());
+}
+
+#[test]
+fn datetime_defaults_accept_the_engine_forms() {
+    for ok in [
+        "2026-01-01",
+        "2026-01-01 08:30:00",
+        "2026-01-01T08:30:00",
+        "2026-01-01 08:30:00.250",
+        "2026-01-01T08:30:00+05:00",
+    ] {
+        let mut c = links();
+        c["attributes"] = json!([{ "key": "d", "type": "datetime", "required": false, "default": ok }]);
+        assert!(validate(&with_collection(c)).is_ok(), "{ok} should be accepted");
+    }
+    for bad in ["2026-13-01", "2026-01-01 25:00:00", "01/02/2026", "2026-01-01T08:30"] {
+        let mut c = links();
+        c["attributes"] = json!([{ "key": "d", "type": "datetime", "required": false, "default": bad }]);
+        assert_issue(&with_collection(c), "/collections/0/attributes/0/default", "datetime");
+    }
+}
+
+#[test]
+fn fields_the_engine_would_drop_are_reported() {
+    let mut c = links();
+    c["attributes"] = json!([
+        { "key": "u", "type": "url", "required": false, "size": 9999 },
+        { "key": "s", "type": "string", "required": false, "size": 5, "elements": ["a"] },
+        { "key": "b", "type": "boolean", "required": false, "min": 0, "max": 1 }
+    ]);
+    let v = with_collection(c);
+    assert_issue(&v, "/collections/0/attributes/0/size", "string");
+    assert_issue(&v, "/collections/0/attributes/1/elements", "enum");
+    assert_issue(&v, "/collections/0/attributes/2/min", "integer");
+    assert_issue(&v, "/collections/0/attributes/2/max", "integer");
+}
+
+#[test]
+fn public_function_needs_opt_in() {
+    let mut v = load("valid_full.json");
+    v["functions"][0]["execute"] = json!(["any"]);
+    assert_issue(&v, "/functions/0/execute", "public");
+    v["functions"][0]["public"] = json!(true);
+    assert!(validate(&v).is_ok());
+}
+
+#[test]
+fn secret_looking_env_must_be_secret() {
+    let mut v = load("valid_full.json");
+    v["env"][0] = json!({
+        "name": "STRIPE_SECRET_KEY", "secret": false, "required": false, "default": "sk_live_abc",
+        "description": { "es": "x", "en": "x" }
+    });
+    assert_issue(&v, "/env/0/secret", "STRIPE_SECRET_KEY");
+    assert_issue(&v, "/env/0/default", "key");
+
+    // Browser keys are public by design and keep their NEXT_PUBLIC_ name.
+    v["env"][0] = json!({
+        "name": "NEXT_PUBLIC_MAPS_API_KEY", "secret": false, "required": false,
+        "description": { "es": "x", "en": "x" }
+    });
+    assert!(validate(&v).is_ok());
+}
+
+#[test]
+fn next_public_secret_names_are_refused() {
+    let mut v = load("valid_full.json");
+    for name in ["NEXT_PUBLIC_STRIPE_SECRET_KEY", "NEXT_PUBLIC_DB_PASSWORD", "NEXT_PUBLIC_PRIVATE_KEY"] {
+        v["env"][0] = json!({
+            "name": name, "secret": false, "required": false,
+            "description": { "es": "x", "en": "x" }
+        });
+        assert_issue(&v, "/env/0/name", "drop the NEXT_PUBLIC_ prefix");
+    }
+    // Clearly public names, and browser keys and tokens, stay allowed.
+    for name in [
+        "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
+        "NEXT_PUBLIC_VAPID_PUBLIC_KEY",
+        "NEXT_PUBLIC_MAPS_API_KEY",
+        "NEXT_PUBLIC_MAPBOX_TOKEN",
+    ] {
+        v["env"][0] = json!({
+            "name": name, "secret": false, "required": false,
+            "description": { "es": "x", "en": "x" }
+        });
+        assert!(validate(&v).is_ok(), "{name}: {:#?}", validate(&v).err());
+    }
+}
+
+#[test]
+fn seed_emails_use_reserved_domains() {
+    let mut v = load("valid_full.json");
+    v["seed"]["users"][0]["email"] = json!("someone@gmail.com");
+    assert_issue(&v, "/seed/users/0/email", "example.com");
+    for ok in ["a@example.org", "a@demo.test", "a@x.example"] {
+        v["seed"]["users"][0]["email"] = json!(ok);
+        assert!(validate(&v).is_ok(), "{ok}");
+    }
+}
+
+#[test]
+fn integral_floats_count_as_integers() {
+    let mut v = load("valid_full.json");
+    v["app"]["port"] = json!(3000.0);
+    v["functions"][0]["timeout"] = json!(60.0);
+    let m = validate(&v).expect("integral floats are integers");
+    assert_eq!((m.app.port, m.functions[0].timeout), (3000, Some(60)));
+}
+
+#[test]
+fn template_root_and_nul_paths_are_refused() {
+    let mut v = load("valid_full.json");
+    v["functions"][0]["path"] = json!(".");
+    v["functions"][0]["entrypoint"] = json!("src/ma\u{0}in.js");
+    assert_issue(&v, "/functions/0/path", "inside");
+    assert_issue(&v, "/functions/0/entrypoint", "inside");
+}
+
+// ---- zarpa validate --------------------------------------------------------
+
+fn run(path: &Path) -> (i32, String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = validate::run(path, &mut out, &mut err);
+    (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}
+
+#[test]
+fn validate_command_accepts_valid_manifest() {
+    let (code, out, _) = run(&fixture("valid_full.json"));
+    assert_eq!(code, exit::OK);
+    assert!(out.contains("acortador"), "{out}");
+}
+
+#[test]
+fn validate_command_prints_path_and_message_per_issue() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zarpa.json");
+    let mut v = load("valid_full.json");
+    v["serverKey"] = json!({ "scopes": ["collections.write"] });
+    v["name"].as_object_mut().unwrap().remove("ja");
+    std::fs::write(&path, serde_json::to_string(&v).unwrap()).unwrap();
+    let (code, out, _) = run(&path);
+    assert_eq!(code, exit::USAGE);
+    assert!(out.lines().any(|l| l.starts_with("/name: ") && l.contains("ja")), "{out}");
+}
+
+#[test]
+fn validate_command_reports_bad_json_and_missing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zarpa.json");
+    std::fs::write(&path, "{ nope").unwrap();
+    let (code, out, _) = run(&path);
+    assert_eq!(code, exit::USAGE);
+    assert!(out.contains("JSON"), "{out}");
+
+    let (code, _, err) = run(&dir.path().join("missing.json"));
+    assert_eq!(code, exit::USAGE);
+    assert!(err.contains("missing.json"), "{err}");
+}
+
+#[test]
+fn binary_exit_codes() {
+    let bin = env!("CARGO_BIN_EXE_zarpa");
+    let status = |args: &[&str]| std::process::Command::new(bin).args(args).output().unwrap().status.code();
+    assert_eq!(status(&["validate", fixture("valid_min.json").to_str().unwrap()]), Some(exit::OK));
+    assert_eq!(status(&["validate", fixture("nope.json").to_str().unwrap()]), Some(exit::USAGE));
+    assert_eq!(status(&["--bogus"]), Some(exit::USAGE));
+    // No project here: a usage error, before any network call.
+    assert_eq!(status(&["doctor", "--dir", fixture("").to_str().unwrap()]), Some(exit::USAGE));
+}
