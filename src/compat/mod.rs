@@ -1,10 +1,12 @@
-//! `zarpa doctor --compat`: what an app built on Appwrite, Supabase or
-//! Firebase uses, file by file, whether Zarpa serves it, and a migration
-//! plan. Read-only and local: nothing is executed, links are not followed,
-//! dependencies and build outputs are skipped, at most 5 MB is read.
+//! `zarpa doctor --compat`: what an app built on Appwrite, Supabase,
+//! Firebase or PocketBase uses, file by file, whether Zarpa serves it, and
+//! a migration plan. Read-only and local: nothing is executed, links are
+//! not followed, dependencies and build outputs are skipped, at most 5 MB
+//! is read.
 pub mod matrix;
 pub mod rules_appwrite;
 pub mod rules_firebase;
+pub mod rules_pocketbase;
 pub mod rules_supabase;
 pub mod scan;
 
@@ -16,7 +18,7 @@ use std::path::Path;
 /// One use of another backend in the code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
-    /// `appwrite`, `supabase` or `firebase`.
+    /// `appwrite`, `supabase`, `firebase` or `pocketbase`.
     pub source: String,
     /// What is used (`databases.listDocuments`, `.rpc()`, `Firestore`).
     pub usage: String,
@@ -105,6 +107,7 @@ pub fn scan(dir: &Path, matrix: &Matrix) -> Report {
     rules_appwrite::apply(&pkg, &files.files, matrix, &mut r);
     rules_supabase::apply(&pkg, &files.files, &mut r);
     rules_firebase::apply(&pkg, &files.files, &mut r);
+    rules_pocketbase::apply(&pkg, &files.files, &mut r);
     r
 }
 
@@ -118,9 +121,9 @@ pub(crate) fn uses(pkg: &Pkg, deps: &[&str]) -> bool {
 pub fn render(r: &Report, out: &mut dyn std::io::Write) -> std::io::Result<()> {
     use crate::term::line;
     if r.findings.is_empty() && r.sdks.is_empty() {
-        return writeln!(out, "no Appwrite, Supabase or Firebase use found");
+        return writeln!(out, "no Appwrite, Supabase, Firebase or PocketBase use found");
     }
-    for source in ["appwrite", "supabase", "firebase"] {
+    for source in ["appwrite", "supabase", "firebase", "pocketbase"] {
         let mine: Vec<&Finding> = r.findings.iter().filter(|f| f.source == source).collect();
         if mine.is_empty() && !r.sdks.iter().any(|s| s.source == source) {
             continue;
