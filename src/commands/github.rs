@@ -2,10 +2,10 @@
 //!
 //! - `status`: the link (repository, branch, folder) and the last 5 runs.
 //! - `connect [--repo owner/name] [--branch B] [--root DIR] [--no-previews]
-//!   [--silent]`: links the site to the repository. Defaults come from git:
-//!   the `origin` remote, the current branch (else the repository's default
-//!   branch) and the folder inside the repository, plus `site.root` of
-//!   `zarpa.json`. The repository is looked up in the GitHub accounts the
+//!   [--silent]`: links the site to the repository. Defaults: the `origin`
+//!   remote, the repository's default branch (a different branch checked
+//!   out here only gets a note: `--branch` chooses it) and the folder
+//!   inside the repository, plus `site.root` of `zarpa.json`. The repository is looked up in the GitHub accounts the
 //!   organization connected; connecting an account is done once by a
 //!   person in the console, so when none sees the repository the command
 //!   stops with the fix `github_app_not_installed` and the console page
@@ -314,7 +314,10 @@ fn repo_flag(raw: &str) -> Option<String> {
 /// What `connect` sends, worked out from flags and git before any request.
 struct Plan {
     repo: String,
+    /// `--branch`; without it, the repository's default branch.
     branch: Option<String>,
+    /// The branch checked out here, only to warn when it is not the one linked.
+    local_branch: Option<String>,
     root: String,
 }
 
@@ -346,7 +349,10 @@ fn plan(args: &GithubArgs, res: &Resource, l: Locale) -> Result<Plan, Problem> {
             )
         })?,
     };
-    let branch = branch.clone().or_else(|| git::current_branch(&args.dir));
+    // The production branch is never the work branch checked out by
+    // default: linking publishes it at once.
+    let branch = branch.clone().filter(|b| !b.trim().is_empty());
+    let local_branch = git::current_branch(&args.dir);
     let root = match root {
         Some(r) => clean_root(r),
         None => {
@@ -354,7 +360,7 @@ fn plan(args: &GithubArgs, res: &Resource, l: Locale) -> Result<Plan, Problem> {
             join_root(&here, res.manifest_root.as_deref().unwrap_or(""))
         }
     };
-    Ok(Plan { repo, branch, root })
+    Ok(Plan { repo, branch, local_branch, root })
 }
 
 fn github(
@@ -446,7 +452,7 @@ fn github(
                 )
                 .fixed_by(fix_json(fix, l, Some(&url))));
             };
-            ctx.connect(&plan, &found, *previews, *silent, out).map_err(|e| e.into_problem(io))?;
+            ctx.connect(&plan, &found, *previews, *silent, out, err).map_err(|e| e.into_problem(io))?;
         }
         GithubAction::Disconnect => ctx.disconnect(out).map_err(|e| e.into_problem(io))?,
         GithubAction::Deploy { branch, wait } => {
@@ -603,9 +609,40 @@ impl Ctx<'_> {
         previews: bool,
         silent: bool,
         out: &mut dyn Write,
+        err: &mut dyn Write,
     ) -> Result<(), StepError> {
         let l = self.l;
-        let branch = plan.branch.clone().filter(|b| !b.is_empty()).unwrap_or_else(|| f.default_branch.clone());
+        let branch = match (&plan.branch, f.default_branch.as_str()) {
+            (Some(b), _) => b.clone(),
+            (None, "") => {
+                return Err(Problem::new(
+                    exit::USAGE,
+                    "branch_missing",
+                    self.tr(
+                        "GitHub no dice cuál es la rama principal del repositorio: elige la rama de producción con --branch <rama>",
+                        "GitHub does not say which branch is the repository's main one: choose the production branch with --branch <branch>",
+                    ),
+                )
+                .into());
+            }
+            (None, default) => default.to_string(),
+        };
+        if plan.branch.is_none()
+            && let Some(local) = plan.local_branch.as_deref().filter(|b| *b != branch)
+        {
+            // Both languages: this note decides what goes live.
+            let (b, local) = (term::line(&branch), term::line(local));
+            writeln!(
+                err,
+                "Nota: se enlaza la rama principal del repositorio, {b}, no tu rama actual {local}. Para publicar \
+                 otra rama, vuelve a ejecutar con --branch {local}."
+            )?;
+            writeln!(
+                err,
+                "Note: linking the repository's main branch, {b}, not your current branch {local}. To publish \
+                 another branch, run again with --branch {local}."
+            )?;
+        }
         let mut body = json!({
             "installationId": f.installation,
             "repositoryId": f.repository,

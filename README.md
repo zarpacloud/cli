@@ -415,7 +415,7 @@ admin in the console (organization settings): it installs the Zarpa app on
 the GitHub account or organization that owns the repositories. After that:
 
 ```sh
-zarpa github connect            # inside the repository: origin remote, current branch, current folder
+zarpa github connect            # inside the repository: origin remote, main branch, current folder
 zarpa github connect --repo acme/web --branch main --root apps/web
 zarpa github status             # repository, branch, folder and the last 5 deployments
 zarpa github deploy             # deploy the production branch now and wait (--branch, --no-wait)
@@ -423,7 +423,8 @@ zarpa github disconnect         # what is published stays online
 ```
 
 - `connect` takes its defaults from git: the `origin` remote on GitHub (SSH
-  or HTTPS), the current branch (else the repository's default branch) and
+  or HTTPS), the repository's default branch (another branch checked out
+  only gets a note: `--branch` chooses the production branch) and
   the folder you run it in, inside the repository, plus `site.root` of
   `zarpa.json`. The remote's address is never printed: it may hold a
   token. `--no-previews` turns pull request previews off; `--silent`

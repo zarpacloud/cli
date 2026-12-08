@@ -190,16 +190,24 @@ fn connect_uses_git_remote_branch_and_folder() {
     );
     let put = server.mock(|when, then| {
         when.method(PUT).path("/v1/sites/web/vcs").header("x-appwrite-key", "zk_session").json_body(json!({
-            "installationId": "123", "repositoryId": "987", "branch": "release",
+            "installationId": "123", "repositoryId": "987", "branch": "main",
             "rootDirectory": "packages/web", "previews": true, "silent": false, "locale": "en"
         }));
-        then.status(200).json_body(link("release", "packages/web"));
+        then.status(200).json_body(link("main", "packages/web"));
     });
     let w = world(&server);
     let (code, out, err) = w.run(&server, &w.args(connect()));
     assert_eq!(code, exit::OK, "{out}\n{err}");
     assert!(out.contains("acme/mono"), "{out}");
-    assert!(out.contains("release") && out.contains("packages/web"), "{out}");
+    assert!(out.contains("main") && out.contains("packages/web"), "{out}");
+    // The work branch checked out is never published by surprise: the
+    // repository's default branch is linked, and a note (Spanish first,
+    // then English) says how to choose another one.
+    assert!(!out.contains("release"), "{out}");
+    let es = err.find("Nota:").expect("Spanish note");
+    let en = err.find("Note:").expect("English note");
+    assert!(es < en, "{err}");
+    assert!(err.contains("--branch release"), "{err}");
     other.assert_calls(1);
     acme.assert_calls(1);
     put.assert_calls(1);
@@ -238,6 +246,25 @@ fn connect_uses_git_remote_branch_and_folder() {
     assert_eq!(v["repository"], "acme/mono");
     assert_eq!(v["branch"], "main");
     put.assert_calls(1);
+
+    // A repository without a default branch needs --branch: nothing is linked.
+    let server = MockServer::start();
+    engine(&server);
+    installations(&server, vec![installation("123", "acme")]);
+    repositories(
+        &server,
+        "123",
+        vec![json!({"id": "987", "fullName": "acme/mono", "private": true, "defaultBranch": "", "pushedAt": null})],
+    );
+    let put = server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web/vcs");
+        then.status(200).json_body(link("release", ""));
+    });
+    let w = world(&server);
+    let (code, _, err) = w.run(&server, &w.args(connect()));
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("--branch"), "{err}");
+    put.assert_calls(0);
 }
 
 #[test]
