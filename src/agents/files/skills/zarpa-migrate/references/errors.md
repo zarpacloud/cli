@@ -202,3 +202,55 @@ Kind `edit_file`. The bucket serves files only through signed links. Create one 
 ## traffic_protected
 
 Kind `console`. The emergency traffic brake is on for this project: lift it in the console's Traffic page (or send protected: false) before loosening its protection.
+
+## code_needs_paid_plan
+
+Kind `upgrade_plan`. Functions and apps with a server come with a paid plan. Start the free trial or upgrade in Billing; static sites keep working on the free plan.
+
+## builds_limit_reached
+
+Kind `upgrade_plan`. The organization used today's builds. They renew at midnight UTC; upgrade the plan to build more today.
+
+## project_under_review
+
+Kind `console`. This project's code is paused while we review unusual activity; its data and static sites stay available. See the project in the console or write to support.
+
+## file_scan_pending
+
+Kind `retry_after`. The file is still being checked for viruses; try again in a moment.
+
+## file_infected
+
+Kind `edit_file`. The file contains malware and was not kept. Upload a clean copy.
+
+## file_scan_unavailable
+
+Kind `retry_after`. Files cannot be checked for viruses right now, so this one was not accepted yet; try again in a few minutes.
+
+## file_unscannable
+
+Kind `upgrade_plan`. This file cannot be fully checked for viruses (too large or too deeply packed), and the free plan keeps only checked files. Upgrade the plan, then upload it again.
+
+## captcha_required
+
+Kind `console`. Complete the quick human check on the sign-up page, then try again.
+
+## github_app_not_installed
+
+Kind `console`. The GitHub account that owns the repository is not connected to this organization. A person (owner or admin) installs the Zarpa app on it from the console's organization settings, then links again ([connect the account](github.md#connect-the-account)).
+
+## github_repo_not_granted
+
+Kind `console`. The Zarpa app cannot reach this repository. On GitHub, in the owner account's settings (Installed GitHub Apps → Zarpa → Configure), add the repository, then link again.
+
+## github_disconnected
+
+Kind `console`. The app was uninstalled or suspended, the repository was taken away from it, or the account was removed from the organization. What is published stays online; give access again and link again to keep publishing.
+
+## github_source_too_large
+
+Kind `edit_file`. The repository archive is over 60 MB, or the root folder is over an upload's limits (30 000 000 bytes, 20 000 files). Choose a smaller root folder or remove heavy files (build outputs, media) from the repository.
+
+## github_root_missing
+
+Kind `edit_file`. The root folder does not exist in this commit. Fix it in the site's Git tab or with `npx zarpa github connect --root <folder>`.

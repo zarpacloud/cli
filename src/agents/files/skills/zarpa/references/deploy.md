@@ -36,6 +36,7 @@ A folder acts only on a project chosen for it: `init` in that folder, `link`, or
 - `--preview`: build and keep the active deployment; open the printed preview host.
 - `npx zarpa site rollback [--to <deploymentId>]`: activates the previous ready deployment; nothing is rebuilt.
 - `npx zarpa site list`: the address and deployments, newest first.
+- On every push and pull request: [GitHub](github.md).
 - `npx zarpa site download [--deployment <id>] [--out dir] [--archive]` and `npx zarpa fn download <id>`: a deployment's uploaded code into a new folder (secret files were never uploaded).
 
 ## Schema changes

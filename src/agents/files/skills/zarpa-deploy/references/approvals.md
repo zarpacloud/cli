@@ -22,6 +22,7 @@ An owner or admin of the organization (a person, never a token) approves or reje
 | `function.create`, `function.update`, `function.activate`, `function.variable.*`, `function.execute` | only for a function that holds or asks for a sensitive scope: `users.read`, `users.write`, `teams.write`, `providers.write`, `functions.write`, `executions.write` |
 | `provider.update`, `provider.delete`, `template.update`, `template.delete` | mail provider secrets, which provider sends, system mail templates |
 | `oauth2.update` | OAuth2 login provider settings |
+| `site.vcs.link`, `function.vcs.link` | linking a site or function to a GitHub repository, or changing the link (unlinking never waits) |
 | restore, restore undo, restore cancel | restoring the project database, swapping it back, cancelling a queued restore ([restore](restore.md)) |
 
 Agent tokens can never decide approvals, manage members, invitations or agent tokens, list or delete API keys, or suspend projects.

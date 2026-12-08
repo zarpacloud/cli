@@ -17,6 +17,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 6. `npx zarpa doctor --json` and report findings.
 7. Before a launch or after a deploy that prints large images, video files or a warning line: `npx zarpa usage` and `references/traffic.md`. A `403 project_limit_exceeded` with `limit` or a paused site is a plan limit: tell the person the renewal date and that the owner can upgrade; never retry in a loop.
 8. Own domain: `npx zarpa domains add <domain> --json`, give the person the DNS records it prints, then `npx zarpa domains verify <domain>` once they are set (exit 1 until verified). See `references/sites.md`.
+9. Publish on every push: the person connects the GitHub account once in the console; then `npx zarpa github connect --json` from the app folder (with an agent token it waits for approval: report the approval id). See `references/github.md`.
 
 ## Rules
 
@@ -33,6 +34,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 - `references/quickstart.md`: the shortest path and the agent rules
 - `references/deploy.md`: login, link, deploy, previews, rollback, downloads, schema changes, CI, exit codes
 - `references/sites.md`: static vs server apps, frameworks, start commands, build memory, custom domains, limits
+- `references/github.md`: deploy from GitHub on every push, pull request previews
 - `references/functions.md`: function deploys, scopes, events, cron
 - `references/variables-and-secrets.md`: declaring variables, setting secrets safely, build vs runtime
 - `references/zarpa-json.md`: the manifest
