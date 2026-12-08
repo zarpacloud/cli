@@ -8,6 +8,7 @@ Plans set limits per organization or project. Read the current values in the con
 - Functions: on or off, monthly executions and GB-seconds, timeout, concurrent runs, deployments kept per function.
 - Sites: number of sites, size per site, deployments kept; apps with a server need a plan with functions.
 - Custom domains per project (`custom_domains`): Free 1, Pro 10, Team 50.
+- Wildcard domains per project (`wildcard_domains`): Free 0, Pro 1, Team 5; new names served under each wildcard per day (`wildcard_hosts_day`): Pro 1 000, Team 2 000, then `429` for new names. Internal and dedicated plans: no cap.
 - Realtime: open connections per project, messages per month; rooms: members per room, message size, frames per second, state size.
 - Mail: recipients per hour.
 - Video: on or off, number of videos, source size and duration, highest resolution, encode minutes per month.
