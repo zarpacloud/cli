@@ -125,10 +125,14 @@ zarpa deploy --functions          # create/update zarpa.json's functions, upload
 zarpa deploy --site               # publish zarpa.json's site, static or with a server (built by the engine)
 zarpa deploy --site --prebuilt dist [--preview]   # upload a finished static build; --preview keeps the live one
 zarpa site list | rollback [--to <id>] | open [--deployment <id>] [--no-browser]
-zarpa domains list [--site <id>] [--json]   # your own domains, their status and what is missing; see Custom domains
-zarpa domains add <domain> [--site <id>]    # connect app.mitienda.com or mitienda.com; prints the DNS records to create
+zarpa domains list [--site <id>] [--status s] [--search text] [--wildcard] [--json]  # your own domains, their status and what is missing; see Custom domains
+zarpa domains add <domain>… [--file <path>] [--site <id>]  # connect app.mitienda.com, mitienda.com or *.tiendas.com; prints the DNS records to create
 zarpa domains verify <domain>               # check the DNS now; exit 1 until the domain is verified
 zarpa domains remove <domain> [--yes]       # a live domain asks first
+zarpa domains events [--after <id>] [--json]  # what happened to the domains: connected, verified, failing, failed, removed
+zarpa github connect [--repo owner/name] [--branch B] [--root DIR] [--no-previews] [--silent]   # see Deploying from GitHub
+zarpa github status | disconnect [--site <id> | --function <id>] [--json]   # the link and the last 5 deployments
+zarpa github deploy [--branch B] [--no-wait]  # deploy the tip of the branch now and wait for the address
 zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle, and the local build's traffic findings
 zarpa usage [--org <id> | --project <id>] [--json]   # this month's usage against the plan limits and the renewal date
 zarpa doctor --compat [--json]    # Appwrite, Supabase and Firebase use, file by file, and a migration plan
@@ -400,6 +404,52 @@ archive is built from them. Upload rules:
   (best effort). This happens when a chunk fails, on Ctrl-C and on SIGTERM.
   Without it, the engine would keep the upload's slot for 24 hours.
 
+## Deploying from GitHub
+
+Link a site (or a function) to a GitHub repository and every push to its
+production branch is built and published by Zarpa, with a preview for each
+pull request, the result shown on the commit in GitHub, and the preview
+removed when the pull request closes.
+
+Connecting the GitHub account is done once per organization by an owner or
+admin in the console (organization settings): it installs the Zarpa app on
+the GitHub account or organization that owns the repositories. After that:
+
+```sh
+zarpa github connect            # inside the repository: origin remote, the repository's default branch, current folder
+zarpa github connect --repo acme/web --branch main --root apps/web
+zarpa github status             # repository, branch, folder and the last 5 deployments
+zarpa github deploy             # deploy the tip again later (connect already queued the first); --branch, --no-wait
+zarpa github disconnect         # what is published stays online
+```
+
+- `connect` takes its defaults from git: the `origin` remote on GitHub (SSH
+  or HTTPS), the repository's default branch (another branch checked out
+  only gets a note: `--branch` chooses the production branch) and
+  the folder you run it in, inside the repository, plus `site.root` of
+  `zarpa.json`. The remote's address is never printed: it may hold a
+  token. `--no-previews` turns pull request previews off; `--silent`
+  leaves no comment on pull requests (the commit status still shows).
+- When no GitHub account connected to the organization can see the
+  repository, `connect` exits 2 with the fix `github_app_not_installed` and
+  the console page where an owner or admin installs the app.
+- Linking publishes the branch at once: the first deployment is queued
+  when the link is made (`zarpa github status` follows it), so there is no
+  need to run `deploy` after `connect`.
+- With an agent token, linking a repository waits for an owner or admin to
+  approve it in the console, and the branch is published as soon as it is
+  approved: `connect` prints the approval id and exits 0. The approval
+  applies only when the token belongs to an owner or admin (a developer's
+  ends as failed). Deploying and disconnecting are direct. Every write needs the `deploy`
+  scope.
+- `deploy` exits 0 once published, printing the address and the preview;
+  1 when the deployment fails, with the engine's fix and the last lines of
+  the build log. Pull requests from forks are never built.
+- The target is the site of `zarpa.json`, or `--site <id>` / `--function
+  <id>`. An engine that does not deploy from GitHub exits 3. Messages follow
+  `LANG` (Spanish or English), and so does what Zarpa writes on GitHub for
+  a link made from the CLI.
+
 ## Videos
 
 `zarpa videos create media/intro-mp4 --profiles 360p,720p` makes a video
@@ -461,8 +511,41 @@ publishes their own TXT record (with the other account's one gone) gets
 it when they verify; while the other account's TXT record is still
 published, `verify` answers that the domain is taken.
 
+Where the engine offers a single record, a subdomain needs only one
+CNAME (to a name made for that domain alone): it proves the domain is
+yours and points it to the site. The TXT record plus a CNAME to the site
+stays printed as the alternative for DNS providers that flatten or proxy
+CNAME records.
+
+### Many domains (apps that host their customers' domains)
+
+`zarpa domains add a.com b.com …` or `zarpa domains add --file
+dominios.txt` connects many names at once (one per line in the file;
+empty lines and `#` comments are skipped), 100 per request, and prints
+one line per name: `created` with its records, `exists` (already in the
+project), `invalid`, `limit` (the plan's limit) or `error`. It exits 1
+if any name could not be connected; running the same file again only
+adds what is missing. `--strict` makes a name prove itself with its own
+record even when the site has a brand target (use it for a name that
+moves from one of your customers to another); `--target` marks a domain
+of yours (`sites.miapp.com`) as that brand target, so your customers'
+domains can point to it with one CNAME.
+
+`zarpa domains add '*.tiendas.com'` connects a wildcard: every name one
+level under it shows the site with no record per name. It needs two
+records (the printed CNAME for `*.tiendas.com` and the `_acme-challenge`
+CNAME that lets Zarpa issue one HTTPS certificate for all the names);
+HTTPS is ready a few minutes after it is verified. A name connected on
+its own wins over the wildcard. Quote the `*` in your shell.
+
+`zarpa domains events` lists what happened to the project's domains
+(connected, verified, failing, failed, removed; kept for 30 days), oldest
+first, and ends with the `--after <id>` to pass next time; `--json`
+prints `{"events", "nextAfter"}` for a script that polls.
+
 `zarpa domains list` shows every domain with its site, status, what is
-missing and the last check. `zarpa domains remove <domain>` disconnects
+missing and the last check, page after page; `--status`, `--search`
+(part of the name), `--wildcard` and `--site` narrow it. `zarpa domains remove <domain>` disconnects
 one; a verified domain is live, so it asks first (`--yes` for scripts,
 exit 2 without it when nobody can answer). With an agent token, removing a
 verified domain waits for an owner or admin to approve it in the console.

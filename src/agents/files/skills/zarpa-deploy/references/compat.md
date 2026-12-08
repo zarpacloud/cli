@@ -11,8 +11,8 @@ Zarpa answers the Appwrite REST API, so the official SDKs work by changing the e
 | Users | partial | identities, targets, MFA, JWTs, impersonation |
 | Teams | partial | team logs |
 | Storage | full | |
-| Functions | partial | templates, usage, Git deployments; runtimes `node-22`, `bun-1.3` only |
-| Sites | partial | templates, Git deployments, usage; Node runtimes only |
+| Functions | partial | templates, usage; runtimes `node-22`, `bun-1.3` only |
+| Sites | partial | templates, usage; Node runtimes only |
 | Messaging | partial | email only (SMS, push, topics, subscribers, targets, cc/bcc, attachments not served) |
 | Realtime | partial | events for documents and rows only |
 | Videos | partial | HEVC and VP9 (H.264 only); realtime video channels |
@@ -29,6 +29,7 @@ Column rules, sub-teams (`parentId`), rooms, publishable keys (`zpk_`) with `req
 - Function variables cannot be named `NODE_OPTIONS` or proxy settings; site builds never see secret variables.
 - A browser request with a `server`-context secret key is refused (Appwrite allows it).
 - `x-appwrite-country-code` reaches functions empty.
+- Git deployments ([GitHub](github.md)): link with `GET|PUT|DELETE /v1/sites/{id}/vcs` (or `/v1/functions/{id}/vcs`); the `installationId` and `provider*` parameters of a site or function still answer `501`. `POST .../deployments/vcs` takes only `type: "branch"` (an empty `reference` is the production branch) and answers the run, not the deployment.
 
 ## Scan an existing app
 
@@ -36,4 +37,4 @@ Column rules, sub-teams (`parentId`), rooms, publishable keys (`zpk_`) with `req
 npx zarpa doctor --compat [--json]
 ```
 
-Local and read-only (no project needed; at most 5 MB of source; dependencies and build outputs skipped). It finds Appwrite (`appwrite`, `node-appwrite`, `react-native-appwrite`), Supabase (`@supabase/supabase-js`, `.from(`, `.rpc(`, `auth.`, `storage.from(`, `channel(`, RLS policies) Firebase (`firebase`, `firebase-admin`, Firestore, Auth, Storage, callable functions, `firestore.rules`) and PocketBase (`pocketbase`, `new PocketBase(`, `pb.collection(…)` record and auth calls, `subscribe`, `filter` strings with the `Query` calls they become, `expand`, `pb.files`, `pb_hooks`, `pb_migrations`) usage, file by file, with `supported`, `partial` or `unsupported`, the Zarpa alternative and a migration plan. Run it before [migrating](migrate.md).
+Local and read-only (no project needed; at most 5 MB of source; dependencies and build outputs skipped). It finds Appwrite (`appwrite`, `node-appwrite`, `react-native-appwrite`), Supabase (`@supabase/supabase-js`, `.from(`, `.rpc(`, `auth.`, `storage.from(`, `channel(`, RLS policies), Firebase (`firebase`, `firebase-admin`, Firestore, Auth, Storage, callable functions, `firestore.rules`) and PocketBase (`pocketbase`, `new PocketBase(`, `pb.collection(…)` record and auth calls, `subscribe`, `filter` strings with the `Query` calls they become, `expand`, `pb.files`, `pb_hooks`, `pb_migrations`) usage, file by file, with `supported`, `partial` or `unsupported`, the Zarpa alternative and a migration plan. Run it before [migrating](migrate.md).

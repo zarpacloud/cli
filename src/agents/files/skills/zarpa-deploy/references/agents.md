@@ -29,7 +29,7 @@ One tool per area, each with an `op` argument; `op=help` returns the argument sh
 | `files` | buckets and files: small inline uploads, signed links |
 | `mail` | mail providers, connection test, send, status |
 | `fn` | functions: deploy inline code, build status, run, logs, variables (write-only), delete |
-| `site` | sites and apps: deploy inline files, status with URLs, roll back, list, delete; custom domains (`domains`, `domain.add`, `domain.verify`, `domain.remove`) |
+| `site` | sites and apps: deploy inline files, status with URLs, roll back, list, delete; custom domains (`domains`, `domain.add`, `domain.verify`, `domain.remove`); [GitHub](github.md) (`git`, `git.link`, `git.unlink`, `git.deploy`) |
 | `rt` | realtime limits and usage, room rules |
 | `doctor` | security findings |
 | `usage` | the organization's monthly usage (`op=now`), top consumers, traffic tips from the doctor |

@@ -19,8 +19,8 @@ export default async ({ req, res, log, error }) => {
 ```
 
 - `req`: `method`, `path`, `headers`, `bodyText`, `bodyJson`. Return `res.json`, `res.text`, `res.send`, `res.binary`, `res.redirect` or `res.empty()`.
-- Headers: `x-appwrite-key` (the run's key), `x-appwrite-trigger` (`http`, `schedule`, `event`), `x-appwrite-user-id` and `x-appwrite-user-jwt` (when a user ran it), `x-appwrite-event` (events).
-- Always use `APPWRITE_FUNCTION_API_ENDPOINT`: in production it is an internal relay, the function's only way to the API.
+- Headers: `x-appwrite-key` (run key), `x-appwrite-trigger` (`http`, `schedule`, `event`), `x-appwrite-user-id`/`x-appwrite-user-jwt` (a user ran it), `x-appwrite-event`.
+- Always use `APPWRITE_FUNCTION_API_ENDPOINT`: in production it is the function's only way to the API.
 
 ## Declare and deploy
 
@@ -56,5 +56,14 @@ Set with `npx zarpa env set NAME --function <id>` or in the console. Secret valu
 
 - Timeout per plan (`timeout` up to 900 s, capped by the plan); request and response bodies 10 MiB.
 - Monthly executions and GB-seconds per organization: over the cap, `403 project_limit_exceeded`; scheduled and event runs are skipped.
-- Concurrent runs are bounded per project; a synchronous run over the bound waits briefly for a slot, then answers `429` with `Retry-After`.
+- Concurrent runs per project are bounded: past it a synchronous run gets `429` with `Retry-After`.
 - A plan without functions refuses uploads ([limits](limits-and-plans.md)).
+
+## Inside the sandbox
+
+- Headless Chromium needs `--no-sandbox`. No `ping`, `keyctl`, `unshare`, `mount` or IPv6.
+- Child processes take 0.4–0.8 s to start: reuse them.
+- Open files: 1024 per function, 8192 per app.
+- Load limit: 10 s + 1 s per 16 MiB of bundle, which counts as memory.
+- A new project's first call is seconds slower: warm it.
+- An interrupted run ends `failed`, never retried (events, cron too): keep work idempotent. Not billed, unless your own new project caused it: then the time it ran is.

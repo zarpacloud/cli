@@ -35,6 +35,7 @@ Thin helpers over those SDKs (peer dependencies `appwrite` `>=29.3.1 <30`, optio
 | `access(client).set/get` | [column rules](permissions.md#column-rules) |
 | `files.signedUrl`, `files.revokeSignedUrls` | signed file links |
 | `rooms.server(client)` | server authority over rooms |
+| `domains(client)`, `tenants.createResolver(...)`, `tenants.hostOf(req)` | [customers' own domains](saas-domains.md) and host to tenant |
 
 Never pass the server config to client components or logs. Public pages read through the guest client so permissions decide what a visitor sees.
 

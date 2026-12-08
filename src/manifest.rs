@@ -65,7 +65,7 @@ pub const RUNTIME_SCOPES_V2: [&str; 9] = [
 /// Scopes a function's execution key may name (`functions[].scopes`): the
 /// engine's project key scopes, never `account` (a user scope). Mirror of
 /// `zarpa_auth::keys::Scope` plus its accepted aliases.
-pub const FUNCTION_SCOPES: [&str; 47] = [
+pub const FUNCTION_SCOPES: [&str; 49] = [
     "databases.read",
     "databases.write",
     "collections.read",
@@ -101,6 +101,8 @@ pub const FUNCTION_SCOPES: [&str; 47] = [
     "execution.write",
     "sites.read",
     "sites.write",
+    "domains.read",
+    "domains.write",
     "rooms.read",
     "rooms.write",
     "providers.read",

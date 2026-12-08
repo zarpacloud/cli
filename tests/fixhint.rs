@@ -15,8 +15,10 @@ fn engine() -> Vec<Value> {
 fn raised_ids() -> Vec<String> {
     // `with_fix(code, message, "id", ...)`: the id is the first argument
     // that is a bare snake_case literal on its own line.
-    let re = regex::Regex::new(r#"Fix::(?:of|with|relogin)\(\s*"([a-z_]+)"|with_fix\((?s:.*?)\n\s*"([a-z_]+)",\s*\n"#)
-        .unwrap();
+    let re = regex::Regex::new(
+        r#"Fix::(?:of|with|relogin|localized)\(\s*"([a-z_]+)"|with_fix\((?s:.*?)\n\s*"([a-z_]+)",\s*\n"#,
+    )
+    .unwrap();
     let refusal = regex::Regex::new(r#"Refusal \{\s*id: "([a-z_]+)""#).unwrap();
     let mut ids = Vec::new();
     let mut stack = vec![Path::new("src").to_path_buf()];
@@ -56,6 +58,7 @@ fn every_cli_raised_fix_id_exists_in_engine_golden_or_local_catalog() {
         "site_missing",
         "domain_check_name",
         "domain_list",
+        "github_app_not_installed",
     ] {
         assert!(raised.iter().any(|r| r == must), "{must} not found in src/: {raised:?}");
         assert!(fixhint::entry(must).is_some(), "{must} missing from the catalog");
@@ -97,4 +100,16 @@ fn json_error_shape() {
     // A forbidden project creation points at the console.
     assert_eq!(Fix::of("project_create_forbidden", None).kind, FixKind::Console);
     assert_eq!(Fix::of("variables_missing", None).json()["kind"], "set_variable");
+    // A console fix carries its page: in the JSON and on the human line.
+    let fix = Fix::localized("github_app_not_installed", true, None).with_url("https://zarpa.run/console/o/settings");
+    assert_eq!(fix.json()["url"], "https://zarpa.run/console/o/settings");
+    assert_eq!(fix.json()["kind"], "console");
+    assert!(fix.summary.starts_with("Instala la app de Zarpa"), "{}", fix.summary);
+    assert!(fix.human().ends_with(" https://zarpa.run/console/o/settings"), "{}", fix.human());
+    assert!(
+        fix.line().contains("https://zarpa.run/console/o/settings (id github_app_not_installed)"),
+        "{}",
+        fix.line()
+    );
+    assert!(Fix::of("project_not_linked", None).json().get("url").is_none());
 }

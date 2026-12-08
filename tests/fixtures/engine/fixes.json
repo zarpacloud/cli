@@ -299,8 +299,8 @@
     "id": "code_needs_paid_plan",
     "kind": "upgrade_plan",
     "summary": {
-      "en": "Functions and apps with a server come with a paid plan. Start the free trial or upgrade in Billing; static sites keep working on the free plan.",
-      "es": "Las funciones y las apps con servidor vienen con un plan de pago. Empieza la prueba gratis o mejora el plan en Facturación; los sitios estáticos siguen funcionando en el plan gratis."
+      "en": "Functions, apps with a server and sites built on Zarpa (install or build commands) need a paid plan: start the free trial or upgrade in Billing. On the free plan, build a static site on your computer and deploy its output folder.",
+      "es": "Las funciones, las apps con servidor y los sitios que se construyen en Zarpa (comandos de instalación o build) piden un plan de pago: prueba gratis o mejora en Facturación. Gratis: construye el sitio estático en tu equipo y publica su carpeta de salida."
     }
   },
   {
@@ -357,6 +357,54 @@
     "summary": {
       "en": "Complete the quick human check on the sign-up page, then try again.",
       "es": "Completa la verificación rápida en la página de registro y vuelve a intentarlo."
+    }
+  },
+  {
+    "id": "github_app_not_installed",
+    "kind": "console",
+    "summary": {
+      "en": "Install the Zarpa app on the GitHub account that owns the repository, then connect again.",
+      "es": "Instala la app de Zarpa en la cuenta de GitHub dueña del repositorio y vuelve a conectar."
+    }
+  },
+  {
+    "id": "github_repo_not_granted",
+    "kind": "console",
+    "summary": {
+      "en": "Give the Zarpa app access to this repository on GitHub, then connect again.",
+      "es": "Da acceso a este repositorio a la app de Zarpa en GitHub y vuelve a conectar."
+    }
+  },
+  {
+    "id": "github_disconnected",
+    "kind": "console",
+    "summary": {
+      "en": "The connection with GitHub was removed. Connect the repository again to keep publishing.",
+      "es": "La conexión con GitHub se quitó. Vuelve a conectar el repositorio para seguir publicando."
+    }
+  },
+  {
+    "id": "github_source_too_large",
+    "kind": "edit_file",
+    "summary": {
+      "en": "The repository folder is larger than a deployment allows. Choose a smaller root folder or remove heavy files.",
+      "es": "La carpeta del repositorio pesa más de lo que admite un despliegue. Elige una carpeta raíz más pequeña o saca archivos pesados."
+    }
+  },
+  {
+    "id": "github_root_missing",
+    "kind": "edit_file",
+    "summary": {
+      "en": "The root folder does not exist in this commit. Fix it in the Git settings.",
+      "es": "La carpeta raíz no existe en este commit. Corrígela en los ajustes de Git."
+    }
+  },
+  {
+    "id": "github_scopes_changed",
+    "kind": "console",
+    "summary": {
+      "en": "The function now asks for permissions it did not have when its repository was linked: a person who holds them can link the repository again in the function's Git tab, and the next push publishes.",
+      "es": "La función ahora pide permisos que no tenía cuando se conectó su repositorio: alguien que los tenga puede volver a conectarlo en la pestaña Git de la función, y el siguiente push se publicará."
     }
   }
 ]
