@@ -366,6 +366,7 @@ fn verify_exits_zero_only_once_verified() {
     let (code, out, _) = w.run(&server, &w.args(verify), "");
     assert_eq!(code, exit::RUNTIME);
     assert!(out.contains("is failed: another Zarpa account has this domain connected"), "{out}");
+    assert!(out.contains("proof record (TXT, or a CNAME to its own target)"), "{out}");
     // Proving it with this claim's own TXT is the way to take it over.
     assert!(out.contains("Records the domain needs") && out.contains("zarpa-verify=9f8e"), "{out}");
 
@@ -381,7 +382,7 @@ fn verify_exits_zero_only_once_verified() {
     let verify = DomainsAction::Verify { host: "app.mitienda.com".into(), site: None };
     let (code, out, _) = w.run(&server, &w.args(verify), "");
     assert_eq!(code, exit::RUNTIME);
-    assert!(out.contains("proved with its own TXT record that the domain is theirs"), "{out}");
+    assert!(out.contains("proved with its own record (TXT or CNAME) that the domain is theirs"), "{out}");
 
     // A claim older than the current connection: told to add it again.
     let server = MockServer::start();
@@ -786,7 +787,7 @@ fn add_of_several_names_without_site_names_them_in_the_fix() {
     engine(&server);
     list_sites(&server, &["blog", "shop-front"]);
     let w = world(&server);
-    let file = w.dir.join("d.txt");
+    let file = w.dir.join("mis dominios.txt");
     std::fs::write(&file, "a.tiendas.com\n").unwrap();
     let mut args = w.args(DomainsAction::Add {
         hosts: vec![],
@@ -799,7 +800,22 @@ fn add_of_several_names_without_site_names_them_in_the_fix() {
     let (code, out, _) = w.run(&server, &args, "");
     assert_eq!(code, exit::USAGE);
     let v: Value = serde_json::from_str(out.trim()).unwrap();
-    assert_eq!(v["error"]["fix"]["command"], format!("zarpa domains add --file {} --site blog", file.display()));
+    // The path is quoted so the command works when pasted.
+    assert_eq!(v["error"]["fix"]["command"], format!("zarpa domains add --file '{}' --site blog", file.display()));
+
+    // A file far too big for a list of names is refused before any request.
+    let big = w.dir.join("big.txt");
+    std::fs::File::create(&big).unwrap().set_len(11 << 20).unwrap();
+    let args = w.args(DomainsAction::Add {
+        hosts: vec![],
+        file: Some(big),
+        site: Some("blog".into()),
+        strict: false,
+        target: false,
+    });
+    let (code, _, err) = w.run(&server, &args, "");
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("over 10 MB"), "{err}");
 }
 
 #[test]

@@ -45,6 +45,8 @@ pub const LIMIT_KEY: &str = "custom_domains";
 
 /// The most names one bulk request carries (the engine's cap).
 pub const BULK_CHUNK: usize = 100;
+/// The largest `--file` read (about 200 000 names).
+const MAX_FILE_BYTES: u64 = 10 << 20;
 /// The page size `list` asks for (the engine's maximum).
 const LIST_PAGE: usize = 500;
 /// The page size `events` asks for (the engine's maximum).
@@ -340,8 +342,8 @@ fn domains(
                 Some(s) => s.clone(),
                 None => {
                     let again = match (file, &batch) {
-                        (Some(f), _) => format!("--file {}", f.display()),
-                        (None, Some(_)) => hosts.join(" "),
+                        (Some(f), _) => format!("--file {}", term::shell_quote(&f.display().to_string())),
+                        (None, Some(_)) => hosts.iter().map(|h| term::shell_quote(h)).collect::<Vec<_>>().join(" "),
                         (None, None) => host.clone(),
                     };
                     only_site(&api, &target.project, &again)?
@@ -606,6 +608,15 @@ fn one_host(raw: &str) -> Result<String, Problem> {
 fn batch_names(hosts: &[String], file: Option<&std::path::Path>) -> Result<Vec<Name>, Problem> {
     let mut raw: Vec<String> = hosts.to_vec();
     if let Some(f) = file {
+        let shown = term::line(&f.display().to_string());
+        // A list of domains is small: a huge file is a mistake (a log, a dump), not names.
+        if std::fs::metadata(f).is_ok_and(|m| m.len() > MAX_FILE_BYTES) {
+            return Err(Problem::new(
+                exit::USAGE,
+                "file_too_large",
+                format!("{shown} is over {} MB: a domain list has one name per line", MAX_FILE_BYTES >> 20),
+            ));
+        }
         let text = std::fs::read_to_string(f).map_err(|e| {
             Problem::new(
                 exit::USAGE,
@@ -967,15 +978,16 @@ pub fn explain(d: &Value) -> String {
         "lookup_failed" => {
             "the DNS servers did not answer; this is usually temporary, try again in a few minutes".into()
         }
-        "taken" => "another Zarpa account has this domain connected and its TXT record is still published; if the \
-                    domain is yours, keep only your TXT record and verify again"
+        "taken" => "another Zarpa account has this domain connected and its proof record (TXT, or a CNAME to its own \
+                    target) is still published; if the domain is yours, keep only the records Zarpa gave you and verify \
+                    again"
             .into(),
         "claim_outdated" => "another Zarpa project connected this domain after this claim was made; remove it \
                              (zarpa domains remove) and add it again to get a new TXT value, then publish that one"
             .into(),
         "claimed" => {
-            "another Zarpa account proved with its own TXT record that the domain is theirs and connected it; \
-                      if it is still yours, publish your TXT record again and verify"
+            "another Zarpa account proved with its own record (TXT or CNAME) that the domain is theirs and \
+                      connected it; if it is still yours, publish your records again and verify"
                 .into()
         }
         "expired" => {
@@ -999,7 +1011,7 @@ fn reason_words(reason: &str) -> Option<String> {
             "target_mismatch" => "points somewhere else",
             "acme_missing" => "certificate record (_acme-challenge) not found yet",
             "lookup_failed" => "DNS did not answer, retrying",
-            "taken" => "connected by another account (its TXT is still published)",
+            "taken" => "connected by another account (its proof record is still published)",
             "claimed" => "moved to another account that proved it owns the domain",
             "claim_outdated" => "older than the current connection: remove and add it again",
             "expired" => "records not found within 7 days",
