@@ -267,6 +267,19 @@ enum Command {
         #[command(subcommand)]
         action: DomainsCommand,
     },
+    /// Messages (email, SMS, WhatsApp): list them, resend one, retry the failed ones, see why
+    /// an address gets nothing, test an SMS or WhatsApp provider. Bodies are never printed.
+    Messages {
+        #[command(subcommand)]
+        action: MessagesCommand,
+    },
+    /// Your app users' privacy requests: deletion settings, users waiting to be deleted,
+    /// cancel a deletion, deletion records, export a user's data. Deleting accounts is done
+    /// by the user in your app or by a person in the console.
+    Privacy {
+        #[command(subcommand)]
+        action: PrivacyCommand,
+    },
     /// Deploy from GitHub: link a site (or a function) to a repository so every push to its
     /// branch publishes it and every pull request gets a preview; see the link, deploy now,
     /// disconnect. Connecting the GitHub account is done once in the console.
@@ -508,6 +521,133 @@ struct VideoTarget {
     /// The engine's answer as JSON.
     #[arg(long)]
     json: bool,
+}
+
+/// Flags every `zarpa messages` and `zarpa privacy` subcommand takes.
+#[derive(clap::Args)]
+struct KeyedFlags {
+    /// Project folder.
+    #[arg(long, default_value = ".")]
+    dir: PathBuf,
+    /// Project id (overrides .zarpa/project.json).
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long, help = ENDPOINT_HELP)]
+    endpoint: Option<String>,
+    /// Name of an environment variable holding a project key (zk_…) to use instead of your
+    /// login's session key. Reading users' data needs one with users.read.
+    #[arg(long, value_name = "VARIABLE")]
+    key_env: Option<String>,
+    /// The engine's answer as JSON (message bodies always left out).
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum MessagesCommand {
+    /// The project's messages, newest first: id, channel, status, date, recipients not reached.
+    List {
+        #[arg(long, value_parser = ["email", "sms", "whatsapp"])]
+        channel: Option<String>,
+        /// Only messages with this status (failed, sent, processing, scheduled).
+        #[arg(long)]
+        status: Option<String>,
+        /// How many to show at most.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
+    /// Send a message again as a new message linked to the original. Suppressed recipients
+    /// are left out and listed. Counts toward today's sending limit.
+    Resend {
+        id: String,
+        /// Who gets it: all recipients, or only those it did not reach (the default for a
+        /// failed message).
+        #[arg(long, value_parser = ["all", "failed"])]
+        only: Option<String>,
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
+    /// Retry failed messages, by id or by filter (100 at a time). One line per message;
+    /// exits 1 if any was not retried. Asks first; --yes for scripts.
+    Retry {
+        /// Message ids, separated by commas.
+        #[arg(long, value_delimiter = ',')]
+        ids: Vec<String>,
+        #[arg(long, value_parser = ["email", "sms", "whatsapp"])]
+        channel: Option<String>,
+        /// Only messages created after this date (2026-12-01 or an ISO time).
+        #[arg(long)]
+        since: Option<String>,
+        /// Only messages created before this date.
+        #[arg(long)]
+        until: Option<String>,
+        /// Retry without asking.
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
+    /// Why an address or number gets no messages, since when, and what lifting it means.
+    Why {
+        address: String,
+        #[arg(long, value_parser = ["email", "sms", "whatsapp"])]
+        channel: Option<String>,
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
+    /// Send one real message through an SMS or WhatsApp provider to check it works. Counts
+    /// toward today's limit; 6 per minute.
+    Test {
+        provider: String,
+        /// The number to send it to, in international format (+593991234567).
+        #[arg(long)]
+        to: String,
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
+}
+
+#[derive(Subcommand)]
+enum PrivacyCommand {
+    /// The project's account deletion settings.
+    Show {
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
+    /// Users who asked to delete their account, and when it happens (needs users.read).
+    Pending {
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
+    /// Cancel a user's deletion request so they keep their account (needs users.write).
+    /// Asks first; --yes for scripts.
+    Restore {
+        user: String,
+        /// Restore without asking.
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
+    /// The deletion records (a hash of the id, when, how many rows), or with --verify
+    /// whether one user id was deleted (exits 1 when there is no record). Needs users.read.
+    Erasures {
+        #[arg(long, value_name = "USER_ID")]
+        verify: Option<String>,
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
+    /// A user's data as JSON, every page (needs users.read). With -o the file is created
+    /// new, readable only by you.
+    Export {
+        user: String,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        #[command(flatten)]
+        target: KeyedFlags,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1457,6 +1597,60 @@ fn main() -> ExitCode {
             };
             vcmd::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
         }
+        Command::Messages { action } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::keyed::KeyedTarget;
+            use zarpa_cli::commands::messages::{self as mcmd, MessagesAction, MessagesArgs};
+            let (action, yes, t) = match action {
+                MessagesCommand::List { channel, status, limit, target } => {
+                    (MessagesAction::List { channel, status, limit }, false, target)
+                }
+                MessagesCommand::Resend { id, only, target } => (MessagesAction::Resend { id, only }, false, target),
+                MessagesCommand::Retry { ids, channel, since, until, yes, target } => {
+                    (MessagesAction::Retry { ids, channel, since, until }, yes, target)
+                }
+                MessagesCommand::Why { address, channel, target } => {
+                    (MessagesAction::Why { address, channel }, false, target)
+                }
+                MessagesCommand::Test { provider, to, target } => {
+                    (MessagesAction::Test { provider, to }, false, target)
+                }
+            };
+            let stdin = std::io::stdin();
+            let args = MessagesArgs {
+                action,
+                target: KeyedTarget { dir: t.dir, project: t.project, endpoint: t.endpoint, key_env: t.key_env },
+                json: t.json,
+                yes,
+                interactive: stdin.is_terminal() && !t.json,
+            };
+            let var = |k: &str| std::env::var(k).ok();
+            mcmd::run(&args, CliEnv::from_process(), &var, &mut stdin.lock(), &mut out, &mut err)
+        }
+        Command::Privacy { action } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::commands::keyed::KeyedTarget;
+            use zarpa_cli::commands::privacy::{self as pcmd, PrivacyAction, PrivacyArgs};
+            let (action, yes, t) = match action {
+                PrivacyCommand::Show { target } => (PrivacyAction::Show, false, target),
+                PrivacyCommand::Pending { target } => (PrivacyAction::Pending, false, target),
+                PrivacyCommand::Restore { user, yes, target } => (PrivacyAction::Restore { user }, yes, target),
+                PrivacyCommand::Erasures { verify, target } => (PrivacyAction::Erasures { verify }, false, target),
+                PrivacyCommand::Export { user, output, target } => {
+                    (PrivacyAction::Export { user, output }, false, target)
+                }
+            };
+            let stdin = std::io::stdin();
+            let args = PrivacyArgs {
+                action,
+                target: KeyedTarget { dir: t.dir, project: t.project, endpoint: t.endpoint, key_env: t.key_env },
+                json: t.json,
+                yes,
+                interactive: stdin.is_terminal() && !t.json,
+            };
+            let var = |k: &str| std::env::var(k).ok();
+            pcmd::run(&args, CliEnv::from_process(), &var, &mut stdin.lock(), &mut out, &mut err)
+        }
         Command::Mcp { endpoint, dir } => {
             let stdin = std::io::stdin();
             let mut input = stdin.lock();
@@ -1530,6 +1724,20 @@ fn warns_after(c: &Command) -> Option<Option<String>> {
             | VideosCommand::Captions { action: CaptionsCommand::Add { target, .. } }
             | VideosCommand::Player { target, .. }
             | VideosCommand::Delete { target, .. } => e(&target.endpoint),
+        },
+        Command::Messages { action } => match action {
+            MessagesCommand::List { target, .. }
+            | MessagesCommand::Resend { target, .. }
+            | MessagesCommand::Retry { target, .. }
+            | MessagesCommand::Why { target, .. }
+            | MessagesCommand::Test { target, .. } => e(&target.endpoint),
+        },
+        Command::Privacy { action } => match action {
+            PrivacyCommand::Show { target }
+            | PrivacyCommand::Pending { target }
+            | PrivacyCommand::Restore { target, .. }
+            | PrivacyCommand::Erasures { target, .. }
+            | PrivacyCommand::Export { target, .. } => e(&target.endpoint),
         },
         Command::Db { action } => match action {
             DbCommand::Snapshots { target }

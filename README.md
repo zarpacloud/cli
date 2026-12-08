@@ -554,6 +554,52 @@ How many domains a project can connect depends on the plan; at the limit
 the error says how many are in use and how to free one. An engine that
 does not offer custom domains exits 3.
 
+## Messages: resend, retry, SMS and WhatsApp
+
+`zarpa messages` covers email, SMS and WhatsApp messages of a project.
+Message bodies are never printed, and addresses and numbers are shortened
+(`a***@example.com`, `+593*****4567`); `--json` prints the engine's answer,
+still without bodies.
+
+```sh
+zarpa messages list --channel sms --status failed   # newest first; --limit 50 by default
+zarpa messages resend <id> [--only failed|all]      # a new message linked to the original
+zarpa messages retry --ids m1,m2 --yes              # one line per message, 100 per request
+zarpa messages retry --channel email --since 2026-12-01 --yes
+zarpa messages why ana@example.com                  # why it gets nothing, and what lifting it means
+zarpa messages test <providerId> --to +593991234567 # one real message through an SMS or WhatsApp provider
+```
+
+A resend is a new send: it counts toward today's limit and respects the
+pause and suppressions, and the recipients left out are listed. A failed
+message has at most one retry on its way, so running `retry` twice never
+sends twice. `retry` asks first on a terminal and needs `--yes` elsewhere
+(exit 2 without it); it exits 1 when any message was not retried, with the
+reason on its line. A message can be resent only while its content is kept
+(7 days by default, set in the project's messaging settings).
+
+## Privacy requests of your app's users
+
+`zarpa privacy` answers your users' requests under LGPD, GDPR, LOPDP or
+CCPA. Your users delete their own account from your app (the SDK's
+`privacy.deleteAccount`); there is no command that deletes accounts or
+organizations.
+
+```sh
+zarpa privacy show                         # grace period, recent sign-in, files, declared collections
+zarpa privacy pending  --key-env ADMIN_KEY # users waiting to be deleted, and when
+zarpa privacy restore <userId> --yes       # cancel a deletion: they keep their account
+zarpa privacy erasures --key-env ADMIN_KEY # deletion records (a hash of the id, when, how many rows)
+zarpa privacy erasures --verify <userId> --key-env ADMIN_KEY   # exits 1 when there is no record
+zarpa privacy export <userId> -o ana.json --key-env ADMIN_KEY  # every page, in a new file only you can read
+```
+
+Reading users' data (`pending`, `erasures`, `export`) needs a project key
+with `users.read`: the session key of an agent login never reads it. Create
+such a key in the console, put it in an environment variable and name the
+variable with `--key-env` (the key itself is never an argument). `restore`
+needs `users.write` and asks first like `retry`.
+
 ## Agents
 
 `zarpa agents install` teaches coding agents about Zarpa in this project
@@ -622,7 +668,7 @@ relative path inside the project; a command only when it is a plain
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Runtime error (network, engine, files), critical/high doctor findings, a failed build, a key in the files to upload, or a domain `zarpa domains verify` could not verify yet |
+| 1 | Runtime error (network, engine, files), critical/high doctor findings, a failed build, a key in the files to upload, a domain `zarpa domains verify` could not verify yet, a message `zarpa messages retry` did not retry, or a user `zarpa privacy erasures --verify` finds no record for |
 | 2 | Usage error, invalid manifest, untrusted endpoint, a project folder you did not choose, a runtime the engine does not run, or a token without the `deploy` scope |
 | 3 | The engine lacks a capability the template (or the command, such as `zarpa videos` or `zarpa domains`) requires |
 | 4 | Applying the schema would need a destructive change |

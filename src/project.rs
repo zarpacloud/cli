@@ -190,6 +190,14 @@ impl ProjectApi {
         self.send(Method::DELETE, path, &[], None).map(drop)
     }
 
+    /// A JSON request with a body; the answer's JSON, or `None` for an
+    /// empty answer (`204`).
+    pub fn call_answer(&self, method: Method, path: &str, body: &Value) -> Result<Option<Value>, ApiError> {
+        let resp = self.send(method, path, &[], Some(body))?;
+        let text = resp.text().unwrap_or_default();
+        Ok(serde_json::from_str(&text).ok())
+    }
+
     /// A JSON request with a body; the JSON answer.
     pub fn call(&self, method: Method, path: &str, body: &Value) -> Result<Value, ApiError> {
         http::json(self.send(method, path, &[], Some(body))?)

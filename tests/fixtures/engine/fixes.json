@@ -360,6 +360,14 @@
     }
   },
   {
+    "id": "domain_not_verified",
+    "kind": "console",
+    "summary": {
+      "en": "Publish the wildcard domain's DNS records and verify it, then register its host names.",
+      "es": "Publica los registros DNS del dominio comodín y verifícalo; después registra sus direcciones."
+    }
+  },
+  {
     "id": "github_app_not_installed",
     "kind": "console",
     "summary": {
@@ -405,6 +413,70 @@
     "summary": {
       "en": "The function now asks for permissions it did not have when its repository was linked: a person who holds them can link the repository again in the function's Git tab, and the next push publishes.",
       "es": "La función ahora pide permisos que no tenía cuando se conectó su repositorio: alguien que los tenga puede volver a conectarlo en la pestaña Git de la función, y el siguiente push se publicará."
+    }
+  },
+  {
+    "id": "message_body_gone",
+    "kind": "console",
+    "summary": {
+      "en": "This message's content is no longer kept, so it cannot be resent. Send it as a new message, or keep messages longer in the project's messaging settings.",
+      "es": "El contenido de este mensaje ya no se guarda, así que no se puede reenviar. Envíalo como un mensaje nuevo, o guarda los mensajes más tiempo en los ajustes de mensajes del proyecto."
+    }
+  },
+  {
+    "id": "text_daily_cap_reached",
+    "kind": "console",
+    "summary": {
+      "en": "The project reached today's limit for this channel, which protects your provider balance. Sending resumes tomorrow (UTC), or raise the daily limit in the messaging settings.",
+      "es": "El proyecto llegó al límite de hoy para este canal, que protege el saldo de tu proveedor. Los envíos siguen mañana (UTC), o sube el límite diario en los ajustes de mensajes."
+    }
+  },
+  {
+    "id": "whatsapp_window_closed",
+    "kind": "edit_file",
+    "summary": {
+      "en": "This number has not written to you in the last 24 hours, so WhatsApp only accepts an approved template: send a template message instead.",
+      "es": "Este número no te escribió en las últimas 24 horas, así que WhatsApp solo acepta una plantilla aprobada: envía un mensaje con plantilla."
+    }
+  },
+  {
+    "id": "text_not_in_plan",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "SMS and WhatsApp need a paid plan: start the free trial or upgrade in Billing.",
+      "es": "SMS y WhatsApp piden un plan de pago: prueba gratis o mejora tu plan en Facturación."
+    }
+  },
+  {
+    "id": "reauth_required",
+    "kind": "relogin",
+    "summary": {
+      "en": "To protect the account, sign in again (or send the password) and repeat the request within a few minutes.",
+      "es": "Para proteger la cuenta, inicia sesión de nuevo (o envía la contraseña) y repite la solicitud en los próximos minutos."
+    }
+  },
+  {
+    "id": "account_deletion_pending",
+    "kind": "console",
+    "summary": {
+      "en": "This account is scheduled for deletion. Restore it before the date shown to keep using it.",
+      "es": "Esta cuenta está programada para borrarse. Restáurala antes de la fecha indicada para seguir usándola."
+    }
+  },
+  {
+    "id": "org_deletion_scheduled",
+    "kind": "console",
+    "summary": {
+      "en": "This organization is scheduled for deletion and its projects are paused. An owner can restore it in the console before the date shown.",
+      "es": "Esta organización está programada para borrarse y sus proyectos están en pausa. Un dueño puede restaurarla en la consola antes de la fecha indicada."
+    }
+  },
+  {
+    "id": "sole_owner_transfer_first",
+    "kind": "console",
+    "summary": {
+      "en": "You are the only owner of an organization that has other members: make another member an owner before deleting your account.",
+      "es": "Eres el único dueño de una organización con otros miembros: haz dueño a otro miembro antes de borrar tu cuenta."
     }
   }
 ]
