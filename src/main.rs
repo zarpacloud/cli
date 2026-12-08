@@ -266,6 +266,13 @@ enum Command {
         #[command(subcommand)]
         action: DomainsCommand,
     },
+    /// Deploy from GitHub: link a site (or a function) to a repository so every push to its
+    /// branch publishes it and every pull request gets a preview; see the link, deploy now,
+    /// disconnect. Connecting the GitHub account is done once in the console.
+    Github {
+        #[command(subcommand)]
+        action: GithubCommand,
+    },
     /// Videos: create from a stored file, follow the renditions, add captions, print the
     /// player address, delete.
     Videos {
@@ -383,6 +390,74 @@ enum DomainsCommand {
         yes: bool,
         #[command(flatten)]
         target: DomainTarget,
+    },
+}
+
+/// Flags every `zarpa github` subcommand takes.
+#[derive(clap::Args)]
+struct GithubTargetArgs {
+    /// Site id (default: the site of zarpa.json).
+    #[arg(long, conflicts_with = "function")]
+    site: Option<String>,
+    /// Function id (instead of a site).
+    #[arg(long)]
+    function: Option<String>,
+    /// Project folder.
+    #[arg(long, default_value = ".")]
+    dir: PathBuf,
+    /// Project id (overrides .zarpa/project.json).
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long, help = ENDPOINT_HELP)]
+    endpoint: Option<String>,
+    /// The engine's answer as JSON (errors as {"error": {...}}).
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum GithubCommand {
+    /// The linked repository, branch and folder, and the last deployments from GitHub.
+    Status {
+        #[command(flatten)]
+        target: GithubTargetArgs,
+    },
+    /// Link to a GitHub repository: every push to the branch deploys. Defaults come from git
+    /// (the origin remote, the current branch and folder).
+    Connect {
+        /// The repository as owner/name (default: the origin remote).
+        #[arg(long)]
+        repo: Option<String>,
+        /// The production branch (default: the current branch).
+        #[arg(long)]
+        branch: Option<String>,
+        /// The folder inside the repository to deploy (default: the current folder).
+        #[arg(long)]
+        root: Option<String>,
+        /// No preview deployment for pull requests.
+        #[arg(long)]
+        no_previews: bool,
+        /// No comment on pull requests (the commit status still shows).
+        #[arg(long)]
+        silent: bool,
+        #[command(flatten)]
+        target: GithubTargetArgs,
+    },
+    /// Unlink the repository; what is published stays online.
+    Disconnect {
+        #[command(flatten)]
+        target: GithubTargetArgs,
+    },
+    /// Deploy the tip of the branch now and wait for the result.
+    Deploy {
+        /// The branch (default: the linked production branch).
+        #[arg(long)]
+        branch: Option<String>,
+        /// Return once the deployment is queued.
+        #[arg(long)]
+        no_wait: bool,
+        #[command(flatten)]
+        target: GithubTargetArgs,
     },
 }
 
@@ -1207,6 +1282,26 @@ fn main() -> ExitCode {
             };
             dcmd::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
         }
+        Command::Github { action } => {
+            use zarpa_cli::commands::github::{self as gcmd, GithubAction, GithubArgs, GithubTarget};
+            let (action, t) = match action {
+                GithubCommand::Status { target } => (GithubAction::Status, target),
+                GithubCommand::Connect { repo, branch, root, no_previews, silent, target } => {
+                    (GithubAction::Connect { repo, branch, root, previews: !no_previews, silent }, target)
+                }
+                GithubCommand::Disconnect { target } => (GithubAction::Disconnect, target),
+                GithubCommand::Deploy { branch, no_wait, target } => {
+                    (GithubAction::Deploy { branch, wait: !no_wait }, target)
+                }
+            };
+            let target = match t.function {
+                Some(f) => GithubTarget::Function(f),
+                None => GithubTarget::Site(t.site),
+            };
+            let args =
+                GithubArgs { action, target, dir: t.dir, project: t.project, endpoint: t.endpoint, json: t.json };
+            gcmd::run(&args, CliEnv::from_process(), &mut out, &mut err)
+        }
         Command::Videos { action } => {
             use std::io::IsTerminal;
             use zarpa_cli::commands::videos::{self as vcmd, PlayerOptions, VideosAction, VideosArgs};
@@ -1310,6 +1405,12 @@ fn warns_after(c: &Command) -> Option<Option<String>> {
             | DomainsCommand::Add { target, .. }
             | DomainsCommand::Verify { target, .. }
             | DomainsCommand::Remove { target, .. } => e(&target.endpoint),
+        },
+        Command::Github { action } => match action {
+            GithubCommand::Status { target }
+            | GithubCommand::Connect { target, .. }
+            | GithubCommand::Disconnect { target }
+            | GithubCommand::Deploy { target, .. } => e(&target.endpoint),
         },
         Command::Videos { action } => match action {
             VideosCommand::List { target }

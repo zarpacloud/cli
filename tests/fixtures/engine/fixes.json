@@ -358,5 +358,45 @@
       "en": "Complete the quick human check on the sign-up page, then try again.",
       "es": "Completa la verificación rápida en la página de registro y vuelve a intentarlo."
     }
+  },
+  {
+    "id": "github_app_not_installed",
+    "kind": "console",
+    "summary": {
+      "en": "Install the Zarpa app on the GitHub account that owns the repository, then connect again.",
+      "es": "Instala la app de Zarpa en la cuenta de GitHub dueña del repositorio y vuelve a conectar."
+    }
+  },
+  {
+    "id": "github_repo_not_granted",
+    "kind": "console",
+    "summary": {
+      "en": "Give the Zarpa app access to this repository on GitHub, then connect again.",
+      "es": "Da acceso a este repositorio a la app de Zarpa en GitHub y vuelve a conectar."
+    }
+  },
+  {
+    "id": "github_disconnected",
+    "kind": "console",
+    "summary": {
+      "en": "The connection with GitHub was removed. Connect the repository again to keep publishing.",
+      "es": "La conexión con GitHub se quitó. Vuelve a conectar el repositorio para seguir publicando."
+    }
+  },
+  {
+    "id": "github_source_too_large",
+    "kind": "edit_file",
+    "summary": {
+      "en": "The repository folder is larger than a deployment allows. Choose a smaller root folder or remove heavy files.",
+      "es": "La carpeta del repositorio pesa más de lo que admite un despliegue. Elige una carpeta raíz más pequeña o saca archivos pesados."
+    }
+  },
+  {
+    "id": "github_root_missing",
+    "kind": "edit_file",
+    "summary": {
+      "en": "The root folder does not exist in this commit. Fix it in the Git settings.",
+      "es": "La carpeta raíz no existe en este commit. Corrígela en los ajustes de Git."
+    }
   }
 ]
