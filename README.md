@@ -129,6 +129,9 @@ zarpa domains list [--site <id>] [--json]   # your own domains, their status and
 zarpa domains add <domain> [--site <id>]    # connect app.mitienda.com or mitienda.com; prints the DNS records to create
 zarpa domains verify <domain>               # check the DNS now; exit 1 until the domain is verified
 zarpa domains remove <domain> [--yes]       # a live domain asks first
+zarpa github connect [--repo owner/name] [--branch B] [--root DIR] [--no-previews] [--silent]   # see Deploying from GitHub
+zarpa github status | disconnect [--site <id> | --function <id>] [--json]   # the link and the last 5 deployments
+zarpa github deploy [--branch B] [--no-wait]  # deploy the tip of the branch now and wait for the address
 zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle, and the local build's traffic findings
 zarpa usage [--org <id> | --project <id>] [--json]   # this month's usage against the plan limits and the renewal date
 zarpa doctor --compat [--json]    # Appwrite, Supabase and Firebase use, file by file, and a migration plan
@@ -399,6 +402,46 @@ archive is built from them. Upload rules:
 - an upload sent in chunks that stops halfway is deleted on the engine
   (best effort). This happens when a chunk fails, on Ctrl-C and on SIGTERM.
   Without it, the engine would keep the upload's slot for 24 hours.
+
+## Deploying from GitHub
+
+Link a site (or a function) to a GitHub repository and every push to its
+production branch is built and published by Zarpa, with a preview for each
+pull request, the result shown on the commit in GitHub, and the preview
+removed when the pull request closes.
+
+Connecting the GitHub account is done once per organization by an owner or
+admin in the console (organization settings): it installs the Zarpa app on
+the GitHub account or organization that owns the repositories. After that:
+
+```sh
+zarpa github connect            # inside the repository: origin remote, current branch, current folder
+zarpa github connect --repo acme/web --branch main --root apps/web
+zarpa github status             # repository, branch, folder and the last 5 deployments
+zarpa github deploy             # deploy the production branch now and wait (--branch, --no-wait)
+zarpa github disconnect         # what is published stays online
+```
+
+- `connect` takes its defaults from git: the `origin` remote on GitHub (SSH
+  or HTTPS), the current branch (else the repository's default branch) and
+  the folder you run it in, inside the repository, plus `site.root` of
+  `zarpa.json`. The remote's address is never printed: it may hold a
+  token. `--no-previews` turns pull request previews off; `--silent`
+  leaves no comment on pull requests (the commit status still shows).
+- When no GitHub account connected to the organization can see the
+  repository, `connect` exits 2 with the fix `github_app_not_installed` and
+  the console page where an owner or admin installs the app.
+- With an agent token, linking a repository waits for an owner or admin to
+  approve it in the console: `connect` prints the approval id and exits 0.
+  Deploying and disconnecting are direct. Every write needs the `deploy`
+  scope.
+- `deploy` exits 0 once published, printing the address and the preview;
+  1 when the deployment fails, with the engine's fix and the last lines of
+  the build log. Pull requests from forks are never built.
+- The target is the site of `zarpa.json`, or `--site <id>` / `--function
+  <id>`. An engine that does not deploy from GitHub exits 3. Messages follow
+  `LANG` (Spanish or English), and so does what Zarpa writes on GitHub for
+  a link made from the CLI.
 
 ## Videos
 
