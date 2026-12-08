@@ -34,9 +34,25 @@ npx zarpa import firebase --users users.json [--rules firestore.rules] [--yes]
 
 Users with their password hashes (the hash signer key from `FIREBASE_HASH_KEY`, a hidden prompt or stdin; `--salt-separator`, `--rounds`, `--mem-cost` when the project's hash parameters differ). Firestore rules become a checklist. Firestore data, Storage and Cloud Functions are moved by hand.
 
+## From PocketBase
+
+```sh
+npx zarpa import pocketbase --url https://pb.example.com --dry-run
+npx zarpa import pocketbase --url https://pb.example.com [--only schema,users,data,files] [--sqlite pb_data/data.db] [--yes] [--resume]
+```
+
+PocketBase 0.23 or newer, running and reachable (`--url` or `POCKETBASE_URL`; plain `http://` only for localhost). Sign in as a superuser with `POCKETBASE_TOKEN`, or `POCKETBASE_ADMIN_EMAIL` plus `POCKETBASE_ADMIN_PASSWORD` (or the hidden prompt); never as arguments.
+
+- `schema`: base collections become collections of the `main` database. Field types: text, email, url, editor → string; number → integer (`onlyInt`) or float; bool → boolean; date → datetime; select → enum (one value) or string array; json → string (JSON text: `JSON.parse` it); relation → the plain id (or ids) as strings, because Zarpa has no relationship attributes; file → Zarpa file id(s). Indexes are kept (unique stays unique; partial and expression indexes are listed). A collection with file fields gets a bucket of the same id. View collections are skipped.
+- `users`: records of every auth collection become users with the same id, email, name and verification, labelled with their collection name. Passwords are kept as bcrypt hashes when PocketBase gives them: through its superuser SQL API (0.39+), or from `--sqlite pb_data/data.db` (opened read-only; copy it from the server first). Otherwise users are created without a password and the report says they must reset it (`account.createRecovery`). Other profile fields of the auth collection go to a collection of the same name, one document per user id.
+- `data`: records become documents keeping their id and `created`/`updated` dates.
+- `files`: each record file is streamed into the collection's bucket; the record's file field already holds the new file id.
+- API rules (`listRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`) are not translated: the report lists each with a suggested permission (`""` → `any`, `@request.auth.id != ""` → `users`, `owner = @request.auth.id` → document security with `user:<id>`, `null` → server keys only). Collections and buckets start with no permissions.
+- Not copied: superusers, OAuth2 and mail settings, hooks (`pb_hooks`), sessions.
+
 ## Code changes to expect
 
-- Supabase or Firebase client calls become Appwrite SDK calls (`Databases`, `Account`, `Storage`, `Functions`).
-- Row-level security policies become collection and document permissions.
+- Supabase, Firebase or PocketBase client calls become Appwrite SDK calls (`Databases`, `Account`, `Storage`, `Functions`). A PocketBase filter string becomes a `Query` array (`a = "x" && n > 1` → `[Query.equal("a", "x"), Query.greaterThan("n", 1)]`); `expand` becomes reading the related documents by id.
+- Row-level security policies and PocketBase API rules become collection and document permissions.
 - Server code that used a service-role key uses a `zk_` key with only the scopes it needs, on the server only.
 - Realtime listeners move to Appwrite realtime channels or [rooms](rooms.md).
