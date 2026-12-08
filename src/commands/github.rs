@@ -298,6 +298,18 @@ fn clean_root(raw: &str) -> String {
     parts.join("/")
 }
 
+/// [`clean_root`] of a folder that stays inside the repository; `None` for
+/// an absolute path (`/x`, `C:\x`, `\\server`) or one that climbs out
+/// with `..`, which the engine would refuse only after several requests.
+fn checked_root(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let drive = raw.as_bytes().get(1) == Some(&b':');
+    if raw.starts_with(['/', '\\']) || drive || raw.split(['/', '\\']).any(|p| p == "..") {
+        return None;
+    }
+    Some(clean_root(raw))
+}
+
 fn join_root(a: &str, b: &str) -> String {
     clean_root(&format!("{a}/{b}"))
 }
@@ -353,11 +365,23 @@ fn plan(args: &GithubArgs, res: &Resource, l: Locale) -> Result<Plan, Problem> {
     // default: linking publishes it at once.
     let branch = branch.clone().filter(|b| !b.trim().is_empty());
     let local_branch = git::current_branch(&args.dir);
+    let outside = || {
+        Problem::new(
+            exit::USAGE,
+            "root_invalid",
+            tr(
+                l,
+                "--root debe ser una carpeta dentro del repositorio, como apps/web (sin .. ni rutas absolutas)",
+                "--root must be a folder inside the repository, such as apps/web (no .. and no absolute path)",
+            ),
+        )
+    };
     let root = match root {
-        Some(r) => clean_root(r),
+        Some(r) => checked_root(r).ok_or_else(outside)?,
         None => {
             let here = git::path_in_repo(&args.dir).unwrap_or_default();
-            join_root(&here, res.manifest_root.as_deref().unwrap_or(""))
+            let manifest = res.manifest_root.as_deref().unwrap_or("");
+            join_root(&here, &checked_root(manifest).ok_or_else(outside)?)
         }
     };
     Ok(Plan { repo, branch, local_branch, root })
@@ -1139,6 +1163,15 @@ mod tests {
         assert_eq!(join_root("packages", "web"), "packages/web");
         assert_eq!(join_root("", "./"), "");
         assert_eq!(join_root("apps/web", ""), "apps/web");
+    }
+
+    #[test]
+    fn roots_outside_the_repository_are_refused() {
+        for bad in ["..", "../x", "a/../../x", "/srv", "\\srv", "C:\\x", "c:x"] {
+            assert_eq!(checked_root(bad), None, "{bad}");
+        }
+        assert_eq!(checked_root("./apps/web/").as_deref(), Some("apps/web"));
+        assert_eq!(checked_root("..apps").as_deref(), Some("..apps"));
     }
 
     #[test]

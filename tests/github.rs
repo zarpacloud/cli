@@ -593,3 +593,27 @@ fn github_fixes_match_the_engine_catalog() {
         assert_eq!(g["summary"]["es"], f.es, "{}", f.id);
     }
 }
+
+#[test]
+fn root_outside_the_repository_is_refused_before_any_request() {
+    let server = MockServer::start();
+    let any = server.mock(|_, then| {
+        then.status(500);
+    });
+    let w = world(&server);
+    for bad in ["../x", "apps/../../x", "/srv/web", "C:\\web", "apps/..", "\\\\server\\share"] {
+        let action =
+            GithubAction::Connect { repo: None, branch: None, root: Some(bad.into()), previews: true, silent: false };
+        let (code, _, err) = w.run(&server, &w.args(action));
+        assert_eq!(code, exit::USAGE, "{bad}: {err}");
+        assert!(err.contains("--root"), "{bad}: {err}");
+    }
+    // A zarpa.json whose site.root leaves the repository is refused the same way
+    // (zarpa.json itself rejects it, before git or the engine).
+    let manifest =
+        json!({"schemaVersion": 2, "site": {"id": "web", "name": "Web", "framework": "vite", "root": "../x"}});
+    std::fs::write(w.dir.join("zarpa.json"), manifest.to_string()).unwrap();
+    let (code, _, _) = w.run(&server, &w.args(connect()));
+    assert_eq!(code, exit::USAGE);
+    any.assert_calls(0);
+}
