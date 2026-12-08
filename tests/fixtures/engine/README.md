@@ -6,7 +6,7 @@ replays them. Update
 them together with the engine.
 
 `fixes.json` is the engine's fix catalog (`contracts/fixes.json`) at engine
-`integ/github` @ `819e8e9` (with the deploy-from-GitHub fix ids); `tests/fixhint.rs` checks every fix id the CLI
+`integ/github` @ `92582fd` (with the deploy-from-GitHub fix ids, `github_scopes_changed` included); `tests/fixhint.rs` checks every fix id the CLI
 raises against it and the CLI's own catalog.
 
 `usage-now.json` is the shape golden of `GET /orgs/{org}/usage/now`

@@ -297,7 +297,8 @@ fn connect_without_installation_prints_fix_and_console_url() {
     let (code, out, err) = w.run(&server, &w.args(connect()));
     assert_eq!(code, exit::USAGE, "{out}\n{err}");
     assert!(err.contains("acme/mono"), "{err}");
-    let fix = GITHUB_FIXES.iter().find(|f| f.id == "github_app_not_installed").unwrap();
+    // The fix comes from the CLI's catalog, with the engine's text and the console page.
+    let fix = zarpa_cli::fixhint::entry("github_app_not_installed").unwrap();
     assert!(err.contains(&format!("Fix: {}", fix.en)), "{err}");
     let settings = format!("{}/console/o/settings", server.base_url());
     assert!(err.contains(&settings), "{err}");
@@ -599,6 +600,9 @@ fn github_fixes_match_the_engine_catalog() {
     let raw = std::fs::read_to_string("tests/fixtures/engine/fixes.json").unwrap();
     let engine: Vec<Value> = serde_json::from_str(&raw).unwrap();
     assert_eq!(GITHUB_FIXES.len(), 5);
+    // github_app_not_installed moved to the CLI's fix catalog (it carries a url there).
+    assert!(GITHUB_FIXES.iter().all(|f| f.id != "github_app_not_installed"));
+    assert!(GITHUB_FIXES.iter().any(|f| f.id == "github_scopes_changed"));
     for f in GITHUB_FIXES {
         let g = engine.iter().find(|g| g["id"] == f.id).unwrap_or_else(|| panic!("{} not in the engine", f.id));
         assert_eq!(g["kind"], f.kind, "{}", f.id);
@@ -936,4 +940,52 @@ fn branch_note_reaches_json_and_skips_an_explicit_repo() {
     let (code, out, err) = w.run(&server, &w.args(action));
     assert_eq!(code, exit::OK, "{out}\n{err}");
     put.assert_calls(1);
+}
+
+#[test]
+fn a_function_links_without_previews_and_names_its_scopes() {
+    // The engine's function routes (lane C): the same shapes as a site's,
+    // without previews or pull request comments.
+    let server = MockServer::start();
+    engine_with(&server, true, &["functions.read", "functions.write"]);
+    installations(&server, vec![installation("123", "acme")]);
+    repositories(
+        &server,
+        "123",
+        vec![json!({"id": "987", "fullName": "acme/mono", "private": true, "defaultBranch": "main", "pushedAt": null})],
+    );
+    let put = server.mock(|when, then| {
+        when.method(PUT).path("/v1/functions/fn1/vcs").json_body(json!({
+            "installationId": "123", "repositoryId": "987", "branch": "main",
+            "rootDirectory": "fns", "previews": false, "silent": false, "locale": "en"
+        }));
+        then.status(200).json_body(link("main", "fns"));
+    });
+    let w = world(&server);
+    let action =
+        GithubAction::Connect { repo: None, branch: None, root: Some("fns".into()), previews: true, silent: true };
+    let mut args = w.args(action);
+    args.target = GithubTarget::Function("fn1".into());
+    let (code, out, err) = w.run(&server, &args);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    put.assert_calls(1);
+
+    // The engine refuses a key without one of the function's own scopes:
+    // said in words, not as the deploy-scope advice of a token.
+    let server = MockServer::start();
+    engine_with(&server, true, &["functions.read", "functions.write"]);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/functions/fn1/deployments/vcs");
+        then.status(401)
+            .json_body(json!({"message": "An API key cannot change a function whose scopes it does not hold.",
+                                          "code": 401, "type": "general_unauthorized_scope", "version": "zarpa"}));
+    });
+    let w = world(&server);
+    let mut args = w.args(deploy(None, false));
+    args.target = GithubTarget::Function("fn1".into());
+    let (code, _, err) = w.run(&server, &args);
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("every scope the function uses"), "{err}");
+    let (_, _, es) = w.run_in(&server, &args, Locale::Es);
+    assert!(es.contains("todos los permisos que ella usa"), "{es}");
 }

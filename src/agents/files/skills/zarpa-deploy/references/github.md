@@ -17,7 +17,7 @@ npx zarpa github deploy [--branch <name>] [--no-wait]
 npx zarpa github disconnect
 ```
 
-Each takes `--site <id>` or `--function <id>` (default: the site of `zarpa.json`). `connect` reads the defaults from git: the origin remote, the current branch, the current folder. Linking deploys the branch tip once. MCP: the `site` tool ops `git` (link and last runs), `git.link` (`repo`, `branch`, `root`), `git.unlink`, `git.deploy` (`branch`, default the production branch).
+Each takes `--site <id>` or `--function <id>` (default: the site of `zarpa.json`). `connect` reads the origin remote and the folder from git; the branch is the repository's default one (if yours differs, it says so: `--branch` picks another). Linking deploys the branch tip once. MCP: the `site` tool ops `git` (link and last runs), `git.link` (`repo`, `branch`, `root`), `git.unlink`, `git.deploy` (`branch`, default the production branch).
 
 Only a login or agent token writes links, never a project API key. An agent's link (or change) waits for an owner or admin ([approvals](approvals.md)): report the approval id. Unlinking never waits.
 

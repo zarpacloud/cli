@@ -299,8 +299,8 @@
     "id": "code_needs_paid_plan",
     "kind": "upgrade_plan",
     "summary": {
-      "en": "Functions and apps with a server come with a paid plan. Start the free trial or upgrade in Billing; static sites keep working on the free plan.",
-      "es": "Las funciones y las apps con servidor vienen con un plan de pago. Empieza la prueba gratis o mejora el plan en Facturación; los sitios estáticos siguen funcionando en el plan gratis."
+      "en": "Functions, apps with a server and sites built on Zarpa (install or build commands) need a paid plan: start the free trial or upgrade in Billing. On the free plan, build a static site on your computer and deploy its output folder.",
+      "es": "Las funciones, las apps con servidor y los sitios que se construyen en Zarpa (comandos de instalación o build) piden un plan de pago: prueba gratis o mejora en Facturación. Gratis: construye el sitio estático en tu equipo y publica su carpeta de salida."
     }
   },
   {
@@ -397,6 +397,14 @@
     "summary": {
       "en": "The root folder does not exist in this commit. Fix it in the Git settings.",
       "es": "La carpeta raíz no existe en este commit. Corrígela en los ajustes de Git."
+    }
+  },
+  {
+    "id": "github_scopes_changed",
+    "kind": "console",
+    "summary": {
+      "en": "The function now asks for permissions it did not have when its repository was linked: a person who holds them can link the repository again in the function's Git tab, and the next push publishes.",
+      "es": "La función ahora pide permisos que no tenía cuando se conectó su repositorio: alguien que los tenga puede volver a conectarlo en la pestaña Git de la función, y el siguiente push se publicará."
     }
   }
 ]

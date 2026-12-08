@@ -28,6 +28,7 @@ use super::{CliEnv, Failure, project_target, read_manifest};
 use crate::capabilities;
 use crate::console::{ConsoleApi, seg};
 use crate::exit;
+use crate::fixhint::Fix;
 use crate::git;
 use crate::http::{ApiError, CONSOLE_URL_ENV, sanitize_fix};
 use crate::locale::Locale;
@@ -96,8 +97,9 @@ impl Options {
 }
 
 /// One GitHub fix of the engine catalog (`contracts/fixes.json`), with its
-/// exact kind and text: the CLI raises the first and explains the others
-/// when a run ends with one.
+/// exact kind and text: the CLI explains them when a run ends with one.
+/// `github_app_not_installed`, which the CLI raises itself, lives in the
+/// CLI's fix catalog (`crate::fixhint`) with its console page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GithubFix {
     pub id: &'static str,
@@ -108,12 +110,6 @@ pub struct GithubFix {
 
 /// The engine's GitHub fixes (a test keeps them equal to the engine's).
 pub const GITHUB_FIXES: &[GithubFix] = &[
-    GithubFix {
-        id: "github_app_not_installed",
-        kind: "console",
-        en: "Install the Zarpa app on the GitHub account that owns the repository, then connect again.",
-        es: "Instala la app de Zarpa en la cuenta de GitHub dueña del repositorio y vuelve a conectar.",
-    },
     GithubFix {
         id: "github_repo_not_granted",
         kind: "console",
@@ -138,10 +134,21 @@ pub const GITHUB_FIXES: &[GithubFix] = &[
         en: "The root folder does not exist in this commit. Fix it in the Git settings.",
         es: "La carpeta raíz no existe en este commit. Corrígela en los ajustes de Git.",
     },
+    GithubFix {
+        id: "github_scopes_changed",
+        kind: "console",
+        en: "The function now asks for permissions it did not have when its repository was linked: a person who holds them can link the repository again in the function's Git tab, and the next push publishes.",
+        es: "La función ahora pide permisos que no tenía cuando se conectó su repositorio: alguien que los tenga puede volver a conectarlo en la pestaña Git de la función, y el siguiente push se publicará.",
+    },
 ];
 
 fn github_fix(id: &str) -> Option<&'static GithubFix> {
     GITHUB_FIXES.iter().find(|f| f.id == id)
+}
+
+/// A run's reason in words: a GitHub fix, or one of the CLI catalog's.
+fn reason_fix(id: &str) -> Option<(&'static str, &'static str)> {
+    github_fix(id).map(|f| (f.es, f.en)).or_else(|| crate::fixhint::entry(id).map(|e| (e.es, e.en)))
 }
 
 /// `text` with its first letter in upper case (a line that starts with
@@ -520,7 +527,7 @@ fn github(
                 .org_id;
             let Some(found) = ctx.find_repo(&console, &org, &plan.repo)? else {
                 let url = settings_url(&target.endpoint, opts.console_url.as_deref(), &org);
-                let fix = github_fix("github_app_not_installed").expect("catalog");
+                let fix = Fix::localized("github_app_not_installed", l.spanish(), None).with_url(url);
                 return Err(Problem::new(
                     exit::USAGE,
                     fix.id,
@@ -540,7 +547,7 @@ fn github(
                         ),
                     ),
                 )
-                .fixed_by(fix_json(fix, l, Some(&url))));
+                .fixed_by(fix.json()));
             };
             ctx.connect(&plan, &found, *previews, *silent, out, err).map_err(|e| e.into_problem(io))?;
         }
@@ -640,6 +647,23 @@ impl Ctx<'_> {
                     &format!("this server does not deploy from GitHub ({})", term::line(&e.message)),
                 ),
             ),
+            // A function is linked and deployed with the scopes of whoever
+            // asks: the key holds `functions.write` (checked before), so the
+            // engine refused one of the function's own scopes.
+            "general_unauthorized_scope" if e.status == 401 && self.res.function => Problem::new(
+                exit::USAGE,
+                &e.kind,
+                self.tr(
+                    &format!(
+                        "{what}: para enlazar o desplegar esta función hacen falta todos los permisos que ella usa, \
+                         y tu cuenta no los tiene todos; pide a alguien que los tenga (dueño o admin) que lo haga"
+                    ),
+                    &format!(
+                        "{what}: linking or deploying this function needs every scope the function uses, and your \
+                         account does not hold them all; ask someone who does (an owner or admin) to do it"
+                    ),
+                ),
+            ),
             "general_unauthorized_scope" if e.status == 401 => {
                 Problem::new(exit::USAGE, &e.kind, format!("{what}: {e}. {}", hosting::DEPLOY_SCOPE_FIX))
             }
@@ -723,6 +747,9 @@ impl Ctx<'_> {
         err: &mut dyn Write,
     ) -> Result<(), StepError> {
         let l = self.l;
+        // A function has no previews and no pull request comment: the
+        // engine ignores both for it, and the CLI never asks.
+        let (previews, silent) = if self.res.function { (false, false) } else { (previews, silent) };
         let branch = match (&plan.branch, f.default_branch.as_str()) {
             (Some(b), _) => b.clone(),
             (None, "") => {
@@ -1003,8 +1030,8 @@ impl Ctx<'_> {
                 self.tr("la rama no existe en el repositorio", "the branch does not exist in the repository")
             }
             "pr_closed" => self.tr("el pull request se cerró", "the pull request was closed"),
-            other => match github_fix(other) {
-                Some(f) => self.tr(f.es, f.en),
+            other => match reason_fix(other) {
+                Some((es, en)) => self.tr(es, en),
                 None => term::line(other),
             },
         })

@@ -135,6 +135,15 @@ pub const CATALOG: &[Entry] = &[
         "Use a domain you own, such as app.example.com: not an IP address, a wildcard or a Zarpa address.",
         "Usa un dominio tuyo, como app.ejemplo.com: no una dirección IP, un comodín ni una dirección de Zarpa.",
     ),
+    // The engine raises it too; the CLI raises it when no GitHub account
+    // of the organization sees the repository, with the console page where
+    // an owner or admin connects one (`Fix::with_url`).
+    e(
+        "github_app_not_installed",
+        FixKind::Console,
+        "Install the Zarpa app on the GitHub account that owns the repository, then connect again.",
+        "Instala la app de Zarpa en la cuenta de GitHub dueña del repositorio y vuelve a conectar.",
+    ),
     e(
         "domain_list",
         FixKind::Run,
@@ -148,13 +157,17 @@ pub fn entry(id: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.id == id)
 }
 
-/// One fix: a stable id, its kind, a one-line summary and the command.
+/// One fix: a stable id, its kind, a one-line summary, the command and,
+/// for a `console` fix, the page to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fix {
     pub id: &'static str,
     pub kind: FixKind,
     pub summary: String,
     pub command: Option<String>,
+    /// The console page that fixes it (the engine's fix `url`); boxed so a
+    /// fix inside an error stays small.
+    pub url: Option<Box<str>>,
 }
 
 impl Fix {
@@ -162,14 +175,28 @@ impl Fix {
     /// which the catalog test rules out for every id the CLI raises).
     pub fn of(id: &'static str, command: Option<String>) -> Fix {
         match entry(id) {
-            Some(e) => Fix { id: e.id, kind: e.kind, summary: e.en.into(), command },
-            None => Fix { id, kind: FixKind::Run, summary: id.into(), command },
+            Some(e) => Fix { id: e.id, kind: e.kind, summary: e.en.into(), command, url: None },
+            None => Fix { id, kind: FixKind::Run, summary: id.into(), command, url: None },
         }
     }
 
     /// The catalog fix `id` with a summary that names this case.
     pub fn with(id: &'static str, summary: impl Into<String>, command: Option<String>) -> Fix {
         Fix { summary: summary.into(), ..Fix::of(id, command) }
+    }
+
+    /// The catalog fix `id` in `spanish` or English (a command whose output
+    /// follows the person's language).
+    pub fn localized(id: &'static str, spanish: bool, command: Option<String>) -> Fix {
+        match entry(id) {
+            Some(e) if spanish => Fix::with(id, e.es, command),
+            _ => Fix::of(id, command),
+        }
+    }
+
+    /// The same fix with the page that fixes it.
+    pub fn with_url(self, url: impl Into<String>) -> Fix {
+        Fix { url: Some(url.into().into_boxed_str()), ..self }
     }
 
     /// `zarpa login` again (expired, denied or revoked login).
@@ -179,17 +206,19 @@ impl Fix {
 
     /// The `Fix:` line under a human error.
     pub fn human(&self) -> String {
-        match &self.command {
-            Some(c) => format!("Fix: {} ({c})", self.summary),
-            None => format!("Fix: {}", self.summary),
+        match (&self.command, &self.url) {
+            (Some(c), _) => format!("Fix: {} ({c})", self.summary),
+            (None, Some(u)) => format!("Fix: {} {u}", self.summary),
+            (None, None) => format!("Fix: {}", self.summary),
         }
     }
 
     /// The `Fix:` line with the id, for errors that are plain text only.
     pub fn line(&self) -> String {
-        match &self.command {
-            Some(c) => format!("Fix: {c} ({}; id {})", self.summary, self.id),
-            None => format!("Fix: {} (id {})", self.summary, self.id),
+        match (&self.command, &self.url) {
+            (Some(c), _) => format!("Fix: {c} ({}; id {})", self.summary, self.id),
+            (None, Some(u)) => format!("Fix: {} {u} (id {})", self.summary, self.id),
+            (None, None) => format!("Fix: {} (id {})", self.summary, self.id),
         }
     }
 
@@ -197,6 +226,9 @@ impl Fix {
         let mut v = json!({"id": self.id, "kind": self.kind.as_str(), "summary": self.summary});
         if let Some(c) = &self.command {
             v["command"] = json!(c);
+        }
+        if let Some(u) = &self.url {
+            v["url"] = json!(u);
         }
         v
     }
