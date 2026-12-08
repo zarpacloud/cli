@@ -15,7 +15,7 @@ Zarpa answers the Appwrite REST API, so Appwrite apps move by changing the endpo
    - Appwrite: `npx zarpa import appwrite --endpoint <url> --project <id>`. The person provides the Appwrite key through `APPWRITE_API_KEY` or the hidden prompt.
    - Supabase: `npx zarpa import supabase` (database URL from `SUPABASE_DB_URL` or the hidden prompt, used read-only).
    - Firebase: `npx zarpa import firebase --users users.json` after `firebase auth:export users.json --format=json`.
-   - PocketBase (0.23+): `npx zarpa import pocketbase --url <server>` with `POCKETBASE_TOKEN`, or `POCKETBASE_ADMIN_EMAIL` and `POCKETBASE_ADMIN_PASSWORD` (or the hidden prompt). Passwords are kept through the SQL API (0.39+) or `--sqlite pb_data/data.db` (read-only); otherwise users must reset them. Relations become plain ids.
+   - PocketBase (0.23+): `npx zarpa import pocketbase --url <server>` with `POCKETBASE_TOKEN`, or `POCKETBASE_ADMIN_EMAIL` and `POCKETBASE_ADMIN_PASSWORD` (or the hidden prompt). Passwords are kept through the SQL API (0.39+) or `--sqlite` with a consistent copy of `pb_data/data.db` (read-only); otherwise users must reset them. Relations become plain ids.
 4. Code: swap the endpoint and project id; server code gets a new `zk_` key with only the scopes it needs; browsers get a `zpk_` key if the project requires one.
 5. Permissions: translate RLS policies, security rules or PocketBase API rules into collection and document permissions (checklists come from the import), then `npx zarpa doctor`.
 6. Deploy, test sign-in (sessions are not copied: people sign in again) and switch traffic.
