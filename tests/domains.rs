@@ -118,7 +118,13 @@ fn list_sites<'a>(server: &'a MockServer, ids: &[&str]) -> Mock<'a> {
 }
 
 fn add(host: &str, site: Option<&str>) -> DomainsAction {
-    DomainsAction::Add { host: host.into(), site: site.map(str::to_string) }
+    DomainsAction::Add {
+        hosts: vec![host.into()],
+        file: None,
+        site: site.map(str::to_string),
+        strict: false,
+        target: false,
+    }
 }
 
 #[test]
@@ -130,7 +136,9 @@ fn hosts_are_normalized_before_any_request() {
     assert_eq!(normalize_host("mitienda.com.").unwrap(), "mitienda.com");
     // International names travel in their ASCII form, as the engine stores them.
     assert_eq!(normalize_host("tienda-ñandú.ec").unwrap(), "xn--tienda-and-z9a5i.ec");
-    for bad in ["", "  ", "localhost", "*.mitienda.com", "192.168.1.10", "https://[2001:db8::1]/", "ftp://x.com"] {
+    for bad in
+        ["", "  ", "localhost", "192.168.1.10", "https://[2001:db8::1]/", "ftp://x.com", "a.*.com", "*.com", "**.x.com"]
+    {
         assert!(normalize_host(bad).is_err(), "{bad:?} was accepted");
     }
 
@@ -163,7 +171,7 @@ fn list_prints_a_table_and_json_prints_the_engine_object() {
     ];
     let all = list_domains(&server, items);
     let w = world(&server);
-    let (code, out, err) = w.run(&server, &w.args(DomainsAction::List { site: None }), "");
+    let (code, out, err) = w.run(&server, &w.args(DomainsAction::list_all()), "");
     assert_eq!(code, exit::OK, "{out}\n{err}");
     all.assert_calls(1);
     let lines: Vec<&str> = out.lines().collect();
@@ -180,14 +188,18 @@ fn list_prints_a_table_and_json_prints_the_engine_object() {
         then.status(200).json_body(json!({"total": 0, "domains": []}));
     });
     let w = world(&server);
-    let mut args = w.args(DomainsAction::List { site: Some("blog".into()) });
+    let mut args =
+        w.args(DomainsAction::List { site: Some("blog".into()), status: None, search: None, wildcard: false });
     let (code, out, _) = w.run(&server, &args, "");
     assert_eq!(code, exit::OK);
     assert!(out.contains("no custom domains yet"), "{out}");
     args.json = true;
     let (code, out, _) = w.run(&server, &args, "");
     assert_eq!(code, exit::OK);
-    assert_eq!(serde_json::from_str::<Value>(out.trim()).unwrap(), json!({"total": 0, "domains": []}));
+    assert_eq!(
+        serde_json::from_str::<Value>(out.trim()).unwrap(),
+        json!({"total": 0, "domains": [], "nextCursor": null})
+    );
     one.assert_calls(2);
 }
 
@@ -510,7 +522,7 @@ fn engines_without_custom_domains_or_tokens_without_write_stop_early() {
         then.status(500);
     });
     let w = world(&server);
-    let (code, _, err) = w.run(&server, &w.args(DomainsAction::List { site: None }), "");
+    let (code, _, err) = w.run(&server, &w.args(DomainsAction::list_all()), "");
     assert_eq!(code, exit::MISSING_CAPABILITIES, "{err}");
     assert!(err.contains("does not offer custom domains"), "{err}");
     any.assert_calls(0);
@@ -546,7 +558,7 @@ fn domains_that_stopped_pointing_are_explained() {
     assert_eq!(code, exit::OK, "{out}");
     assert!(out.contains("is verified but the domain points somewhere else"), "{out}");
     assert!(out.contains("TXT record is not needed any more"), "{out}");
-    let (_, out, _) = w.run(&server, &w.args(DomainsAction::List { site: None }), "");
+    let (_, out, _) = w.run(&server, &w.args(DomainsAction::list_all()), "");
     assert!(out.contains("stopped pointing to the site"), "{out}");
 
     // Disconnected for it: exit 1, comes back by itself.
@@ -564,6 +576,495 @@ fn domains_that_stopped_pointing_are_explained() {
     let (code, out, _) = w.run(&server, &w.args(verify), "");
     assert_eq!(code, exit::RUNTIME, "{out}");
     assert!(out.contains("comes back by itself once it points back"), "{out}");
-    let (_, out, _) = w.run(&server, &w.args(DomainsAction::List { site: None }), "");
+    let (_, out, _) = w.run(&server, &w.args(DomainsAction::list_all()), "");
     assert!(out.contains("disconnected"), "{out}");
+}
+
+/// The engine's answer to a bulk add where every name was created.
+fn bulk_created(hosts: &[String]) -> Value {
+    let results: Vec<Value> = hosts
+        .iter()
+        .map(|h| json!({"domain": h, "result": "created", "data": domain(h, "blog", "pending", "", false), "error": null}))
+        .collect();
+    json!({"total": hosts.len(), "created": hosts.len(), "results": results})
+}
+
+#[test]
+fn add_file_posts_bulk_in_chunks_of_100() {
+    let server = MockServer::start();
+    engine(&server);
+    let hosts: Vec<String> = (0..230).map(|i| format!("s{i:03}.tiendas.com")).collect();
+    // Three batches: 100, 100 and 30 names, each told apart by its first name.
+    let mocks: Vec<Mock> = [(0usize, 100usize), (100, 200), (200, 230)]
+        .into_iter()
+        .map(|(a, b)| {
+            let first = format!("\"{}\"", hosts[a]);
+            let chunk = hosts[a..b].to_vec();
+            let body = bulk_created(&chunk);
+            server.mock(move |when, then| {
+                when.method(POST)
+                    .path("/v1/sites/blog/domains/bulk")
+                    .header("x-appwrite-key", "zk_session")
+                    .body_includes(first);
+                then.status(200).json_body(body);
+            })
+        })
+        .collect();
+    let w = world(&server);
+    // Comments, blank lines and spaces around names are skipped.
+    let mut text = String::from("# Merti stores\n\n");
+    for (i, h) in hosts.iter().enumerate() {
+        text.push_str(&format!("  {}{}\n", h.to_uppercase(), if i % 50 == 0 { "   # old store" } else { "" }));
+    }
+    let file = w.dir.join("dominios.txt");
+    std::fs::write(&file, text).unwrap();
+    let action = DomainsAction::Add {
+        hosts: vec![],
+        file: Some(file.clone()),
+        site: Some("blog".into()),
+        strict: false,
+        target: false,
+    };
+    let (code, out, err) = w.run(&server, &w.args(action.clone()), "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    for m in &mocks {
+        m.assert_calls(1);
+    }
+    // One line per name, in the order given, plus the header and the summary.
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("DOMAIN") && lines[0].contains("RESULT"), "{out}");
+    assert!(lines[1].starts_with("s000.tiendas.com") && lines[1].contains("created"), "{out}");
+    assert!(lines[1].contains("CNAME s000.tiendas.com -> blog-k3j2ab.sites.onzarpa.com"), "{out}");
+    assert!(lines[230].starts_with("s229.tiendas.com"), "{out}");
+    assert!(out.contains("230 connected, 0 already there, 0 not connected"), "{out}");
+    assert!(out.contains("zarpa domains list --status pending"), "{out}");
+
+    // Every batch carries only names (strings) when no flag is set, at most 100.
+    let server = MockServer::start();
+    engine(&server);
+    let ten: Vec<String> = (0..10).map(|i| format!("t{i}.tiendas.com")).collect();
+    let flagged = server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/blog/domains/bulk").json_body(json!({"domains": [
+            {"domain": "a.tiendas.com", "strict": true}, {"domain": "b.tiendas.com", "strict": true}
+        ]}));
+        then.status(200).json_body(bulk_created(&["a.tiendas.com".into(), "b.tiendas.com".into()]));
+    });
+    let plain = server.mock(move |when, then| {
+        when.method(POST).path("/v1/sites/blog/domains/bulk").json_body(json!({"domains": ten.clone()}));
+        then.status(200).json_body(bulk_created(&ten));
+    });
+    let w = world(&server);
+    let names: Vec<String> = (0..10).map(|i| format!("t{i}.tiendas.com")).collect();
+    let action =
+        DomainsAction::Add { hosts: names, file: None, site: Some("blog".into()), strict: false, target: false };
+    let (code, out, _) = w.run(&server, &w.args(action), "");
+    assert_eq!(code, exit::OK, "{out}");
+    plain.assert_calls(1);
+    let action = DomainsAction::Add {
+        hosts: vec!["a.tiendas.com".into(), "b.tiendas.com".into()],
+        file: None,
+        site: Some("blog".into()),
+        strict: true,
+        target: false,
+    };
+    let (code, out, _) = w.run(&server, &w.args(action), "");
+    assert_eq!(code, exit::OK, "{out}");
+    flagged.assert_calls(1);
+
+    // A file with no names is a usage error, before any request.
+    let empty = w.dir.join("vacio.txt");
+    std::fs::write(&empty, "# nothing yet\n\n").unwrap();
+    let action = DomainsAction::Add {
+        hosts: vec![],
+        file: Some(empty),
+        site: Some("blog".into()),
+        strict: false,
+        target: false,
+    };
+    let (code, _, err) = w.run(&server, &w.args(action), "");
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("no domain names"), "{err}");
+}
+
+#[test]
+fn add_prints_one_line_per_result_and_exits_1_on_failure() {
+    let server = MockServer::start();
+    engine(&server);
+    let ok = domain("a.tiendas.com", "blog", "pending", "", false);
+    let bulk = server.mock(move |when, then| {
+        // The name refused here never reaches the engine.
+        when.method(POST).path("/v1/sites/blog/domains/bulk").json_body(json!({"domains": [
+            "a.tiendas.com", "b.tiendas.com", "c.tiendas.com", "d.tiendas.com"
+        ]}));
+        then.status(200).json_body(json!({"total": 4, "created": 1, "results": [
+            {"domain": "a.tiendas.com", "result": "created", "data": ok, "error": null},
+            {"domain": "b.tiendas.com", "result": "exists", "data": null,
+             "error": {"type": "domain_already_exists", "message": "Already connected."}},
+            {"domain": "c.tiendas.com", "result": "limit", "data": null,
+             "error": {"type": "project_limit_exceeded", "message": "Your plan allows 1 custom domains per project."}},
+            {"domain": "d.tiendas.com", "result": "error", "data": null,
+             "error": {"type": "general_rate_limit_exceeded", "message": "Too many domains added this hour."}}
+        ]}));
+    });
+    let w = world(&server);
+    let hosts = ["a.tiendas.com", "https://10.0.0.1/", "b.tiendas.com", "c.tiendas.com", "d.tiendas.com"];
+    let action = DomainsAction::Add {
+        hosts: hosts.iter().map(|h| h.to_string()).collect(),
+        file: None,
+        site: Some("blog".into()),
+        strict: false,
+        target: false,
+    };
+    let mut args = w.args(action);
+    let (code, out, err) = w.run(&server, &args, "");
+    assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[1].starts_with("a.tiendas.com") && lines[1].contains("created"), "{out}");
+    assert!(
+        lines[2].starts_with("https://10.0.0.1/") && lines[2].contains("invalid") && lines[2].contains("IP address"),
+        "{out}"
+    );
+    assert!(
+        lines[3].starts_with("b.tiendas.com")
+            && lines[3].contains("exists")
+            && lines[3].contains("already in this project"),
+        "{out}"
+    );
+    assert!(lines[4].contains("limit") && lines[4].contains("Your plan allows 1"), "{out}");
+    assert!(lines[5].contains("error") && lines[5].contains("Too many domains"), "{out}");
+    assert!(out.contains("1 connected, 1 already there, 3 not connected"), "{out}");
+
+    // --json: every result in order, the same exit code.
+    args.json = true;
+    let (code, out, _) = w.run(&server, &args, "");
+    assert_eq!(code, exit::RUNTIME);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!((v["total"].as_u64(), v["created"].as_u64()), (Some(5), Some(1)));
+    let kinds: Vec<&str> = v["results"].as_array().unwrap().iter().map(|r| r["result"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["created", "invalid", "exists", "limit", "error"]);
+    assert_eq!(v["results"][1]["error"]["type"], "domain_invalid");
+    bulk.assert_calls(2);
+
+    // Created and already there only: exit 0 (running the same file twice is fine).
+    let server = MockServer::start();
+    engine(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/blog/domains/bulk");
+        then.status(200).json_body(json!({"total": 2, "created": 0, "results": [
+            {"domain": "a.tiendas.com", "result": "exists", "data": null, "error": {"type": "domain_already_exists", "message": "x"}},
+            {"domain": "b.tiendas.com", "result": "exists", "data": null, "error": {"type": "domain_already_exists", "message": "x"}}
+        ]}));
+    });
+    let w = world(&server);
+    let action = DomainsAction::Add {
+        hosts: vec!["a.tiendas.com".into(), "b.tiendas.com".into()],
+        file: None,
+        site: Some("blog".into()),
+        strict: false,
+        target: false,
+    };
+    let (code, out, _) = w.run(&server, &w.args(action.clone()), "");
+    assert_eq!(code, exit::OK, "{out}");
+
+    // A first batch the engine refuses as a whole is the error, with its fix.
+    let server = MockServer::start();
+    engine(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/blog/domains/bulk");
+        then.status(404)
+            .json_body(json!({"message": "No site.", "code": 404, "type": "site_not_found", "version": "x"}));
+    });
+    let w = world(&server);
+    let (code, _, err) = w.run(&server, &w.args(action), "");
+    assert_eq!(code, exit::RUNTIME, "{err}");
+    assert!(err.contains("that site does not exist in this project"), "{err}");
+}
+
+#[test]
+fn add_of_several_names_without_site_names_them_in_the_fix() {
+    let server = MockServer::start();
+    engine(&server);
+    list_sites(&server, &["blog", "shop-front"]);
+    let w = world(&server);
+    let file = w.dir.join("d.txt");
+    std::fs::write(&file, "a.tiendas.com\n").unwrap();
+    let mut args = w.args(DomainsAction::Add {
+        hosts: vec![],
+        file: Some(file.clone()),
+        site: None,
+        strict: false,
+        target: false,
+    });
+    args.json = true;
+    let (code, out, _) = w.run(&server, &args, "");
+    assert_eq!(code, exit::USAGE);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["error"]["fix"]["command"], format!("zarpa domains add --file {} --site blog", file.display()));
+}
+
+#[test]
+fn single_add_sends_strict_and_target_flags() {
+    let server = MockServer::start();
+    engine(&server);
+    let create = server.mock(|when, then| {
+        when.method(POST)
+            .path("/v1/sites/blog/domains")
+            .json_body(json!({"domain": "sites.merti.app", "strict": true, "isTarget": true}));
+        then.status(201).json_body(domain("sites.merti.app", "blog", "pending", "", false));
+    });
+    let w = world(&server);
+    let action = DomainsAction::Add {
+        hosts: vec!["sites.merti.app".into()],
+        file: None,
+        site: Some("blog".into()),
+        strict: true,
+        target: true,
+    };
+    let (code, out, err) = w.run(&server, &w.args(action), "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    create.assert_calls(1);
+}
+
+#[test]
+fn list_walks_pages_and_filters() {
+    let server = MockServer::start();
+    engine(&server);
+    let first: Vec<Value> =
+        (0..2).map(|i| domain(&format!("p{i}.tiendas.com"), "blog", "pending", "", false)).collect();
+    let second = vec![domain("p2.tiendas.com", "blog", "pending", "", false)];
+    let page1 = server.mock(move |when, then| {
+        when.method(GET)
+            .path("/v1/domains")
+            .query_param("status", "pending")
+            .query_param("search", "tiendas")
+            .query_param("wildcard", "true")
+            .query_param("siteId", "blog")
+            .query_param("limit", "500")
+            .query_param_missing("cursor");
+        then.status(200).json_body(json!({"total": 3, "domains": first, "nextCursor": "dom_p1"}));
+    });
+    let page2 = server.mock(move |when, then| {
+        when.method(GET).path("/v1/domains").query_param("status", "pending").query_param("cursor", "dom_p1");
+        then.status(200).json_body(json!({"total": 3, "domains": second, "nextCursor": null}));
+    });
+    let w = world(&server);
+    let action = DomainsAction::List {
+        site: Some("blog".into()),
+        status: Some("pending".into()),
+        search: Some("tiendas".into()),
+        wildcard: true,
+    };
+    let mut args = w.args(action);
+    let (code, out, err) = w.run(&server, &args, "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    page1.assert_calls(1);
+    page2.assert_calls(1);
+    for h in ["p0.tiendas.com", "p1.tiendas.com", "p2.tiendas.com"] {
+        assert!(out.contains(h), "{out}");
+    }
+    assert!(out.contains("3 domains"), "{out}");
+    args.json = true;
+    let (code, out, _) = w.run(&server, &args, "");
+    assert_eq!(code, exit::OK);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["total"], 3);
+    assert_eq!(v["domains"].as_array().unwrap().len(), 3);
+    assert_eq!(v["nextCursor"], Value::Null);
+
+    // A filter that matches nothing says so.
+    let server = MockServer::start();
+    engine(&server);
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/domains");
+        then.status(200).json_body(json!({"total": 0, "domains": [], "nextCursor": null}));
+    });
+    let w = world(&server);
+    let action = DomainsAction::List { site: None, status: Some("failed".into()), search: None, wildcard: false };
+    let (code, out, _) = w.run(&server, &w.args(action), "");
+    assert_eq!(code, exit::OK);
+    assert!(out.contains("no domains match"), "{out}");
+}
+
+#[test]
+fn verify_finds_the_domain_with_a_search_across_pages() {
+    let server = MockServer::start();
+    engine(&server);
+    // The search also matches longer names; only the exact one counts.
+    let near = vec![domain("x.shop.com.mx", "blog", "pending", "", false)];
+    let exact = vec![domain("shop.com", "front", "pending", "", false)];
+    server.mock(move |when, then| {
+        when.method(GET).path("/v1/domains").query_param("search", "shop.com").query_param_missing("cursor");
+        then.status(200).json_body(json!({"total": 2, "domains": near, "nextCursor": "c1"}));
+    });
+    server.mock(move |when, then| {
+        when.method(GET).path("/v1/domains").query_param("search", "shop.com").query_param("cursor", "c1");
+        then.status(200).json_body(json!({"total": 2, "domains": exact, "nextCursor": null}));
+    });
+    let check = server.mock(|when, then| {
+        when.method(PATCH).path("/v1/sites/front/domains/shop.com/verification");
+        then.status(200).json_body(domain("shop.com", "front", "verified", "", false));
+    });
+    let w = world(&server);
+    let (code, out, err) = w.run(&server, &w.args(DomainsAction::Verify { host: "shop.com".into(), site: None }), "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    check.assert_calls(1);
+}
+
+#[test]
+fn events_prints_from_cursor() {
+    let server = MockServer::start();
+    // Reading events needs only sites.read.
+    engine_with(&server, true, &["sites.read"]);
+    let ev = |id: &str, kind: &str, host: &str, status: &str, reason: &str| {
+        let mut d = domain(host, "blog", status, reason, false);
+        d.as_object_mut().unwrap().remove("records");
+        json!({"$id": id, "type": format!("domain.{kind}"), "at": "2026-12-07T10:00:00.000+00:00", "reason": reason, "domain": d})
+    };
+    let p1 = vec![
+        ev("41", "created", "a.tiendas.com", "pending", ""),
+        ev("42", "verified", "a.tiendas.com", "verified", ""),
+    ];
+    let p2 = vec![ev("43", "failing", "b.tiendas.com", "verified", "target_mismatch")];
+    let first = server.mock(move |when, then| {
+        when.method(GET).path("/v1/domains/events").query_param("after", "40").query_param("limit", "200");
+        then.status(200).json_body(json!({"events": p1, "nextAfter": "42"}));
+    });
+    let second = server.mock(move |when, then| {
+        when.method(GET).path("/v1/domains/events").query_param("after", "42");
+        then.status(200).json_body(json!({"events": p2, "nextAfter": null}));
+    });
+    let w = world(&server);
+    let mut args = w.args(DomainsAction::Events { after: Some("40".into()) });
+    let (code, out, err) = w.run(&server, &args, "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    first.assert_calls(1);
+    second.assert_calls(1);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("ID") && lines[0].contains("EVENT"), "{out}");
+    assert!(
+        lines[1].starts_with("41") && lines[1].contains("created") && lines[1].contains("2026-12-07 10:00 UTC"),
+        "{out}"
+    );
+    assert!(lines[2].contains("verified") && lines[2].contains("serves site blog at https://a.tiendas.com"), "{out}");
+    assert!(lines[3].contains("failing") && lines[3].contains("still served, but points somewhere else"), "{out}");
+    assert!(out.contains("zarpa domains events --after 43"), "{out}");
+
+    // --json: the events and the id to pass back next time.
+    args.json = true;
+    let (code, out, _) = w.run(&server, &args, "");
+    assert_eq!(code, exit::OK);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["events"].as_array().unwrap().len(), 3);
+    assert_eq!(v["nextAfter"], "43");
+
+    // Nothing new: said so, and --json keeps the cursor it was given.
+    let server = MockServer::start();
+    engine_with(&server, true, &["sites.read"]);
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/domains/events");
+        then.status(200).json_body(json!({"events": [], "nextAfter": null}));
+    });
+    let w = world(&server);
+    let mut args = w.args(DomainsAction::Events { after: Some("43".into()) });
+    let (code, out, _) = w.run(&server, &args, "");
+    assert_eq!(code, exit::OK);
+    assert!(out.contains("no domain events after 43"), "{out}");
+    args.json = true;
+    let (_, out, _) = w.run(&server, &args, "");
+    assert_eq!(serde_json::from_str::<Value>(out.trim()).unwrap(), json!({"events": [], "nextAfter": "43"}));
+
+    // A cursor that is not an event id is refused before any request.
+    let server = MockServer::start();
+    let any = server.mock(|_, then| {
+        then.status(500);
+    });
+    let w = world(&server);
+    let (code, _, err) = w.run(&server, &w.args(DomainsAction::Events { after: Some("abc".into()) }), "");
+    assert_eq!(code, exit::USAGE, "{err}");
+    any.assert_calls(0);
+}
+
+#[test]
+fn wildcard_host_is_accepted() {
+    assert_eq!(normalize_host("*.Tiendas.Merti.Store").unwrap(), "*.tiendas.merti.store");
+    assert_eq!(normalize_host(" *.merti.store. ").unwrap(), "*.merti.store");
+    assert!(normalize_host("*.com").unwrap_err().contains("whole top-level domain"));
+    assert!(normalize_host("shop.*.com").unwrap_err().contains("starts with *."));
+
+    let server = MockServer::start();
+    engine(&server);
+    let mut d = domain("*.merti.store", "blog", "pending", "", false);
+    d["wildcard"] = json!(true);
+    d["tls"] = json!("wildcard");
+    d["target"] = json!("9f8e.edge.zarpa.run");
+    d["records"] = json!([
+        {"type": "CNAME", "name": "*.merti.store", "value": "9f8e.edge.zarpa.run", "purpose": "both"},
+        {"type": "CNAME", "name": "_acme-challenge.merti.store", "value": "9f8e.acme.zarpa.run", "purpose": "certificate"}
+    ]);
+    let body = d.clone();
+    let create = server.mock(move |when, then| {
+        when.method(POST).path("/v1/sites/blog/domains").json_body(json!({"domain": "*.merti.store"}));
+        then.status(201).json_body(body);
+    });
+    // Reading a wildcard by name puts it in the path as %2A.
+    let mut failed = d.clone();
+    failed["reason"] = json!("acme_missing");
+    let check = server.mock(move |when, then| {
+        when.method(PATCH).path("/v1/sites/blog/domains/%2A.merti.store/verification");
+        then.status(200).json_body(failed);
+    });
+    let w = world(&server);
+    let (code, out, err) = w.run(&server, &w.args(add("*.merti.store", Some("blog"))), "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    create.assert_calls(1);
+    assert!(out.contains("This is a wildcard") && out.contains("one HTTPS certificate"), "{out}");
+    assert!(out.contains("_acme-challenge.merti.store") && out.contains("9f8e.acme.zarpa.run"), "{out}");
+    assert!(out.contains("a few minutes after it is verified"), "{out}");
+
+    let verify = DomainsAction::Verify { host: "*.merti.store".into(), site: Some("blog".into()) };
+    server.mock(move |when, then| {
+        when.method(GET).path("/v1/sites/blog/domains/%2A.merti.store");
+        then.status(200).json_body(d);
+    });
+    let (code, out, _) = w.run(&server, &w.args(verify), "");
+    assert_eq!(code, exit::RUNTIME, "{out}");
+    check.assert_calls(1);
+    assert!(out.contains("the certificate record is missing"), "{out}");
+    assert!(out.contains("CNAME record _acme-challenge.merti.store to 9f8e.acme.zarpa.run"), "{out}");
+}
+
+#[test]
+fn explain_one_record() {
+    // One CNAME both proves and points; the TXT route is the alternative.
+    let mut d = domain("tienda.cliente.com", "blog", "pending", "", false);
+    d["target"] = json!("9f8e.edge.zarpa.run");
+    d["records"] =
+        json!([{"type": "CNAME", "name": "tienda.cliente.com", "value": "9f8e.edge.zarpa.run", "purpose": "both"}]);
+    d["alternativeRecords"] = json!([
+        {"type": "TXT", "name": "_zarpa-challenge.tienda.cliente.com", "value": "zarpa-verify=9f8e", "purpose": "ownership"},
+        {"type": "CNAME", "name": "tienda.cliente.com", "value": "blog-k3j2ab.sites.onzarpa.com", "purpose": "routing"}
+    ]);
+    let mut missing = d.clone();
+    missing["reason"] = json!("target_missing");
+    assert_eq!(
+        domains::explain(&missing),
+        "the domain does not point to Zarpa yet: create the CNAME record to 9f8e.edge.zarpa.run"
+    );
+
+    let server = MockServer::start();
+    engine(&server);
+    server.mock(move |when, then| {
+        when.method(POST).path("/v1/sites/blog/domains");
+        then.status(201).json_body(d);
+    });
+    let w = world(&server);
+    let (code, out, _) = w.run(&server, &w.args(add("tienda.cliente.com", Some("blog"))), "");
+    assert_eq!(code, exit::OK, "{out}");
+    assert!(out.contains("its one CNAME record to 9f8e.edge.zarpa.run proves the domain is yours"), "{out}");
+    assert!(out.contains("If your DNS provider cannot publish that record"), "{out}");
+    assert!(
+        out.contains("_zarpa-challenge.tienda.cliente.com") && out.contains("blog-k3j2ab.sites.onzarpa.com"),
+        "{out}"
+    );
+    assert!(out.contains("HTTPS is set up for you on the first visit"), "{out}");
 }

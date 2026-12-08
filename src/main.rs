@@ -260,8 +260,9 @@ enum Command {
         #[command(subcommand)]
         action: AgentsCommand,
     },
-    /// Custom domains: connect your own domain (mitienda.com, app.mitienda.com) to a site,
-    /// see the DNS records to create, check them, remove a domain.
+    /// Custom domains: connect your own domain (mitienda.com, app.mitienda.com, *.tiendas.com)
+    /// to a site, many at once from a file, see the DNS records to create, check them, follow
+    /// what happens to them, remove a domain.
     Domains {
         #[command(subcommand)]
         action: DomainsCommand,
@@ -345,23 +346,46 @@ struct DomainTarget {
 
 #[derive(Subcommand)]
 enum DomainsCommand {
-    /// The project's domains: status, what is missing, last DNS check.
+    /// The project's domains: status, what is missing, last DNS check. Lists every page.
     List {
         /// Only this site's domains.
         #[arg(long)]
         site: Option<String>,
+        /// Only domains with this status.
+        #[arg(long, value_parser = ["pending", "verified", "failed"])]
+        status: Option<String>,
+        /// Only domains whose name contains this text.
+        #[arg(long)]
+        search: Option<String>,
+        /// Only wildcards (*.tiendas.com).
+        #[arg(long)]
+        wildcard: bool,
         #[command(flatten)]
         target: DomainTarget,
     },
-    /// Connect a domain to a site and print the DNS records to create.
+    /// Connect domains to a site and print the DNS records to create. Several names (or
+    /// --file) go 100 at a time with one line per name; exits 1 if any could not be connected.
     Add {
-        /// The domain (app.mitienda.com; a pasted https:// address works too).
-        domain: String,
+        /// The domains (app.mitienda.com; *.tiendas.com for every name one level under it; a
+        /// pasted https:// address works too).
+        #[arg(required_unless_present = "file")]
+        domains: Vec<String>,
+        /// A file with one domain per line (empty lines and lines starting with # are skipped).
+        #[arg(long)]
+        file: Option<PathBuf>,
         /// Site id (default: the project's only site).
         #[arg(long)]
         site: Option<String>,
+        /// Only this domain's own record proves it, never your brand target: use it for a name
+        /// that moves from one of your customers to another.
+        #[arg(long)]
+        strict: bool,
+        /// Make it your brand target: your customers' domains on this site may then point to it
+        /// with one CNAME record.
+        #[arg(long)]
+        target: bool,
         #[command(flatten)]
-        target: DomainTarget,
+        common: DomainTarget,
     },
     /// Check the domain's DNS records now. Exits 1 while it is not verified.
     Verify {
@@ -381,6 +405,15 @@ enum DomainsCommand {
         /// Remove without asking.
         #[arg(long)]
         yes: bool,
+        #[command(flatten)]
+        target: DomainTarget,
+    },
+    /// What happened to the project's domains (connected, verified, failing, failed, removed),
+    /// oldest first; kept for 30 days.
+    Events {
+        /// Only events after this one (the ID column, or nextAfter of --json).
+        #[arg(long)]
+        after: Option<String>,
         #[command(flatten)]
         target: DomainTarget,
     },
@@ -1184,10 +1217,13 @@ fn main() -> ExitCode {
             use std::io::IsTerminal;
             use zarpa_cli::commands::domains::{self as dcmd, DomainsAction, DomainsArgs};
             let (action, yes, t) = match action {
-                DomainsCommand::List { site, target } => (DomainsAction::List { site }, false, target),
-                DomainsCommand::Add { domain, site, target } => {
-                    (DomainsAction::Add { host: domain, site }, false, target)
+                DomainsCommand::List { site, status, search, wildcard, target } => {
+                    (DomainsAction::List { site, status, search, wildcard }, false, target)
                 }
+                DomainsCommand::Add { domains, file, site, strict, target, common } => {
+                    (DomainsAction::Add { hosts: domains, file, site, strict, target }, false, common)
+                }
+                DomainsCommand::Events { after, target } => (DomainsAction::Events { after }, false, target),
                 DomainsCommand::Verify { domain, site, target } => {
                     (DomainsAction::Verify { host: domain, site }, false, target)
                 }
@@ -1307,9 +1343,10 @@ fn warns_after(c: &Command) -> Option<Option<String>> {
         },
         Command::Domains { action } => match action {
             DomainsCommand::List { target, .. }
-            | DomainsCommand::Add { target, .. }
+            | DomainsCommand::Add { common: target, .. }
             | DomainsCommand::Verify { target, .. }
-            | DomainsCommand::Remove { target, .. } => e(&target.endpoint),
+            | DomainsCommand::Remove { target, .. }
+            | DomainsCommand::Events { target, .. } => e(&target.endpoint),
         },
         Command::Videos { action } => match action {
             VideosCommand::List { target }
