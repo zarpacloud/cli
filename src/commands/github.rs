@@ -44,6 +44,8 @@ pub const CAPABILITY: &str = "github-deploy";
 
 /// Runs `status` lists.
 const STATUS_RUNS: usize = 5;
+/// Failed polls in a row `deploy` rides out before giving up.
+const WAIT_RETRIES: u32 = 3;
 /// Repository pages looked at per GitHub account (the engine serves 1–10).
 const MAX_PAGES: u32 = 10;
 
@@ -947,9 +949,16 @@ impl Ctx<'_> {
 
     /// The link's runs, newest first.
     fn runs(&self) -> Result<Vec<Value>, Problem> {
-        let what = self.tr("leyendo los despliegues desde GitHub", "reading the deployments from GitHub");
-        let v = self.api.get_query(&format!("{}/vcs/runs", self.res.path), &[]).map_err(|e| self.engine(&what, &e))?;
+        self.runs_raw().map_err(|e| self.runs_failed(&e))
+    }
+
+    fn runs_raw(&self) -> Result<Vec<Value>, ApiError> {
+        let v = self.api.get_query(&format!("{}/vcs/runs", self.res.path), &[])?;
         Ok(v.get("runs").and_then(Value::as_array).cloned().unwrap_or_default())
+    }
+
+    fn runs_failed(&self, e: &ApiError) -> Problem {
+        self.engine(&self.tr("leyendo los despliegues desde GitHub", "reading the deployments from GitHub"), e)
     }
 
     /// A run's DETAIL: its address once ready, else why it stopped.
@@ -1067,6 +1076,7 @@ impl Ctx<'_> {
         let started = Instant::now();
         let mut run = first;
         let mut shown = String::new();
+        let mut failures = 0u32;
         loop {
             let state = s(&run, "state").to_string();
             if state != shown && !self.args.json {
@@ -1104,8 +1114,21 @@ impl Ctx<'_> {
                     ),
                 ));
             }
-            std::thread::sleep(every.interval);
-            run = self.runs()?.into_iter().find(|r| s(r, "$id") == id).ok_or_else(|| {
+            // A failed poll is retried a few times, waiting longer each
+            // time: the deployment goes on in the engine meanwhile.
+            std::thread::sleep(every.interval * 2u32.pow(failures));
+            let list = match self.runs_raw() {
+                Ok(list) => {
+                    failures = 0;
+                    list
+                }
+                Err(e) if transient(&e) && failures < WAIT_RETRIES => {
+                    failures += 1;
+                    continue;
+                }
+                Err(e) => return Err(self.runs_failed(&e)),
+            };
+            run = list.into_iter().find(|r| s(r, "$id") == id).ok_or_else(|| {
                 Problem::new(
                     exit::RUNTIME,
                     "github_run_missing",
@@ -1198,6 +1221,12 @@ impl Ctx<'_> {
         p.run = Some(Box::new(run));
         p
     }
+}
+
+/// A failure worth polling again: the network, a gateway or the engine
+/// itself (`5xx`), or a rate limit the client already waited on.
+fn transient(e: &ApiError) -> bool {
+    (e.status == 0 && e.kind == "network_error") || e.status == 429 || e.status >= 500
 }
 
 fn or<'a>(v: &'a str, fallback: &'a str) -> &'a str {

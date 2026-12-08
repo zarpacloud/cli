@@ -688,3 +688,52 @@ fn spanish_agrees_with_a_function_and_translates_states() {
     assert_eq!(code, exit::OK);
     assert!(out.starts_with("La función fn1 ya no está enlazada"), "{out}");
 }
+
+#[test]
+fn deploy_wait_rides_out_transient_errors() {
+    let server = MockServer::start();
+    engine(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/web/deployments/vcs");
+        then.status(202).json_body(run_json("run5", "queued", Value::Null, ""));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web");
+        then.status(200).json_body(json!({"$id": "web", "url": "https://web-k3j2ab.sites.onzarpa.com"}));
+    });
+    let mut down = server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web/vcs/runs");
+        then.status(502).body("bad gateway");
+    });
+    let w = world(&server);
+    let args = w.args(deploy(None, true));
+    let (code, out, err) = std::thread::scope(|s| {
+        let job = s.spawn(|| w.run(&server, &args));
+        // Two failed polls in a row, then the engine answers again.
+        let t0 = std::time::Instant::now();
+        while down.calls() < 2 && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        down.delete();
+        runs(&server, vec![run_json("run5", "ready", Value::Null, "d5")]);
+        job.join().unwrap()
+    });
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("https://web-k3j2ab.sites.onzarpa.com"), "{out}");
+
+    // Down for good: three retries with backoff, then exit 1.
+    let server = MockServer::start();
+    engine(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/sites/web/deployments/vcs");
+        then.status(202).json_body(run_json("run6", "queued", Value::Null, ""));
+    });
+    let down = server.mock(|when, then| {
+        when.method(GET).path("/v1/sites/web/vcs/runs");
+        then.status(503).body("unavailable");
+    });
+    let w = world(&server);
+    let (code, _, err) = w.run(&server, &w.args(deploy(None, true)));
+    assert_eq!(code, exit::RUNTIME, "{err}");
+    down.assert_calls(4);
+}
