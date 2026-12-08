@@ -416,7 +416,7 @@ fn github(
             ),
         ));
     }
-    let console = ConsoleApi::new(target.endpoint.clone(), token);
+    let console = ConsoleApi::new(target.endpoint.clone(), token.clone());
     let api = ProjectApi::new(
         target.endpoint.clone(),
         target.project.clone(),
@@ -431,6 +431,7 @@ fn github(
         GithubAction::Status => ctx.status(out).map_err(|e| e.into_problem(io))?,
         GithubAction::Connect { previews, silent, .. } => {
             let plan = plan.expect("planned above");
+            ctx.require_read(&target.endpoint, &token)?;
             let org = console
                 .get_project(&target.project)
                 .map_err(|e| ctx.engine(&tr(l, "leyendo el proyecto", "reading the project"), &e))?
@@ -585,6 +586,27 @@ impl Ctx<'_> {
             p.fix = Some(Box::new((fix.clone(), line)));
         }
         p
+    }
+
+    /// The console routes that list GitHub accounts and repositories need
+    /// an agent token's `read` scope (besides `deploy` for the link): said
+    /// before any lookup. A person's token has no such scopes (`404`).
+    fn require_read(&self, endpoint: &crate::endpoint::Endpoint, token: &crate::http::Secret) -> Result<(), Problem> {
+        match crate::auth::whoami(&crate::http::Http::new(), endpoint, token) {
+            Ok(me) if !me.scopes.iter().any(|s| s == "read") => Err(Problem::new(
+                exit::USAGE,
+                "scope_missing",
+                self.tr(
+                    "buscar el repositorio necesita el alcance \"read\" del token de agente (además de \"deploy\"): \
+                     crea un token con los dos en la consola (página Agentes) y expórtalo como ZARPA_TOKEN",
+                    "looking up the repository needs the agent token's \"read\" scope (besides \"deploy\"): create a \
+                     token with both in the console (Connect > Agents) and export it as ZARPA_TOKEN",
+                ),
+            )),
+            Ok(_) => Ok(()),
+            Err(e) if e.status == 404 => Ok(()),
+            Err(e) => Err(self.engine(&self.tr("leyendo el token", "reading the token"), &e)),
+        }
     }
 
     /// The repository in the GitHub accounts of organization `org`.

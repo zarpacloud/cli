@@ -98,6 +98,19 @@ impl World {
 /// Capabilities (with or without GitHub deploys), a session key with
 /// `scopes`, and the project's organization `o`.
 fn engine_with(server: &MockServer, github: bool, scopes: &[&str]) {
+    engine_as(server, github, scopes, &["read", "deploy"]);
+}
+
+/// [`engine_with`] for an agent token holding `agent` scopes.
+fn engine_as(server: &MockServer, github: bool, scopes: &[&str], agent: &[&str]) {
+    let agent: Vec<String> = agent.iter().map(|s| (*s).to_string()).collect();
+    server.mock(|when, then| {
+        when.method(GET).path("/v1/zarpa/console/agent-tokens/self");
+        then.status(200).json_body(json!({"id": "t1", "name": "ci", "org": {"id": "o", "name": "Acme"},
+                                          "role": "admin", "scopes": agent, "projectIds": [],
+                                          "createdAt": "2026-12-01T00:00:00Z", "expiresAt": null,
+                                          "source": "console", "owner": {"id": "a1", "name": "Ana"}}));
+    });
     let mut caps = vec!["db", "auth", "storage", "sites"];
     if github {
         caps.push("github-deploy");
@@ -616,4 +629,23 @@ fn root_outside_the_repository_is_refused_before_any_request() {
     let (code, _, _) = w.run(&server, &w.args(connect()));
     assert_eq!(code, exit::USAGE);
     any.assert_calls(0);
+}
+
+#[test]
+fn connect_needs_the_read_scope() {
+    // Looking up the repository reads the organization's GitHub accounts:
+    // an agent token without `read` is told so before any lookup.
+    let server = MockServer::start();
+    engine_as(&server, true, &["sites.read", "sites.write"], &["deploy"]);
+    let list = installations(&server, vec![installation("123", "acme")]);
+    let w = world(&server);
+    let (code, _, err) = w.run(&server, &w.args(connect()));
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("\"read\""), "{err}");
+    let mut args = w.args(connect());
+    args.json = true;
+    let (_, out, _) = w.run(&server, &args);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["error"]["type"], "scope_missing");
+    list.assert_calls(0);
 }
