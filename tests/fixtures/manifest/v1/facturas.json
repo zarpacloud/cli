@@ -1,0 +1,205 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "facturas",
+  "name": {
+    "es": "Facturas",
+    "en": "Invoices",
+    "pt": "Faturas",
+    "zh": "发票",
+    "ja": "請求書"
+  },
+  "description": {
+    "es": "Generador de facturas basado en Invoify (MIT): 13 diseños, logo y firma, PDF hecho en el navegador. Facturas, clientes e impuestos se guardan en Zarpa, privados para cada usuario.",
+    "en": "Invoice builder based on Invoify (MIT): 13 layouts, logo and signature, PDF made in the browser. Invoices, customers and tax rates are stored in Zarpa, private to each user.",
+    "pt": "Gerador de faturas baseado no Invoify (MIT): 13 layouts, logotipo e assinatura, PDF gerado no navegador. Faturas, clientes e impostos ficam no Zarpa, privados para cada usuário.",
+    "zh": "基于 Invoify（MIT）的发票生成器：13 种版式、标志和签名，在浏览器中生成 PDF。发票、客户和税率保存在 Zarpa，仅对各自用户可见。",
+    "ja": "Invoify（MIT）をベースにした請求書作成アプリ。13 種類のレイアウト、ロゴと署名、PDF はブラウザで作成。請求書・顧客・税率は Zarpa にユーザーごとに非公開で保存されます。"
+  },
+  "category": "tool",
+  "accent": "#4F46E5",
+  "requires": [
+    "db",
+    "auth",
+    "storage",
+    "sites"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "invoices",
+      "name": "Invoices (one per number, private to their owner)",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [
+        "create(\"users\")"
+      ],
+      "attributes": [
+        {
+          "key": "number",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "customer",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "total",
+          "type": "float",
+          "required": false
+        },
+        {
+          "key": "currency",
+          "type": "string",
+          "required": false,
+          "size": 8
+        },
+        {
+          "key": "issuedAt",
+          "type": "string",
+          "required": false,
+          "size": 32
+        },
+        {
+          "key": "data",
+          "type": "string",
+          "required": true,
+          "size": 16384
+        },
+        {
+          "key": "assets",
+          "type": "string",
+          "required": false,
+          "size": 36
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_number",
+          "type": "key",
+          "attributes": [
+            "number"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "customers",
+      "name": "Saved customers and senders (private to their owner)",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [
+        "create(\"users\")"
+      ],
+      "attributes": [
+        {
+          "key": "kind",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "data",
+          "type": "string",
+          "required": true,
+          "size": 16384
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_kind_name",
+          "type": "key",
+          "attributes": [
+            "kind",
+            "name"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "taxes",
+      "name": "Saved tax rates (private to their owner)",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [
+        "create(\"users\")"
+      ],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 64
+        },
+        {
+          "key": "rate",
+          "type": "float",
+          "required": true,
+          "min": 0,
+          "max": 100
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_name",
+          "type": "key",
+          "attributes": [
+            "name"
+          ]
+        }
+      ]
+    }
+  ],
+  "buckets": [
+    {
+      "id": "invoice-assets",
+      "name": "Invoice images (logo and signature; private to their owner)",
+      "public": false,
+      "fileSecurity": true,
+      "permissions": [
+        "create(\"users\")"
+      ],
+      "maximumFileSize": 8388608,
+      "allowedFileExtensions": [
+        "json"
+      ]
+    }
+  ],
+  "site": {
+    "id": "facturas",
+    "name": "Facturas",
+    "framework": "other"
+  },
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com"
+      },
+      {
+        "id": "ana",
+        "name": "Ana Torres",
+        "email": "ana@example.com"
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "nextjs",
+    "port": 3000
+  }
+}

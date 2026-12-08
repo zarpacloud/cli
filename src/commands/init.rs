@@ -1,7 +1,7 @@
 //! `zarpa init --template <id>`: a working project from a template, in
 //! this order: check, copy, create the project (and record it at once in
-//! `.zarpa/project.json`), platform, schema, seed, server key, `.env.local`,
-//! `npm install`, doctor, next steps.
+//! `.zarpa/project.json`), platform, schema (with room rules and platforms),
+//! seed, server key, `.env.local`, `npm install`, doctor, next steps.
 //!
 //! Nothing is created on the engine before the template is validated and
 //! the engine offers everything it needs. Once the project exists (or may
@@ -22,7 +22,7 @@ use crate::endpoint::{Endpoint, TrustSource, TrustedEndpoint};
 use crate::envfile::{Credentials, EnvEntry, ProjectFile, read_env_local, write_env_local};
 use crate::exit;
 use crate::http::{ApiError, Secret};
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, Mode};
 use crate::project::{KeySource, ProjectApi};
 use crate::seed::{self, SeedReport};
 use crate::source::{Source, copy_template, template_name_ok};
@@ -37,9 +37,15 @@ pub const SERVER_KEY_DAYS: u32 = 365;
 /// Printed whenever init leaves the app a server key: the engine deletes
 /// keys an agent token minted when that token is revoked or its member
 /// loses access, and a deployed app would break without warning.
-pub const SERVER_KEY_NOTE: &str = "note: ZARPA_API_KEY is bound to the agent token that created it: revoking that \
+pub const SERVER_KEY_NOTE: &str = "note: SERVER_API_KEY is bound to the agent token that created it: revoking that \
                                    token (or removing its member, or demoting it below developer) deletes the key. For production, \
                                    create a key in the console.";
+
+/// The `.env.local` name of the app's server key.
+pub const SERVER_KEY_ENV: &str = "SERVER_API_KEY";
+/// Its earlier name. Deprecated: the engine reserves the `ZARPA_` prefix,
+/// so a deployed site cannot hold it; still read (and replaced) here.
+pub const LEGACY_SERVER_KEY_ENV: &str = "ZARPA_API_KEY";
 
 /// Longest project id the engine accepts (custom-id rule).
 const PROJECT_ID_MAX: usize = 36;
@@ -59,6 +65,8 @@ pub struct InitArgs {
     pub no_install: bool,
     /// Finish an init that stopped after the project was created.
     pub resume: bool,
+    /// The first repository and commit of the new folder (as the person).
+    pub git: crate::git::Git,
 }
 
 /// `<template>-<6 lowercase alnum>`, the template part shortened so the id
@@ -100,7 +108,7 @@ fn definitely_not_created(e: &ApiError) -> bool {
 /// Capabilities the engine lacks, as the exit-3 failure.
 fn check_capabilities(m: &Manifest, endpoint: &Endpoint, tail: &str, err: &mut dyn Write) -> Result<(), Failure> {
     let caps = capabilities::fetch_with_warnings(endpoint, err).map_err(runtime)?;
-    let requires: Vec<String> = m.requires.iter().map(|c| c.as_str().to_string()).collect();
+    let requires: Vec<String> = m.requirements().iter().map(|c| c.as_str().to_string()).collect();
     let missing = caps.missing(&requires);
     if missing.is_empty() {
         return Ok(());
@@ -122,14 +130,14 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
     }
     let root = Source::resolve(args.source.as_deref()).open().map_err(|e| runtime_chain(&e))?;
     let template_dir = root.template_dir(id).map_err(|e| usage(format!("{e:#}")))?;
-    let m = read_manifest(&template_dir.join("zarpa.json"))?;
-    if m.id != id {
-        return Err(usage(format!("templates/{id}/zarpa.json declares id \"{}\"; they must match", m.id)));
+    let m = read_manifest(&template_dir.join("zarpa.json"), Mode::Template)?;
+    if m.template_id() != id {
+        return Err(usage(format!("templates/{id}/zarpa.json declares id \"{}\"; they must match", m.template_id())));
     }
     let trusted = trusted_endpoint(args.endpoint.as_deref(), &env)?;
     let proofs = proofs(&env)?;
     let locale = env.locale;
-    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    let token = env.token_for(&trusted.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     let dest = args.dir.clone().unwrap_or_else(|| PathBuf::from(id));
     // Checked again by the copy; here so a busy folder fails before any request.
     if std::fs::read_dir(&dest).is_ok_and(|mut d| d.next().is_some()) {
@@ -148,6 +156,24 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
             remove_copy(&dest, dest_existed);
         }
         return Err(usage(format!("{e:#}")));
+    }
+    // A new folder gets its own repository, committed as the person, with
+    // secrets and zarpa's state ignored before anything is added.
+    if !args.git.off {
+        let ignored = crate::envfile::PROJECT_IGNORED.iter().copied().chain(["node_modules/"]).collect::<Vec<_>>();
+        crate::envfile::ensure_gitignore(
+            &dest,
+            &ignored,
+            "# Local settings, secrets and zarpa state: never commit them.",
+        )
+        .map_err(|e| {
+            remove_copy(&dest, dest_existed);
+            usage(format!("{e:#}"))
+        })?;
+        let outcome = args.git.init_and_commit(&dest, crate::git::FIRST_COMMIT_MESSAGE);
+        if let Some(line) = crate::git::describe(&outcome) {
+            writeln!(out, "{line}").map_err(runtime)?;
+        }
     }
 
     // 4. The project, recorded at once.
@@ -181,7 +207,7 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
         }
         .write(&dest)
     };
-    let info = match console.create_project(&me.org_id, &project_id, &m.name.en) {
+    let info = match console.create_project(&me.org_id, &project_id, m.name.as_ref().map_or(id, |n| n.en.as_str())) {
         Ok(info) => info,
         Err(e) if definitely_not_created(&e) => {
             // Refused before anything was stored: leave no half-made folder
@@ -255,9 +281,9 @@ fn init(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) 
 /// happens before any request.
 fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Failure> {
     let dest = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
-    let m = read_manifest(&dest.join("zarpa.json"))?;
-    if let Some(t) = args.template.as_deref().filter(|t| *t != m.id) {
-        return Err(usage(format!("this folder holds template {}, not {}", m.id, term::line(t))));
+    let m = read_manifest(&dest.join("zarpa.json"), Mode::Template)?;
+    if let Some(t) = args.template.as_deref().filter(|t| *t != m.template_id()) {
+        return Err(usage(format!("this folder holds template {}, not {}", m.template_id(), term::line(t))));
     }
     let trusted = trusted_endpoint(args.endpoint.as_deref(), &env)?;
     let file = ProjectFile::read(&dest).map_err(|e| usage(format!("{e:#}")))?;
@@ -303,7 +329,7 @@ fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write
         }
     };
     let locale = env.locale;
-    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    let token = env.token_for(&trusted.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     check_capabilities(&m, &trusted.endpoint, "Nothing was changed.", err)?;
     let console = ConsoleApi::new(trusted.endpoint.clone(), token);
 
@@ -321,7 +347,7 @@ fn resume(args: &InitArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Write
                     "project {} does not exist (or this token cannot reach it): its create never finished. \
                      zarpa init --resume never creates projects; remove this folder and run zarpa init --template {} again",
                     term::line(&wanted),
-                    m.id
+                    m.template_id()
                 ),
             ));
         }
@@ -368,7 +394,16 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     let m = c.m;
 
     // 5. The local dev server may call the project from the browser.
-    c.console.add_web_platform(c.project, "localhost", "localhost").map_err(runtime)?;
+    if let crate::console::PlatformOutcome::Approval(id) =
+        c.console.add_web_platform(c.project, "localhost", "localhost").map_err(runtime)?
+    {
+        writeln!(
+            out,
+            "the localhost platform waits for an owner or admin to approve it (approval {})",
+            term::line(&id)
+        )
+        .map_err(io)?;
+    }
 
     // 6. Schema, with a session key.
     let api = ProjectApi::new(
@@ -384,21 +419,59 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     }
     let applied = apply::execute(&plan, m, &remote, &api).map_err(|e| runtime_chain(&e))?;
     writeln!(out, "schema: {applied} change(s) applied").map_err(io)?;
+    // 6b. Room rules and platforms, as `zarpa deploy --schema` applies them
+    // (additive and idempotent, so a resume runs them again safely).
+    super::deploy::apply_rooms_and_platforms(&api, c.console, m, c.project, out).map_err(|e| runtime_chain(&e))?;
 
     // 7. Demo data. Logins are on disk (.zarpa/credentials.json) before each user exists.
     let seed_set = seed::load_seed(c.dest, m, OffsetDateTime::now_utc()).map_err(|e| runtime_chain(&e))?;
     let mut creds = Credentials::open(c.dest).map_err(|e| runtime_chain(&e))?;
     let report = seed::apply_seed(&seed_set, &m.database.id, &api, &mut creds).map_err(|e| runtime_chain(&e))?;
-    writeln!(
-        out,
-        "seed: {} user(s), {} document(s) created, {} already there",
-        report.users_created.len(),
-        report.docs_new,
-        report.docs_existed + report.users_known.len() + report.users_existed.len() + report.users_unconfirmed.len()
-    )
+    let already = report.docs_existed
+        + report.users_known.len()
+        + report.users_existed.len()
+        + report.users_unconfirmed.len()
+        + report.teams_existed
+        + report.memberships_existed;
+    if seed_set.teams.is_empty() {
+        writeln!(
+            out,
+            "seed: {} user(s), {} document(s) created, {already} already there",
+            report.users_created.len(),
+            report.docs_new,
+        )
+    } else {
+        writeln!(
+            out,
+            "seed: {} user(s), {} team(s), {} membership(s), {} document(s) created, {already} already there",
+            report.users_created.len(),
+            report.teams_new,
+            report.memberships_new,
+            report.docs_new,
+        )
+    }
     .map_err(io)?;
+    for user in &report.labels_skipped {
+        writeln!(
+            err,
+            "warning: the labels of seed user {} were not set: that user already existed and this folder \
+             did not create it, so it may belong to someone else",
+            term::line(user)
+        )
+        .map_err(io)?;
+    }
+    for (team, user) in &report.memberships_skipped {
+        writeln!(
+            err,
+            "warning: seed user {} was not added to team {}: that user already existed and this folder \
+             did not create it, so it may belong to someone else",
+            term::line(user),
+            term::line(team)
+        )
+        .map_err(io)?;
+    }
 
-    // 8. The app's server key (data scopes only, bound to this agent token).
+    // 8. The app's server key (the manifest's data/teams scopes, bound to this agent token).
     // A key an earlier run already wrote to .env.local is kept, not minted
     // again: each mint counts toward the token's 20 live keys.
     // The key is recorded in .zarpa/credentials.json, bound to its project,
@@ -411,7 +484,7 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
         (Some(k), None) => {
             let key = c
                 .console
-                .create_runtime_key(c.project, &format!("{}-server", m.id), &k.scopes, SERVER_KEY_DAYS)
+                .create_runtime_key(c.project, &format!("{}-server", m.template_id()), &k.scopes, SERVER_KEY_DAYS)
                 .map_err(runtime)?;
             creds.set_server_key(c.project, &key).map_err(|e| runtime_chain(&e))?;
             Some(key)
@@ -419,12 +492,37 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
         (None, _) => None,
     };
 
+    // 8b. The app's publishable key (engine gap 8, task C5).
+    let client_key = publishable_key(c, err)?;
+
     // 9. .env.local (0600, git-ignored).
-    let vars = env_entries(c, server_key.as_ref(), &report, &existing, err).map_err(io)?;
+    let vars = env_entries(c, server_key.as_ref(), client_key.as_deref(), &report, &existing, err).map_err(io)?;
+    if let Some(bad) = vars.iter().find(|v| crate::envfile::public_secret(&v.name, &v.value)) {
+        return Err(runtime(format!(
+            "{} holds a secret key (zk_…) or agent token (zat_…), and public variables (NEXT_PUBLIC_, VITE_, PUBLIC_, \
+             EXPO_PUBLIC_) ship to every browser. Move it to a server-only variable in .env.local, then run zarpa init --resume",
+            term::line(&bad.name)
+        )));
+    }
     write_env_local(c.dest, &vars).map_err(|e| runtime_chain(&e))?;
     writeln!(out, "wrote .env.local (keys and the demo login stay there; never commit it)").map_err(io)?;
     if server_key.is_some() {
         writeln!(out, "{SERVER_KEY_NOTE}").map_err(io)?;
+    }
+    // 9b. The template wants the key required: only now that the app has it.
+    if m.client_key.as_ref().is_some_and(|k| k.required) {
+        if client_key.is_some() {
+            c.console.require_client_key(c.project, true).map_err(runtime)?;
+            writeln!(out, "requireClientKey on: requests without NEXT_PUBLIC_ZARPA_CLIENT_KEY are refused")
+                .map_err(io)?;
+        } else {
+            writeln!(
+                err,
+                "warning: this template asks for a required publishable key, but the engine has none; \
+                 the project accepts requests without one"
+            )
+            .map_err(io)?;
+        }
     }
 
     // 10. Dependencies.
@@ -446,10 +544,31 @@ fn after_project(c: &Ctx<'_>, no_install: bool, out: &mut dyn Write, err: &mut d
     Ok(exit::OK)
 }
 
+/// The app's publishable key: the live one an earlier run of this init
+/// made (same name), else a new one. `None`, with a warning, on an engine
+/// without publishable keys (before gap 8): the app then works as before.
+fn publishable_key(c: &Ctx<'_>, err: &mut dyn Write) -> Result<Option<String>, Failure> {
+    let name = format!("{}-web", c.m.template_id());
+    let Some(keys) = c.console.client_keys(c.project).map_err(runtime)? else {
+        writeln!(
+            err,
+            "warning: this engine has no publishable keys (zpk_) yet, so NEXT_PUBLIC_ZARPA_CLIENT_KEY is not written; \
+             after the engine is updated, run zarpa init --resume to add it"
+        )
+        .map_err(runtime)?;
+        return Ok(None);
+    };
+    if let Some(k) = keys.iter().find(|k| k.name == name && k.enabled && !k.replaced) {
+        return Ok(Some(k.key.clone()));
+    }
+    Ok(Some(c.console.create_client_key(c.project, &name).map_err(runtime)?.key))
+}
+
 /// The `.env.local` lines, in the documented order.
 fn env_entries(
     c: &Ctx<'_>,
     server_key: Option<&Secret>,
+    client_key: Option<&str>,
     report: &SeedReport,
     existing: &[(String, String)],
     err: &mut dyn Write,
@@ -462,8 +581,26 @@ fn env_entries(
         plain("NEXT_PUBLIC_ZARPA_PROJECT", c.project.to_string()),
         plain("NEXT_PUBLIC_ZARPA_DATABASE", m.database.id.clone()),
     ];
+    // Public by design: a publishable key only identifies the app.
+    if let Some(k) = client_key {
+        vars.push(plain("NEXT_PUBLIC_ZARPA_CLIENT_KEY", k.to_string()));
+    }
     if let Some(k) = server_key {
-        vars.push(secret("ZARPA_API_KEY", k.expose().to_string()));
+        vars.push(secret(SERVER_KEY_ENV, k.expose().to_string()));
+    }
+    // The server key's old name: replaced when init writes the key (its
+    // value is never trusted, a repo can ship it), else kept with a hint.
+    let legacy = existing.iter().any(|(k, v)| k == LEGACY_SERVER_KEY_ENV && !v.is_empty());
+    if legacy && server_key.is_some() {
+        writeln!(
+            err,
+            "note: {LEGACY_SERVER_KEY_ENV} in .env.local is the server key's old name; it is now {SERVER_KEY_ENV}"
+        )?;
+    } else if legacy && !existing.iter().any(|(k, _)| k == SERVER_KEY_ENV) {
+        writeln!(
+            err,
+            "note: {LEGACY_SERVER_KEY_ENV} in .env.local is deprecated; rename it to {SERVER_KEY_ENV} (the SDK still reads the old name)"
+        )?;
     }
     if let Some(user) = m.seed.as_ref().and_then(|s| s.users.first()) {
         let known = report
@@ -495,6 +632,9 @@ fn env_entries(
     }
     // Lines the user added stay, after zarpa's own.
     for (k, v) in existing {
+        if legacy && server_key.is_some() && k == LEGACY_SERVER_KEY_ENV {
+            continue;
+        }
         if !vars.iter().any(|x| &x.name == k) {
             vars.push(EnvEntry { name: k.clone(), value: v.clone(), secret: false });
         }

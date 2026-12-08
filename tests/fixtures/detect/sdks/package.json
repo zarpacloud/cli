@@ -1,0 +1,16 @@
+{
+  "name": "app",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "15.0.0",
+    "appwrite": "16.0.0",
+    "node-appwrite": "14.0.0",
+    "@supabase/supabase-js": "2.45.0",
+    "firebase": "11.0.0"
+  }
+}

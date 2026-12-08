@@ -1,0 +1,256 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "catalogo",
+  "name": {
+    "es": "Catálogo online",
+    "en": "Online catalog",
+    "pt": "Catálogo online",
+    "zh": "在线商品目录",
+    "ja": "オンラインカタログ"
+  },
+  "description": {
+    "es": "Vitrina con categorías, productos con variantes, fotos y búsqueda; el cliente arma su pedido y lo envía por WhatsApp. Panel de administración para productos, variantes, fotos y categorías. Los borradores nunca llegan al público.",
+    "en": "A storefront with categories, products with variants, photos and search; visitors build an order list and send it by WhatsApp. An admin panel for products, variants, photos and categories. Drafts never reach visitors.",
+    "pt": "Vitrine com categorias, produtos com variantes, fotos e busca; o cliente monta o pedido e envia pelo WhatsApp. Painel de administração para produtos, variantes, fotos e categorias. Rascunhos nunca chegam ao público.",
+    "zh": "包含分类、多规格商品、照片和搜索的店面；访客整理订单并通过 WhatsApp 发送。管理后台用于管理商品、规格、照片和分类。草稿永远不会对访客可见。",
+    "ja": "カテゴリ、バリエーション付き商品、写真、検索を備えたストアフロント。訪問者は注文リストを作り WhatsApp で送信します。商品・バリエーション・写真・カテゴリを管理する管理画面付き。下書きが訪問者に見えることはありません。"
+  },
+  "category": "catalog",
+  "accent": "#9A3412",
+  "requires": ["db", "auth", "storage"],
+  "database": { "id": "main", "name": "Main" },
+  "collections": [
+    {
+      "id": "categories",
+      "name": "Categories",
+      "public": true,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        { "key": "name", "type": "string", "required": true, "size": 80 },
+        { "key": "slug", "type": "string", "required": true, "size": 60 },
+        { "key": "description", "type": "string", "required": false, "size": 300 },
+        { "key": "position", "type": "integer", "required": false, "min": 0, "max": 1000000, "default": 0 },
+        { "key": "image", "type": "string", "required": false, "size": 300 }
+      ],
+      "indexes": [
+        { "key": "slug_unique", "type": "unique", "attributes": ["slug"] },
+        { "key": "pos", "type": "key", "attributes": ["position"] }
+      ]
+    },
+    {
+      "id": "products",
+      "name": "Products",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        { "key": "name", "type": "string", "required": true, "size": 120 },
+        { "key": "slug", "type": "string", "required": true, "size": 80 },
+        { "key": "description", "type": "string", "required": false, "size": 4000 },
+        { "key": "categoryId", "type": "string", "required": false, "size": 36 },
+        { "key": "priceCents", "type": "integer", "required": true, "min": 0, "max": 100000000 },
+        { "key": "compareAtCents", "type": "integer", "required": false, "min": 0, "max": 100000000 },
+        { "key": "images", "type": "string", "required": false, "size": 300, "array": true },
+        { "key": "options", "type": "string", "required": false, "size": 1200 },
+        { "key": "status", "type": "enum", "required": true, "elements": ["draft", "active", "archived"] },
+        { "key": "featured", "type": "boolean", "required": false, "default": false },
+        { "key": "position", "type": "integer", "required": false, "min": 0, "max": 1000000, "default": 0 },
+        { "key": "searchText", "type": "string", "required": false, "size": 600 },
+        { "key": "publishedAt", "type": "datetime", "required": false },
+        { "key": "pendingEdits", "type": "boolean", "required": false, "default": false },
+        { "key": "intent", "type": "enum", "required": false, "elements": ["draft", "active", "archived"] },
+        { "key": "intentAt", "type": "datetime", "required": false },
+        { "key": "needsRepublish", "type": "boolean", "required": false, "default": false }
+      ],
+      "indexes": [
+        { "key": "slug_unique", "type": "unique", "attributes": ["slug"] },
+        { "key": "cat_status_pos", "type": "key", "attributes": ["categoryId", "status", "position"] },
+        { "key": "status_pos", "type": "key", "attributes": ["status", "position"] },
+        { "key": "search", "type": "fulltext", "attributes": ["searchText"] }
+      ]
+    },
+    {
+      "id": "variants",
+      "name": "Variants",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        { "key": "productId", "type": "string", "required": true, "size": 36 },
+        { "key": "values", "type": "string", "required": true, "size": 30, "array": true },
+        { "key": "sku", "type": "string", "required": false, "size": 64 },
+        { "key": "priceCents", "type": "integer", "required": false, "min": 0, "max": 100000000 },
+        { "key": "available", "type": "boolean", "required": false, "default": true },
+        { "key": "position", "type": "integer", "required": false, "min": 0, "max": 1000000, "default": 0 }
+      ],
+      "indexes": [{ "key": "product_pos", "type": "key", "attributes": ["productId", "position"] }]
+    },
+    {
+      "id": "public_products",
+      "name": "Public products",
+      "public": true,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        { "key": "name", "type": "string", "required": true, "size": 120 },
+        { "key": "slug", "type": "string", "required": true, "size": 80 },
+        { "key": "description", "type": "string", "required": false, "size": 4000 },
+        { "key": "categoryId", "type": "string", "required": false, "size": 36 },
+        { "key": "priceCents", "type": "integer", "required": true, "min": 0, "max": 100000000 },
+        { "key": "compareAtCents", "type": "integer", "required": false, "min": 0, "max": 100000000 },
+        { "key": "minPriceCents", "type": "integer", "required": true, "min": 0, "max": 100000000 },
+        { "key": "maxPriceCents", "type": "integer", "required": true, "min": 0, "max": 100000000 },
+        { "key": "available", "type": "boolean", "required": false, "default": true },
+        { "key": "images", "type": "string", "required": false, "size": 300, "array": true },
+        { "key": "options", "type": "string", "required": false, "size": 1200 },
+        { "key": "variants", "type": "string", "required": false, "size": 8000 },
+        { "key": "featured", "type": "boolean", "required": false, "default": false },
+        { "key": "position", "type": "integer", "required": false, "min": 0, "max": 1000000, "default": 0 },
+        { "key": "searchText", "type": "string", "required": false, "size": 600 },
+        { "key": "publishedAt", "type": "datetime", "required": false }
+      ],
+      "indexes": [
+        { "key": "slug_unique", "type": "unique", "attributes": ["slug"] },
+        { "key": "cat_pos", "type": "key", "attributes": ["categoryId", "position"] },
+        { "key": "featured_pos", "type": "key", "attributes": ["featured", "position"] },
+        { "key": "price", "type": "key", "attributes": ["minPriceCents"] },
+        { "key": "search", "type": "fulltext", "attributes": ["searchText"] }
+      ]
+    },
+    {
+      "id": "usage",
+      "name": "Usage",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        { "key": "bytes", "type": "integer", "required": false, "min": 0, "default": 0 },
+        { "key": "files", "type": "integer", "required": false, "min": 0, "default": 0 },
+        { "key": "sweepCursor", "type": "string", "required": false, "size": 36 },
+        { "key": "countersAt", "type": "datetime", "required": false }
+      ],
+      "indexes": []
+    }
+  ],
+  "buckets": [
+    {
+      "id": "media",
+      "name": "Media",
+      "public": true,
+      "fileSecurity": true,
+      "permissions": [],
+      "maximumFileSize": 5242880,
+      "allowedFileExtensions": ["jpg", "jpeg", "png", "webp"]
+    }
+  ],
+  "serverKey": { "scopes": ["documents.read", "documents.write", "files.read", "files.write"] },
+  "env": [
+    {
+      "name": "NEXT_PUBLIC_APP_URL",
+      "secret": false,
+      "required": true,
+      "default": "http://localhost:3000",
+      "description": {
+        "es": "URL pública de la tienda. Es la base de los enlaces a productos que viajan en el mensaje de WhatsApp.",
+        "en": "Public URL of the store. It is the base of the product links that travel in the WhatsApp message."
+      }
+    },
+    {
+      "name": "ADMIN_USER_IDS",
+      "secret": false,
+      "required": true,
+      "default": "demo",
+      "description": {
+        "es": "Ids de las cuentas que pueden entrar a /admin, separados por comas. La plantilla trae «demo» (el usuario de ejemplo); cámbialo por el id de tu cuenta antes de publicar.",
+        "en": "Ids of the accounts that may use /admin, comma-separated. The template ships \"demo\" (the sample user); replace it with your account's id before going live."
+      }
+    },
+    {
+      "name": "NEXT_PUBLIC_STORE_NAME",
+      "secret": false,
+      "required": false,
+      "default": "Taller Andino",
+      "description": {
+        "es": "Nombre de la tienda en la cabecera, los títulos y el mensaje de WhatsApp.",
+        "en": "Store name in the header, the page titles and the WhatsApp message."
+      }
+    },
+    {
+      "name": "NEXT_PUBLIC_WHATSAPP",
+      "secret": false,
+      "required": false,
+      "default": "15555550100",
+      "description": {
+        "es": "Número de WhatsApp que recibe los pedidos: código de país y número, solo dígitos (8 a 15). Vacío o inválido oculta los botones de WhatsApp.",
+        "en": "WhatsApp number that receives orders: country code and number, digits only (8 to 15). Empty or invalid hides the WhatsApp buttons."
+      }
+    },
+    {
+      "name": "NEXT_PUBLIC_CURRENCY",
+      "secret": false,
+      "required": false,
+      "default": "USD",
+      "description": {
+        "es": "Moneda de los precios (código ISO 4217, p. ej. USD, EUR, MXN).",
+        "en": "Currency of the prices (ISO 4217 code, e.g. USD, EUR, MXN)."
+      }
+    },
+    {
+      "name": "CATALOG_MAX_PRODUCTS",
+      "secret": false,
+      "required": false,
+      "default": "2000",
+      "description": {
+        "es": "Productos que puede tener el catálogo (hasta 5000). Pasado el límite, crear responde 403.",
+        "en": "Products the catalog may hold (at most 5000). Past the limit, creating answers 403."
+      }
+    },
+    {
+      "name": "ADMIN_WRITES_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "60",
+      "description": {
+        "es": "Cambios por minuto de cada administrador (servidor). Pasado el límite, la API responde 429.",
+        "en": "Changes per minute per admin (server). Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "UPLOADS_PER_HOUR",
+      "secret": false,
+      "required": false,
+      "default": "30",
+      "description": {
+        "es": "Fotos que cada administrador puede subir por hora. Pasado el límite, la API responde 429.",
+        "en": "Photos each admin may upload per hour. Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "MEDIA_MAX_FILES",
+      "secret": false,
+      "required": false,
+      "default": "1000",
+      "description": {
+        "es": "Fotos subidas que se guardan en total (hasta 5000). Pasado el límite, subir responde 403.",
+        "en": "Uploaded photos kept in total (at most 5000). Past the limit, uploading answers 403."
+      }
+    },
+    {
+      "name": "MEDIA_MAX_MB",
+      "secret": false,
+      "required": false,
+      "default": "1024",
+      "description": {
+        "es": "Megabytes que pueden ocupar en total las fotos subidas. Pasado el límite, subir responde 403.",
+        "en": "Megabytes the uploaded photos may take in total. Past the limit, uploading answers 403."
+      }
+    }
+  ],
+  "seed": {
+    "users": [{ "id": "demo", "name": "Demo", "email": "demo@example.com", "labels": ["admin"] }],
+    "documentsDir": "seed"
+  },
+  "app": { "framework": "nextjs", "port": 3000 }
+}

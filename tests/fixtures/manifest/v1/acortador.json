@@ -1,0 +1,123 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "acortador",
+  "name": {
+    "es": "Acortador de enlaces",
+    "en": "Link shortener",
+    "pt": "Encurtador de links",
+    "zh": "短链接生成器",
+    "ja": "リンク短縮ツール"
+  },
+  "description": {
+    "es": "Enlaces cortos con slug propio, código QR, fecha de expiración y analítica de clics por país, dispositivo y origen. Los clics se registran en el servidor; bots y precargas no cuentan.",
+    "en": "Short links with custom slugs, QR codes, expiry dates and click analytics by country, device and referrer. Clicks are recorded on the server; bots and prefetches are not counted.",
+    "pt": "Links curtos com slug próprio, código QR, data de expiração e análise de cliques por país, dispositivo e origem. Os cliques são registrados no servidor; bots e pré-carregamentos não contam.",
+    "zh": "自定义短链接、二维码和过期时间，并按国家、设备和来源统计点击。点击在服务器端记录，机器人和预加载请求不计入。",
+    "ja": "独自のスラッグ、QRコード、有効期限、国・デバイス・参照元別のクリック分析を備えた短縮リンク。クリックはサーバー側で記録され、ボットやプリフェッチは数えません。"
+  },
+  "category": "tool",
+  "accent": "#0F766E",
+  "requires": ["db", "auth"],
+  "database": { "id": "main", "name": "Main" },
+  "collections": [
+    {
+      "id": "links",
+      "name": "Links",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        { "key": "slug", "type": "string", "required": true, "size": 50 },
+        { "key": "url", "type": "url", "required": true },
+        { "key": "title", "type": "string", "required": false, "size": 200 },
+        { "key": "ownerId", "type": "string", "required": true, "size": 36 },
+        { "key": "expiresAt", "type": "datetime", "required": false },
+        { "key": "active", "type": "boolean", "required": false, "default": true },
+        { "key": "clicks", "type": "integer", "required": false, "min": 0, "default": 0 },
+        { "key": "tags", "type": "string", "required": false, "size": 24, "array": true },
+        { "key": "deletedAt", "type": "datetime", "required": false }
+      ],
+      "indexes": [
+        { "key": "slug_unique", "type": "unique", "attributes": ["slug"] },
+        { "key": "owner", "type": "key", "attributes": ["ownerId", "$createdAt"], "orders": ["ASC", "DESC"] }
+      ]
+    },
+    {
+      "id": "clicks",
+      "name": "Clicks",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        { "key": "linkId", "type": "string", "required": true, "size": 36 },
+        { "key": "ownerId", "type": "string", "required": true, "size": 36 },
+        { "key": "at", "type": "datetime", "required": true },
+        { "key": "country", "type": "string", "required": true, "size": 2 },
+        { "key": "device", "type": "enum", "required": true, "elements": ["desktop", "mobile", "tablet", "other"] },
+        { "key": "referrer", "type": "string", "required": false, "size": 255 }
+      ],
+      "indexes": [
+        { "key": "link_at", "type": "key", "attributes": ["linkId", "at"] },
+        { "key": "owner_at", "type": "key", "attributes": ["ownerId", "at"] }
+      ]
+    },
+    {
+      "id": "stats",
+      "name": "Stats",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        { "key": "linkId", "type": "string", "required": true, "size": 36 },
+        { "key": "ownerId", "type": "string", "required": true, "size": 36 },
+        { "key": "day", "type": "datetime", "required": true },
+        { "key": "dim", "type": "enum", "required": true, "elements": ["total", "device", "country", "referrer"] },
+        { "key": "key", "type": "string", "required": false, "size": 255 },
+        { "key": "count", "type": "integer", "required": false, "min": 0, "default": 0 }
+      ],
+      "indexes": [
+        { "key": "link_dim_day", "type": "key", "attributes": ["linkId", "dim", "day"] },
+        { "key": "owner_dim_day", "type": "key", "attributes": ["ownerId", "dim", "day"] }
+      ]
+    }
+  ],
+  "serverKey": { "scopes": ["documents.read", "documents.write"] },
+  "env": [
+    {
+      "name": "NEXT_PUBLIC_APP_URL",
+      "secret": false,
+      "required": true,
+      "default": "http://localhost:3000",
+      "description": {
+        "es": "URL pública de la app. Es la base de cada enlace corto y el host al que ningún destino puede volver.",
+        "en": "Public URL of the app. It is the base of every short link and the host no target may point back to."
+      }
+    },
+    {
+      "name": "LINKS_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "30",
+      "description": {
+        "es": "Enlaces que una cuenta puede crear por minuto (servidor). Pasado el límite, la API responde 429.",
+        "en": "Links one account may create per minute (server). Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "LINKS_PER_USER",
+      "secret": false,
+      "required": false,
+      "default": "1000",
+      "description": {
+        "es": "Enlaces que una cuenta puede tener en total (hasta 5000). Pasado el límite, la API responde 403.",
+        "en": "Links one account may hold in total (at most 5000). Past the limit the API answers 403."
+      }
+    }
+  ],
+  "seed": {
+    "users": [{ "id": "demo", "name": "Demo", "email": "demo@example.com" }],
+    "documentsDir": "seed"
+  },
+  "app": { "framework": "nextjs", "port": 3000 }
+}

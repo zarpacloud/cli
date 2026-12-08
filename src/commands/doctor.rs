@@ -11,6 +11,15 @@ use std::path::PathBuf;
 
 /// Severities that fail a deploy or a doctor run.
 pub const BLOCKING: [&str; 2] = ["critical", "high"];
+/// Findings that never block, whatever their severity: the organization's
+/// usage (`traffic_near_limit`) is not fixed by the code being deployed,
+/// and blocking would stop the deploy of a fix.
+pub const NEVER_BLOCKING: [&str; 1] = ["traffic_near_limit"];
+
+/// Whether `f` fails a deploy or a doctor run.
+pub fn is_blocking(f: &Finding) -> bool {
+    BLOCKING.contains(&f.severity.as_str()) && !NEVER_BLOCKING.contains(&f.id.as_str())
+}
 
 /// Parsed `zarpa doctor` flags.
 #[derive(Debug, Clone)]
@@ -19,6 +28,9 @@ pub struct DoctorArgs {
     pub project: Option<String>,
     pub endpoint: Option<String>,
     pub json: bool,
+    /// `--compat`: scan the code for Appwrite, Supabase, Firebase and PocketBase use
+    /// instead (local; no project or token needed).
+    pub compat: bool,
 }
 
 fn rank(severity: &str) -> u8 {
@@ -26,11 +38,12 @@ fn rank(severity: &str) -> u8 {
         "critical" => 0,
         "high" => 1,
         "medium" => 2,
-        _ => 3,
+        "low" => 3,
+        _ => 4,
     }
 }
 
-/// Findings worst first (critical → high → medium), then by key.
+/// Findings worst first (critical → high → medium → low), then by key.
 pub fn sort(findings: &mut [Finding]) {
     findings.sort_by(|a, b| (rank(&a.severity), &a.key).cmp(&(rank(&b.severity), &b.key)));
 }
@@ -88,7 +101,7 @@ pub fn key_findings(scan: &[LocalFinding]) -> Vec<Finding> {
 }
 
 /// Prints one block per finding, worst first, and returns how many are
-/// blocking (`critical` or `high`). Engine text echoes project data, so
+/// blocking (`critical` or `high`, except [`NEVER_BLOCKING`]). Engine text echoes project data, so
 /// every field is escaped.
 pub fn render(report: &DoctorReport, locale: Locale, out: &mut dyn Write) -> io::Result<usize> {
     if report.findings.is_empty() {
@@ -103,7 +116,7 @@ pub fn render(report: &DoctorReport, locale: Locale, out: &mut dyn Write) -> io:
         writeln!(out, "[{sev}] {target}: {}", text(&f.message))?;
         writeln!(out, "    fix: {}", text(&f.fix))?;
     }
-    let blocking = findings.iter().filter(|f| BLOCKING.contains(&f.severity.as_str())).count();
+    let blocking = findings.iter().filter(|f| is_blocking(f)).count();
     writeln!(out, "doctor: {} finding(s), {blocking} blocking", findings.len())?;
     Ok(blocking)
 }
@@ -137,13 +150,57 @@ pub(crate) fn collect(console: &ConsoleApi, project: &str, dir: &std::path::Path
     if local.truncated {
         report.findings.push(scan_limit_finding(MAX_SCANNED_FILES));
     }
+    // The local build's traffic findings, unless the engine already reports
+    // the same check on the deployed site.
+    for f in local_traffic_findings(dir) {
+        if !report.findings.iter().any(|e| e.id == f.id) {
+            report.findings.push(f);
+        }
+    }
     sort(&mut report.findings);
     Ok(report)
 }
 
+/// Traffic findings of the site's local build output (`site_large_images`,
+/// `video_served_as_file`, `site_sourcemaps_public`): never blocking. Empty
+/// without a valid zarpa.json, a static site or a local build.
+pub fn local_traffic_findings(dir: &std::path::Path) -> Vec<Finding> {
+    let Ok(text) = std::fs::read_to_string(dir.join("zarpa.json")) else { return Vec::new() };
+    let Ok(raw) = serde_json::from_str(&text) else { return Vec::new() };
+    let Ok(m) = crate::manifest::validate(&raw, crate::manifest::Mode::Project) else { return Vec::new() };
+    let Some(site) = m.site.as_ref().filter(|s| !s.is_ssr()) else { return Vec::new() };
+    let set = site.settings();
+    let out = site.output_directory.clone().unwrap_or(set.output_directory.clone());
+    let root = if crate::pack::is_root(&out) {
+        // The folder itself is served only when there is nothing to build.
+        if !(set.install_command.trim().is_empty() && set.build_command.trim().is_empty()) {
+            return Vec::new();
+        }
+        dir.to_path_buf()
+    } else {
+        match crate::pack::inside(dir, &out) {
+            Ok(p) => p,
+            Err(_) => return Vec::new(),
+        }
+    };
+    let Some(summary) = crate::localscan::scan_served_folder(&root) else { return Vec::new() };
+    let target = format!("local build {}", out.trim_start_matches("./"));
+    crate::localscan::traffic_findings(&target, &summary)
+        .into_iter()
+        .map(|f| Finding {
+            id: f.id.into(),
+            key: format!("{}:{}", f.id, f.target),
+            severity: f.severity.into(),
+            target: f.target,
+            message: Text { es: f.message.0, en: f.message.1 },
+            fix: Text { es: f.fix.0, en: f.fix.1 },
+        })
+        .collect()
+}
+
 /// How many findings are critical or high.
 pub fn blocking(report: &DoctorReport) -> usize {
-    report.findings.iter().filter(|f| BLOCKING.contains(&f.severity.as_str())).count()
+    report.findings.iter().filter(|f| is_blocking(f)).count()
 }
 
 /// Runs the command. Exit 1 when any finding is critical or high.
@@ -153,8 +210,21 @@ pub fn run(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wr
 }
 
 fn doctor(args: &DoctorArgs, env: CliEnv, out: &mut dyn Write) -> Result<i32, Failure> {
+    if args.compat {
+        // The engine's matrix when the trusted engine answers, else the embedded one.
+        let endpoint = super::trusted_endpoint(args.endpoint.as_deref(), &env).ok().map(|t| t.endpoint);
+        let matrix = crate::compat::matrix::Matrix::for_endpoint(endpoint.as_ref());
+        let report = crate::compat::scan(&args.dir, &matrix);
+        let io = |e: io::Error| runtime(e);
+        if args.json {
+            writeln!(out, "{}", serde_json::to_string(&report).map_err(runtime)?).map_err(io)?;
+        } else {
+            crate::compat::render(&report, out).map_err(io)?;
+        }
+        return Ok(exit::OK);
+    }
     let target = project_target(&args.dir, args.endpoint.as_deref(), args.project.as_deref(), &env)?;
-    let token = env.token.map_err(|e| usage(e.to_string()))?;
+    let token = env.token_for(&target.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     // Read-only: `--project` is a one-off read here and records nothing.
     let console = ConsoleApi::new(target.endpoint, token);
     let report = collect(&console, &target.project, &args.dir)?;

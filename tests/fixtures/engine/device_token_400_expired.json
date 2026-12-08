@@ -1,0 +1,1 @@
+{"message": "This device login expired or was already used: run zarpa login again.", "code": 400, "type": "device_code_expired", "version": "zarpa-0.1.0"}

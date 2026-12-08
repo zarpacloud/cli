@@ -1,0 +1,548 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 2,
+  "id": "blog",
+  "name": {
+    "es": "Web / blog",
+    "en": "Website / blog",
+    "pt": "Site / blog",
+    "zh": "网站 / 博客",
+    "ja": "ウェブサイト / ブログ"
+  },
+  "description": {
+    "es": "Sitio con blog y páginas para un negocio: editor por bloques con autoguardado, borradores y publicación, portadas, etiquetas y SEO completo (metadatos, canónica, imagen Open Graph, JSON-LD, sitemap, robots y RSS). Los borradores y los cambios sin publicar nunca llegan al público.",
+    "en": "A business website with a blog and pages: a block editor with autosave, drafts and publishing, covers, tags and full SEO (metadata, canonical, Open Graph image, JSON-LD, sitemap, robots and RSS). Drafts and unpublished edits never reach visitors.",
+    "pt": "Site com blog e páginas para um negócio: editor por blocos com salvamento automático, rascunhos e publicação, capas, etiquetas e SEO completo (metadados, canônica, imagem Open Graph, JSON-LD, sitemap, robots e RSS). Rascunhos e alterações não publicadas nunca chegam ao público.",
+    "zh": "面向企业的网站，包含博客和页面：带自动保存的块编辑器、草稿与发布、封面、标签和完整 SEO（元数据、规范链接、Open Graph 图片、JSON-LD、站点地图、robots 和 RSS）。草稿和未发布的修改永远不会对访客可见。",
+    "ja": "ブログとページを備えたビジネス向けウェブサイト。自動保存付きブロックエディタ、下書きと公開、カバー画像、タグ、充実した SEO（メタデータ、カノニカル、Open Graph 画像、JSON-LD、サイトマップ、robots、RSS）。下書きや未公開の変更が訪問者に見えることはありません。"
+  },
+  "category": "web",
+  "accent": "#BE123C",
+  "requires": [
+    "auth",
+    "db",
+    "sites",
+    "storage"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "posts",
+      "name": "Posts",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "kind",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "post",
+            "page"
+          ]
+        },
+        {
+          "key": "title",
+          "type": "string",
+          "required": true,
+          "size": 160
+        },
+        {
+          "key": "slug",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "excerpt",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "body",
+          "type": "string",
+          "required": true,
+          "size": 16000
+        },
+        {
+          "key": "cover",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "coverAlt",
+          "type": "string",
+          "required": false,
+          "size": 200
+        },
+        {
+          "key": "tags",
+          "type": "string",
+          "required": false,
+          "size": 30,
+          "array": true
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "draft",
+            "published"
+          ]
+        },
+        {
+          "key": "publishedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "seoTitle",
+          "type": "string",
+          "required": false,
+          "size": 70
+        },
+        {
+          "key": "seoDescription",
+          "type": "string",
+          "required": false,
+          "size": 160
+        },
+        {
+          "key": "authorName",
+          "type": "string",
+          "required": false,
+          "size": 80
+        },
+        {
+          "key": "noindex",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "key": "images",
+          "type": "string",
+          "required": false,
+          "size": 300,
+          "array": true
+        },
+        {
+          "key": "pendingEdits",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "intent",
+          "type": "enum",
+          "required": false,
+          "elements": [
+            "published",
+            "draft",
+            "deleted",
+            "restored"
+          ]
+        },
+        {
+          "key": "intentAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "needsRepublish",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "key": "publishedSlug",
+          "type": "string",
+          "required": false,
+          "size": 80
+        },
+        {
+          "key": "formerSlugs",
+          "type": "string",
+          "required": false,
+          "size": 80,
+          "array": true
+        }
+      ],
+      "indexes": [
+        {
+          "key": "kind_slug",
+          "type": "unique",
+          "attributes": [
+            "kind",
+            "slug"
+          ]
+        },
+        {
+          "key": "status_kind_pub",
+          "type": "key",
+          "attributes": [
+            "status",
+            "kind",
+            "publishedAt"
+          ],
+          "orders": [
+            "ASC",
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "deleted",
+          "type": "key",
+          "attributes": [
+            "deletedAt"
+          ]
+        },
+        {
+          "key": "title_search",
+          "type": "fulltext",
+          "attributes": [
+            "title"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "public_posts",
+      "name": "Public posts",
+      "public": true,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "kind",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "post",
+            "page"
+          ]
+        },
+        {
+          "key": "title",
+          "type": "string",
+          "required": true,
+          "size": 160
+        },
+        {
+          "key": "slug",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "excerpt",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "body",
+          "type": "string",
+          "required": true,
+          "size": 16000
+        },
+        {
+          "key": "cover",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "coverAlt",
+          "type": "string",
+          "required": false,
+          "size": 200
+        },
+        {
+          "key": "tags",
+          "type": "string",
+          "required": false,
+          "size": 30,
+          "array": true
+        },
+        {
+          "key": "publishedAt",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "seoTitle",
+          "type": "string",
+          "required": false,
+          "size": 70
+        },
+        {
+          "key": "seoDescription",
+          "type": "string",
+          "required": false,
+          "size": 160
+        },
+        {
+          "key": "authorName",
+          "type": "string",
+          "required": false,
+          "size": 80
+        },
+        {
+          "key": "noindex",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "key": "images",
+          "type": "string",
+          "required": false,
+          "size": 300,
+          "array": true
+        },
+        {
+          "key": "readingMinutes",
+          "type": "integer",
+          "required": false,
+          "min": 1,
+          "max": 1000,
+          "default": 1
+        },
+        {
+          "key": "formerSlugs",
+          "type": "string",
+          "required": false,
+          "size": 80,
+          "array": true
+        },
+        {
+          "key": "hidden",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "kind_slug",
+          "type": "unique",
+          "attributes": [
+            "kind",
+            "slug"
+          ]
+        },
+        {
+          "key": "kind_pub",
+          "type": "key",
+          "attributes": [
+            "kind",
+            "publishedAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "usage",
+      "name": "Usage",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "bytes",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "default": 0
+        },
+        {
+          "key": "files",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "default": 0
+        },
+        {
+          "key": "sweepCursor",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "countersAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "id": "media_drops",
+      "name": "Media drops",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "droppedAt",
+          "type": "datetime",
+          "required": true
+        }
+      ],
+      "indexes": []
+    }
+  ],
+  "buckets": [
+    {
+      "id": "media",
+      "name": "Media",
+      "public": true,
+      "fileSecurity": true,
+      "permissions": [],
+      "maximumFileSize": 5242880,
+      "allowedFileExtensions": [
+        "jpg",
+        "jpeg",
+        "png",
+        "webp"
+      ]
+    }
+  ],
+  "serverKey": {
+    "scopes": [
+      "documents.read",
+      "documents.write",
+      "files.read",
+      "files.write"
+    ]
+  },
+  "env": [
+    {
+      "name": "NEXT_PUBLIC_APP_URL",
+      "secret": false,
+      "required": true,
+      "default": "http://localhost:3000",
+      "description": {
+        "es": "URL pública del sitio. Es la base de las URL canónicas, el sitemap, el RSS y las imágenes Open Graph.",
+        "en": "Public URL of the site. It is the base of the canonical URLs, the sitemap, the RSS feed and the Open Graph images."
+      }
+    },
+    {
+      "name": "ADMIN_USER_IDS",
+      "secret": false,
+      "required": true,
+      "default": "demo",
+      "description": {
+        "es": "Ids de las cuentas con la etiqueta «admin» que pueden entrar a /admin, separados por comas. La plantilla trae «demo» (el usuario de ejemplo); cámbialo por el id de tu cuenta antes de publicar.",
+        "en": "Ids of the accounts with the \"admin\" label that may use /admin, comma-separated. The template ships \"demo\" (the sample user); replace it with your account's id before going live."
+      }
+    },
+    {
+      "name": "NEXT_PUBLIC_SITE_NAME",
+      "secret": false,
+      "required": false,
+      "default": "Café de Altura",
+      "description": {
+        "es": "Nombre del sitio en la cabecera, los títulos, el RSS y las imágenes para redes.",
+        "en": "Site name in the header, the page titles, the RSS feed and the social images."
+      }
+    },
+    {
+      "name": "BLOG_MAX_POSTS",
+      "secret": false,
+      "required": false,
+      "default": "5000",
+      "description": {
+        "es": "Entradas y páginas que puede tener el sitio (hasta 5000), contando las borradas hasta que se eliminan del todo. Pasado el límite, crear responde 403.",
+        "en": "Posts and pages the site may hold (at most 5000), counting deleted ones until they are purged. Past the limit, creating answers 403."
+      }
+    },
+    {
+      "name": "ADMIN_WRITES_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "60",
+      "description": {
+        "es": "Cambios por minuto de cada administrador, autoguardado incluido (servidor). Pasado el límite, la API responde 429.",
+        "en": "Changes per minute per admin, autosave included (server). Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "UPLOADS_PER_HOUR",
+      "secret": false,
+      "required": false,
+      "default": "30",
+      "description": {
+        "es": "Imágenes que cada administrador puede subir por hora. Pasado el límite, la API responde 429.",
+        "en": "Images each admin may upload per hour. Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "MEDIA_MAX_FILES",
+      "secret": false,
+      "required": false,
+      "default": "1000",
+      "description": {
+        "es": "Imágenes subidas que se guardan en total (hasta 5000). Pasado el límite, subir responde 403.",
+        "en": "Uploaded images kept in total (at most 5000). Past the limit, uploading answers 403."
+      }
+    },
+    {
+      "name": "MEDIA_MAX_MB",
+      "secret": false,
+      "required": false,
+      "default": "1024",
+      "description": {
+        "es": "Megabytes que pueden ocupar en total las imágenes subidas. Pasado el límite, subir responde 403.",
+        "en": "Megabytes the uploaded images may take in total. Past the limit, uploading answers 403."
+      }
+    }
+  ],
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com",
+        "labels": [
+          "admin"
+        ]
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "nextjs",
+    "port": 3000
+  },
+  "site": {
+    "id": "web",
+    "name": "Web",
+    "framework": "nextjs",
+    "adapter": "ssr",
+    "variables": [
+      {
+        "name": "SESSION_SECRET",
+        "generate": "hex32"
+      }
+    ]
+  }
+}

@@ -1,0 +1,495 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "formularios",
+  "name": {
+    "es": "Formularios y encuestas",
+    "en": "Forms and surveys",
+    "pt": "Formulários e pesquisas",
+    "zh": "表单与问卷",
+    "ja": "フォームとアンケート"
+  },
+  "description": {
+    "es": "Constructor de formularios y encuestas con enlace público, una pregunta a la vez, resumen por pregunta (NPS, calificaciones, opciones), respuestas individuales, abandonos y exportación CSV. Las respuestas públicas pasan por una ruta del servidor con límites por visitante, honeypot e idempotencia.",
+    "en": "Form and survey builder with a public link, one question at a time, per-question summaries (NPS, ratings, options), individual responses, drop-off and CSV export. Public answers go through a server route with per-visitor limits, a honeypot and idempotency.",
+    "pt": "Construtor de formulários e pesquisas com link público, uma pergunta por vez, resumo por pergunta (NPS, avaliações, opções), respostas individuais, abandonos e exportação CSV. As respostas públicas passam por uma rota do servidor com limites por visitante, honeypot e idempotência.",
+    "zh": "表单与问卷构建器：公开链接、一次一题、按问题汇总（NPS、评分、选项）、单条回复、流失分析和 CSV 导出。公开提交经由服务器路由处理，带有按访客限流、蜜罐和幂等保护。",
+    "ja": "公開リンク付きのフォーム・アンケート作成ツール。1問ずつの回答画面、質問ごとの集計（NPS、評価、選択肢）、個別回答、離脱分析、CSV エクスポートを備えます。公開回答は訪問者ごとの制限、ハニーポット、冪等性を備えたサーバールートを通ります。"
+  },
+  "category": "forms",
+  "accent": "#A21CAF",
+  "requires": [
+    "db",
+    "auth"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "forms",
+      "name": "Forms",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "title",
+          "type": "string",
+          "required": true,
+          "size": 120
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "required": false,
+          "size": 1000
+        },
+        {
+          "key": "fields",
+          "type": "string",
+          "required": true,
+          "size": 16000
+        },
+        {
+          "key": "liveTitle",
+          "type": "string",
+          "required": false,
+          "size": 120
+        },
+        {
+          "key": "liveDescription",
+          "type": "string",
+          "required": false,
+          "size": 1000
+        },
+        {
+          "key": "liveFields",
+          "type": "string",
+          "required": false,
+          "size": 16000
+        },
+        {
+          "key": "liveThanks",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "draft",
+            "open",
+            "closed"
+          ]
+        },
+        {
+          "key": "closesAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "thanks",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "responseCount",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 1000000000,
+          "default": 0
+        },
+        {
+          "key": "dirty",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "key": "publishedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "retired",
+          "type": "string",
+          "required": false,
+          "size": 8000
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "intent",
+          "type": "enum",
+          "required": false,
+          "elements": [
+            "publish",
+            "open",
+            "closed",
+            "deleted",
+            "restore"
+          ]
+        },
+        {
+          "key": "intentAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "needsRepublish",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "key": "fieldSeq",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 100000000,
+          "default": 0
+        }
+      ],
+      "indexes": [
+        {
+          "key": "owner_created",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "public_forms",
+      "name": "Public forms",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "title",
+          "type": "string",
+          "required": true,
+          "size": 120
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "required": false,
+          "size": 1000
+        },
+        {
+          "key": "fields",
+          "type": "string",
+          "required": true,
+          "size": 16000
+        },
+        {
+          "key": "thanks",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "open",
+            "closed"
+          ]
+        },
+        {
+          "key": "closesAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "full",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "id": "responses",
+      "name": "Responses",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "formId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "answers",
+          "type": "string",
+          "required": true,
+          "size": 16000
+        },
+        {
+          "key": "submittedAt",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "seconds",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 7200
+        }
+      ],
+      "indexes": [
+        {
+          "key": "form_submitted",
+          "type": "key",
+          "attributes": [
+            "formId",
+            "submittedAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tallies",
+      "name": "Tallies",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "formId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "fieldId",
+          "type": "string",
+          "required": true,
+          "size": 20
+        },
+        {
+          "key": "option",
+          "type": "string",
+          "required": true,
+          "size": 60
+        },
+        {
+          "key": "count",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 1000000000,
+          "default": 0
+        }
+      ],
+      "indexes": [
+        {
+          "key": "form_field",
+          "type": "key",
+          "attributes": [
+            "formId",
+            "fieldId"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stats",
+      "name": "Daily stats",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "formId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "metric",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "views",
+            "submits",
+            "seconds",
+            "reached"
+          ]
+        },
+        {
+          "key": "day",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "fieldId",
+          "type": "string",
+          "required": false,
+          "size": 20
+        },
+        {
+          "key": "count",
+          "type": "integer",
+          "required": false,
+          "min": 0,
+          "max": 1000000000,
+          "default": 0
+        }
+      ],
+      "indexes": [
+        {
+          "key": "form_metric_day",
+          "type": "key",
+          "attributes": [
+            "formId",
+            "metric",
+            "day"
+          ]
+        },
+        {
+          "key": "owner_metric_day",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "metric",
+            "day"
+          ]
+        }
+      ]
+    }
+  ],
+  "serverKey": {
+    "scopes": [
+      "documents.read",
+      "documents.write"
+    ]
+  },
+  "env": [
+    {
+      "name": "NEXT_PUBLIC_APP_URL",
+      "secret": false,
+      "required": true,
+      "default": "http://localhost:3000",
+      "description": {
+        "es": "URL pública de la app. Es la base del enlace que compartes de cada formulario (/f/<id>).",
+        "en": "Public URL of the app. It is the base of the link you share for each form (/f/<id>)."
+      }
+    },
+    {
+      "name": "FORMS_PER_USER",
+      "secret": false,
+      "required": false,
+      "default": "200",
+      "description": {
+        "es": "Formularios que una cuenta puede tener (hasta 5000). Pasado el límite, la API responde 403.",
+        "en": "Forms one account may hold (at most 5000). Past the limit the API answers 403."
+      }
+    },
+    {
+      "name": "FORM_WRITES_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "60",
+      "description": {
+        "es": "Escrituras del dueño (crear, guardar, publicar, borrar, exportar) por minuto y cuenta. Pasado el límite, la API responde 429.",
+        "en": "Owner writes (create, save, publish, delete, export) per minute per account. Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "SUBMISSIONS_PER_VISITOR",
+      "secret": false,
+      "required": false,
+      "default": "3",
+      "description": {
+        "es": "Respuestas que una misma dirección de cliente puede enviar a un formulario cada 10 minutos. Pasado el límite, la API responde 429.",
+        "en": "Answers one client address may send to one form every 10 minutes. Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "SUBMISSIONS_PER_FORM_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "60",
+      "description": {
+        "es": "Respuestas que un formulario acepta por minuto entre todos los visitantes. Pasado el límite, la API responde 429.",
+        "en": "Answers one form takes per minute from all visitors together. Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "MAX_RESPONSES_PER_FORM",
+      "secret": false,
+      "required": false,
+      "default": "10000",
+      "description": {
+        "es": "Respuestas que acepta un formulario antes de mostrarse como completo (410 form_closed).",
+        "en": "Responses a form takes before it shows as full (410 form_closed)."
+      }
+    }
+  ],
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com"
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "nextjs",
+    "port": 3000
+  }
+}

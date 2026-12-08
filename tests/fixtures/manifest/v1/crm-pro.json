@@ -1,0 +1,863 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "crm-pro",
+  "name": {
+    "es": "CRM Pro (equipo)",
+    "en": "CRM Pro (team)",
+    "pt": "CRM Pro (equipe)",
+    "zh": "CRM Pro（团队）",
+    "ja": "CRM Pro（チーム）"
+  },
+  "description": {
+    "es": "CRM de equipo basado en Atomic CRM (MIT): contactos, empresas, tablero de oportunidades con arrastrar y soltar, tareas, notas con adjuntos, etiquetas, búsqueda global e importación. Un equipo de Zarpa abre los datos; solo los administradores cambian usuarios y ajustes.",
+    "en": "A team CRM based on Atomic CRM (MIT): contacts, companies, a drag-and-drop deal board, tasks, notes with attachments, tags, global search and import. A Zarpa team opens the data; only admins change users and settings.",
+    "pt": "CRM de equipe baseado no Atomic CRM (MIT): contatos, empresas, quadro de negócios com arrastar e soltar, tarefas, notas com anexos, etiquetas, busca global e importação. Uma equipe do Zarpa abre os dados; só administradores alteram usuários e ajustes.",
+    "zh": "基于 Atomic CRM（MIT）的团队 CRM：联系人、公司、可拖放的商机看板、任务、带附件的备注、标签、全局搜索和导入。由 Zarpa 团队开放数据；只有管理员可以修改用户和设置。",
+    "ja": "Atomic CRM（MIT）をベースにしたチーム向け CRM。連絡先、会社、ドラッグ＆ドロップの商談ボード、タスク、添付ファイル付きメモ、タグ、全体検索、インポートを備えます。データは Zarpa のチームに開かれ、ユーザーと設定を変更できるのは管理者だけです。"
+  },
+  "category": "tool",
+  "accent": "#283593",
+  "requires": [
+    "db",
+    "auth",
+    "storage",
+    "sites"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "sales",
+      "name": "Team members (sales)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"label:admin\")",
+        "update(\"label:admin\")",
+        "delete(\"label:admin\")"
+      ],
+      "attributes": [
+        {
+          "key": "first_name",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "last_name",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "email",
+          "type": "string",
+          "required": false,
+          "size": 254
+        },
+        {
+          "key": "secondary_emails",
+          "type": "string",
+          "required": false,
+          "size": 100,
+          "array": true
+        },
+        {
+          "key": "administrator",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "avatar",
+          "type": "string",
+          "required": false,
+          "size": 2000
+        },
+        {
+          "key": "user_id",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "search_text",
+          "type": "string",
+          "required": false,
+          "size": 4000
+        }
+      ],
+      "indexes": [
+        {
+          "key": "user",
+          "type": "key",
+          "attributes": [
+            "user_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "companies",
+      "name": "Companies",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"team:crm\")",
+        "update(\"team:crm\")",
+        "delete(\"team:crm\")"
+      ],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "logo",
+          "type": "string",
+          "required": false,
+          "size": 2000
+        },
+        {
+          "key": "sector",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "size",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "linkedin_url",
+          "type": "string",
+          "required": false,
+          "size": 500
+        },
+        {
+          "key": "website",
+          "type": "string",
+          "required": false,
+          "size": 500
+        },
+        {
+          "key": "phone_number",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "address",
+          "type": "string",
+          "required": false,
+          "size": 300
+        },
+        {
+          "key": "zipcode",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "city",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "state_abbr",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "country",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "required": false,
+          "size": 10000
+        },
+        {
+          "key": "revenue",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "tax_identifier",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "context_links",
+          "type": "string",
+          "required": false,
+          "size": 100,
+          "array": true
+        },
+        {
+          "key": "sales_id",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "created_at",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "nb_contacts",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "nb_deals",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "search_text",
+          "type": "string",
+          "required": false,
+          "size": 4000
+        }
+      ],
+      "indexes": [
+        {
+          "key": "sales",
+          "type": "key",
+          "attributes": [
+            "sales_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "created",
+          "type": "key",
+          "attributes": [
+            "created_at"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contacts",
+      "name": "Contacts",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"team:crm\")",
+        "update(\"team:crm\")",
+        "delete(\"team:crm\")"
+      ],
+      "attributes": [
+        {
+          "key": "first_name",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "last_name",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "title",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "company_id",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "company_name",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "email_jsonb",
+          "type": "string",
+          "required": false,
+          "size": 4000
+        },
+        {
+          "key": "phone_jsonb",
+          "type": "string",
+          "required": false,
+          "size": 4000
+        },
+        {
+          "key": "avatar",
+          "type": "string",
+          "required": false,
+          "size": 2000
+        },
+        {
+          "key": "linkedin_url",
+          "type": "string",
+          "required": false,
+          "size": 500
+        },
+        {
+          "key": "first_seen",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "last_seen",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "has_newsletter",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "tags",
+          "type": "string",
+          "required": false,
+          "size": 100,
+          "array": true
+        },
+        {
+          "key": "gender",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "sales_id",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "status",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "background",
+          "type": "string",
+          "required": false,
+          "size": 10000
+        },
+        {
+          "key": "nb_tasks",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "search_text",
+          "type": "string",
+          "required": false,
+          "size": 4000
+        }
+      ],
+      "indexes": [
+        {
+          "key": "company",
+          "type": "key",
+          "attributes": [
+            "company_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "sales",
+          "type": "key",
+          "attributes": [
+            "sales_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "last_seen",
+          "type": "key",
+          "attributes": [
+            "last_seen"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contact_notes",
+      "name": "Contact notes",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"team:crm\")",
+        "update(\"team:crm\")",
+        "delete(\"team:crm\")"
+      ],
+      "attributes": [
+        {
+          "key": "contact_id",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "text",
+          "type": "string",
+          "required": false,
+          "size": 10000
+        },
+        {
+          "key": "date",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "sales_id",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "status",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "attachments",
+          "type": "string",
+          "required": false,
+          "size": 16384
+        }
+      ],
+      "indexes": [
+        {
+          "key": "contact_date",
+          "type": "key",
+          "attributes": [
+            "contact_id",
+            "date"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deals",
+      "name": "Deals",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"team:crm\")",
+        "update(\"team:crm\")",
+        "delete(\"team:crm\")"
+      ],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "company_id",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "contact_ids",
+          "type": "string",
+          "required": false,
+          "size": 100,
+          "array": true
+        },
+        {
+          "key": "categories",
+          "type": "string",
+          "required": false,
+          "size": 100,
+          "array": true
+        },
+        {
+          "key": "stage",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "required": false,
+          "size": 10000
+        },
+        {
+          "key": "amount",
+          "type": "float",
+          "required": false
+        },
+        {
+          "key": "created_at",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "updated_at",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "archived_at",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "expected_closing_date",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "sales_id",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "index",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "search_text",
+          "type": "string",
+          "required": false,
+          "size": 4000
+        }
+      ],
+      "indexes": [
+        {
+          "key": "stage_index",
+          "type": "key",
+          "attributes": [
+            "stage",
+            "index"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        },
+        {
+          "key": "company",
+          "type": "key",
+          "attributes": [
+            "company_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deal_notes",
+      "name": "Deal notes",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"team:crm\")",
+        "update(\"team:crm\")",
+        "delete(\"team:crm\")"
+      ],
+      "attributes": [
+        {
+          "key": "deal_id",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "text",
+          "type": "string",
+          "required": false,
+          "size": 10000
+        },
+        {
+          "key": "date",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "sales_id",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "attachments",
+          "type": "string",
+          "required": false,
+          "size": 16384
+        }
+      ],
+      "indexes": [
+        {
+          "key": "deal_date",
+          "type": "key",
+          "attributes": [
+            "deal_id",
+            "date"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tasks",
+      "name": "Tasks",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"team:crm\")",
+        "update(\"team:crm\")",
+        "delete(\"team:crm\")"
+      ],
+      "attributes": [
+        {
+          "key": "contact_id",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "type",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "text",
+          "type": "string",
+          "required": false,
+          "size": 10000
+        },
+        {
+          "key": "due_date",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "done_date",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "sales_id",
+          "type": "string",
+          "required": false,
+          "size": 255
+        },
+        {
+          "key": "created_at",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "contact",
+          "type": "key",
+          "attributes": [
+            "contact_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "due",
+          "type": "key",
+          "attributes": [
+            "due_date"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tags",
+      "name": "Tags",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"team:crm\")",
+        "update(\"team:crm\")",
+        "delete(\"team:crm\")"
+      ],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 255
+        },
+        {
+          "key": "color",
+          "type": "string",
+          "required": false,
+          "size": 255
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "id": "configuration",
+      "name": "Configuration",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"label:admin\")",
+        "update(\"label:admin\")",
+        "delete(\"label:admin\")"
+      ],
+      "attributes": [
+        {
+          "key": "config",
+          "type": "string",
+          "required": false,
+          "size": 16384
+        }
+      ],
+      "indexes": []
+    }
+  ],
+  "buckets": [
+    {
+      "id": "attachments",
+      "name": "Attachments",
+      "public": false,
+      "fileSecurity": false,
+      "permissions": [
+        "read(\"team:crm\")",
+        "create(\"team:crm\")",
+        "update(\"team:crm\")",
+        "delete(\"team:crm\")"
+      ],
+      "maximumFileSize": 10485760,
+      "allowedFileExtensions": [
+        "pdf",
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "gif",
+        "txt",
+        "csv",
+        "doc",
+        "docx",
+        "xls",
+        "xlsx",
+        "ppt",
+        "pptx",
+        "odt",
+        "ods",
+        "zip"
+      ]
+    }
+  ],
+  "site": {
+    "id": "crm-pro",
+    "name": "CRM Pro",
+    "framework": "vite"
+  },
+  "clientKey": {
+    "required": false
+  },
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo Admin",
+        "email": "demo@example.com",
+        "labels": [
+          "admin"
+        ]
+      }
+    ],
+    "teams": [
+      {
+        "id": "crm",
+        "name": "CRM",
+        "members": [
+          {
+            "userId": "demo",
+            "roles": [
+              "owner"
+            ]
+          }
+        ]
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "vite",
+    "port": 5173
+  }
+}

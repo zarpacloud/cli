@@ -1,0 +1,11 @@
+{
+  "name": "app",
+  "private": true,
+  "scripts": {
+    "build": "ng build"
+  },
+  "dependencies": {
+    "@angular/core": "19.0.0",
+    "@angular/ssr": "19.0.0"
+  }
+}

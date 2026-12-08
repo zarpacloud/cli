@@ -1,0 +1,1 @@
+{"message": "Polling too fast: wait 10 seconds between polls.", "code": 400, "type": "device_slow_down", "version": "zarpa-0.1.0"}

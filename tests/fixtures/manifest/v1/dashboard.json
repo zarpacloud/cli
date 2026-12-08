@@ -1,0 +1,346 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "dashboard",
+  "name": {
+    "es": "Dashboard analítico",
+    "en": "Analytics dashboard",
+    "pt": "Painel analítico",
+    "zh": "数据分析仪表盘",
+    "ja": "分析ダッシュボード"
+  },
+  "description": {
+    "es": "Importa un CSV, elige la fecha, las medidas y las dimensiones, y obtén KPIs, gráficas y tablas con filtros por fecha, comparación con el período anterior y vistas guardadas. Se guarda un resumen por día y el archivo original en un bucket privado.",
+    "en": "Import a CSV, pick the date, measures and dimensions, and get KPIs, charts and tables with date filters, a comparison with the previous period and saved views. One summary per day is stored, plus the original file in a private bucket.",
+    "pt": "Importe um CSV, escolha a data, as medidas e as dimensões, e obtenha KPIs, gráficos e tabelas com filtros por data, comparação com o período anterior e visões salvas. Guarda-se um resumo por dia e o arquivo original em um bucket privado.",
+    "zh": "导入 CSV，选择日期、度量和维度，即可得到 KPI、图表和表格，支持日期筛选、与上一周期对比以及保存视图。系统按天保存汇总数据，原始文件保存在私有存储桶中。",
+    "ja": "CSV を取り込み、日付・指標・ディメンションを選ぶと、日付フィルター、前期間との比較、保存ビュー付きの KPI・グラフ・表が得られます。日ごとの集計と、非公開バケット内の元ファイルを保存します。"
+  },
+  "category": "dashboard",
+  "accent": "#0369A1",
+  "requires": [
+    "db",
+    "auth",
+    "storage"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "datasets",
+      "name": "Datasets",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "source",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "seed",
+            "csv"
+          ]
+        },
+        {
+          "key": "fileId",
+          "type": "string",
+          "required": false,
+          "size": 36
+        },
+        {
+          "key": "mapping",
+          "type": "string",
+          "required": true,
+          "size": 2000
+        },
+        {
+          "key": "measures",
+          "type": "string",
+          "required": true,
+          "size": 40,
+          "array": true
+        },
+        {
+          "key": "dims",
+          "type": "string",
+          "required": false,
+          "size": 40,
+          "array": true
+        },
+        {
+          "key": "rowCount",
+          "type": "integer",
+          "required": false,
+          "min": 0
+        },
+        {
+          "key": "firstDay",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "lastDay",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "status",
+          "type": "enum",
+          "required": true,
+          "elements": [
+            "processing",
+            "ready",
+            "failed",
+            "deleting"
+          ]
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        },
+        {
+          "key": "error",
+          "type": "string",
+          "required": false,
+          "size": 200
+        },
+        {
+          "key": "progress",
+          "type": "integer",
+          "required": false,
+          "min": 0
+        },
+        {
+          "key": "heartbeatAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "owner_created",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "owner_deleted",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "deletedAt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "days",
+      "name": "Days",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "datasetId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "day",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "key": "data",
+          "type": "string",
+          "required": true,
+          "size": 16000
+        }
+      ],
+      "indexes": [
+        {
+          "key": "dataset_day",
+          "type": "key",
+          "attributes": [
+            "datasetId",
+            "day"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "views",
+      "name": "Views",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "datasetId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 60
+        },
+        {
+          "key": "query",
+          "type": "string",
+          "required": true,
+          "size": 400
+        },
+        {
+          "key": "deletedAt",
+          "type": "datetime",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "owner_created",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "$createdAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
+        },
+        {
+          "key": "dataset",
+          "type": "key",
+          "attributes": [
+            "datasetId"
+          ]
+        },
+        {
+          "key": "owner_deleted",
+          "type": "key",
+          "attributes": [
+            "ownerId",
+            "deletedAt"
+          ]
+        }
+      ]
+    }
+  ],
+  "buckets": [
+    {
+      "id": "imports",
+      "name": "Imports",
+      "public": false,
+      "fileSecurity": true,
+      "permissions": [],
+      "maximumFileSize": 5242880,
+      "allowedFileExtensions": [
+        "csv",
+        "txt"
+      ]
+    }
+  ],
+  "serverKey": {
+    "scopes": [
+      "documents.read",
+      "documents.write",
+      "files.read",
+      "files.write"
+    ]
+  },
+  "env": [
+    {
+      "name": "DATASETS_PER_USER",
+      "secret": false,
+      "required": false,
+      "default": "20",
+      "description": {
+        "es": "Datasets que una cuenta puede tener (hasta 200). Pasado el límite, la API responde 403.",
+        "en": "Datasets one account may hold (at most 200). Past the limit the API answers 403."
+      }
+    },
+    {
+      "name": "IMPORTS_PER_HOUR",
+      "secret": false,
+      "required": false,
+      "default": "10",
+      "description": {
+        "es": "Subidas de CSV y datasets creados por cuenta y hora (servidor). Pasado el límite, la API responde 429.",
+        "en": "CSV uploads and dataset creations per account per hour (server). Past the limit the API answers 429."
+      }
+    },
+    {
+      "name": "VIEWS_PER_USER",
+      "secret": false,
+      "required": false,
+      "default": "50",
+      "description": {
+        "es": "Vistas guardadas que una cuenta puede tener (hasta 500). Pasado el límite, la API responde 403.",
+        "en": "Saved views one account may hold (at most 500). Past the limit the API answers 403."
+      }
+    },
+    {
+      "name": "WRITES_PER_MINUTE",
+      "secret": false,
+      "required": false,
+      "default": "60",
+      "description": {
+        "es": "Otras escrituras por cuenta y minuto (guardar o borrar vistas, borrar datasets). Pasado el límite, la API responde 429.",
+        "en": "Other writes per account per minute (saving or deleting views, deleting datasets). Past the limit the API answers 429."
+      }
+    }
+  ],
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com"
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "nextjs",
+    "port": 3000
+  }
+}

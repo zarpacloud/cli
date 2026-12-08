@@ -12,7 +12,7 @@ use zarpa_cli::envfile::{Credentials, ProjectFile};
 use zarpa_cli::exit;
 use zarpa_cli::http::Secret;
 use zarpa_cli::locale::Locale;
-use zarpa_cli::manifest::{AttrType, Manifest, validate};
+use zarpa_cli::manifest::{AttrType, Manifest, Mode, validate};
 use zarpa_cli::project::{KeySource, ProjectApi};
 use zarpa_cli::proof::Proofs;
 use zarpa_cli::seed::{PASSWORD_LEN, SeedSet, apply_seed, load_seed, resolve_now};
@@ -26,7 +26,7 @@ fn notas_raw() -> Value {
 }
 
 fn notas() -> Manifest {
-    validate(&notas_raw()).expect("notas fixture is valid")
+    validate(&notas_raw(), Mode::Template).expect("notas fixture is valid")
 }
 
 /// The project exactly as `m` describes it (permissions as the engine
@@ -159,7 +159,7 @@ fn enum_elements_conflict() {
         .as_array_mut()
         .unwrap()
         .push(json!({ "key": "color", "type": "enum", "required": false, "elements": ["red", "blue"] }));
-    let m = validate(&raw).unwrap();
+    let m = validate(&raw, Mode::Template).unwrap();
     let mut remote = remote_like(&m);
     remote.collections.get_mut("tags").unwrap().attributes.get_mut("color").unwrap().elements = vec!["red".into()];
     let p = plan(&m, &remote);
@@ -398,7 +398,7 @@ fn execute_builds_requests_from_the_manifest() {
     });
     let mut raw = notas_raw();
     raw["collections"][0]["attributes"][1]["size"] = json!(5000.0);
-    let m = validate(&raw).unwrap();
+    let m = validate(&raw, Mode::Template).unwrap();
     let p = plan(&m, &RemoteSchema::default());
     assert_eq!(execute(&p, &m, &RemoteSchema::default(), &api(&server)).unwrap(), p.ops.len());
     db.assert_calls(1);
@@ -453,6 +453,345 @@ fn now_tokens_resolve() {
     assert_eq!(v["nested"][0], "2026-12-01T12:00:00.000+00:00");
     assert_eq!(v["nested"][1]["g"], "2026-11-30T12:00:00.000+00:00");
     assert_eq!(v["n"], 5);
+}
+
+#[test]
+fn today_tokens_resolve_to_utc_grid() {
+    // 18:45 UTC is already the next day east of UTC: the grid stays UTC.
+    let now = datetime!(2026-12-01 18:45:00 UTC);
+    let mut v = json!({
+        "a": "@today", "b": "@today+2d@15:00", "c": "@today-1d", "d": "@today@00:00", "e": "@today@23:59",
+        "f": "x@today", "g": ["@today-30d@09:05"], "h": "@today+0d"
+    });
+    resolve_now(&mut v, now).unwrap();
+    assert_eq!(v["a"], "2026-12-01T00:00:00.000+00:00");
+    assert_eq!(v["b"], "2026-12-03T15:00:00.000+00:00");
+    assert_eq!(v["c"], "2026-11-30T00:00:00.000+00:00");
+    assert_eq!(v["d"], "2026-12-01T00:00:00.000+00:00");
+    assert_eq!(v["e"], "2026-12-01T23:59:00.000+00:00");
+    assert_eq!(v["f"], "x@today", "only whole strings are tokens");
+    assert_eq!(v["g"][0], "2026-11-01T09:05:00.000+00:00");
+    assert_eq!(v["h"], "2026-12-01T00:00:00.000+00:00");
+    // A non-UTC `now` lands on the same UTC day.
+    let east = datetime!(2026-12-02 01:00:00 +05:00);
+    let mut v = json!("@today");
+    resolve_now(&mut v, east).unwrap();
+    assert_eq!(v, "2026-12-01T00:00:00.000+00:00");
+    // Malformed or out of range: an error naming the string, never data.
+    for bad in [
+        "@today-1d@24:00",
+        "@today@7:00",
+        "@today+1h",
+        "@today+2d15:00",
+        "@today+1d@12:60",
+        "@todays",
+        "@today+36601d",
+        "@today-123456d",
+        "@today ",
+    ] {
+        let mut v = json!({"x": [bad]});
+        assert_eq!(resolve_now(&mut v, now).unwrap_err(), bad, "{bad}");
+    }
+    let mut v = json!("@today+36600d@00:00");
+    resolve_now(&mut v, now).unwrap();
+    assert!(v.as_str().unwrap().starts_with("2127-"), "{v}");
+}
+
+#[test]
+fn seed_dates_are_checked_and_sent_as_data() {
+    let now = datetime!(2026-12-01 18:45:00 UTC);
+    let body =
+        r#"[{"$id": "a", "title": "x", "$createdAt": "@today-2d@09:30", "$updatedAt": "@now", "$sequence": "9"}]"#;
+    let dir = seed_copy(&[("notes.json", body)]);
+    let seed = load_seed(dir.path(), &notas(), now).unwrap();
+    assert_eq!(seed.documents[0].1["$createdAt"], "2026-11-29T09:30:00.000+00:00");
+
+    let server = MockServer::start();
+    mock_mint(&server);
+    let doc = server.mock(|when, then| {
+        when.method(POST).path("/v1/databases/main/collections/notes/documents").json_body(json!({
+            "documentId": "a",
+            "data": {
+                "title": "x",
+                "$createdAt": "2026-11-29T09:30:00.000+00:00",
+                "$updatedAt": "2026-12-01T18:45:00.000+00:00"
+            }
+        }));
+        then.status(201).json_body(json!({}));
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let only_docs = SeedSet { users: vec![], teams: vec![], documents: seed.documents };
+    apply_seed(&only_docs, "main", &api(&server), &mut Credentials::open(tmp.path()).unwrap()).unwrap();
+    doc.assert_calls(1);
+
+    for bad in [r#""yesterday""#, "7", "null", r#""2026-02-30""#] {
+        let body = format!(r#"[{{"$id": "a", "title": "x", "$createdAt": {bad}}}]"#);
+        let dir = seed_copy(&[("notes.json", &body)]);
+        let err = load_seed(dir.path(), &notas(), now).unwrap_err().to_string();
+        assert!(err.contains("notes.json[0]") && err.contains("$createdAt"), "{bad}: {err}");
+    }
+}
+
+/// The notas manifest plus one team holding the demo user.
+fn notas_with_team() -> Manifest {
+    let mut raw = notas_raw();
+    raw["seed"]["teams"] = json!([
+        { "id": "acme", "name": "Acme", "members": [{ "userId": "demo", "roles": ["owner", "billing"] }] }
+    ]);
+    validate(&raw, Mode::Template).expect("notas with a team is valid")
+}
+
+#[test]
+fn seed_creates_teams_then_memberships_idempotently() {
+    let now = datetime!(2026-11-30 12:00:00 UTC);
+    let m = notas_with_team();
+    let seed = load_seed(&notas_dir(), &m, now).unwrap();
+    assert_eq!(seed.teams.len(), 1);
+    let seed = SeedSet { documents: vec![], ..seed };
+
+    // First run: the user, then the team, then the membership.
+    let server = MockServer::start();
+    mock_mint(&server);
+    let user = server.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(201).json_body(json!({"$id": "demo"}));
+    });
+    let team = server.mock(|when, then| {
+        when.method(POST).path("/v1/teams").json_body(json!({"teamId": "acme", "name": "Acme"}));
+        then.status(201).json_body(json!({"$id": "acme"}));
+    });
+    let member = server.mock(|when, then| {
+        when.method(POST)
+            .path("/v1/teams/acme/memberships")
+            .json_body(json!({"userId": "demo", "roles": ["owner", "billing"]}));
+        then.status(201).json_body(json!({"$id": "m1", "confirm": true}));
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let mut creds = Credentials::open(tmp.path()).unwrap();
+    let report = apply_seed(&seed, "main", &api(&server), &mut creds).unwrap();
+    assert_eq!(
+        (report.teams_new, report.teams_existed, report.memberships_new, report.memberships_existed),
+        (1, 0, 1, 0)
+    );
+    user.assert_calls(1);
+    team.assert_calls(1);
+    member.assert_calls(1);
+
+    // Second run (or --resume): every 409 counts as done, nothing new.
+    let again = MockServer::start();
+    mock_mint(&again);
+    again.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+    });
+    let team = again.mock(|when, then| {
+        when.method(POST).path("/v1/teams");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "team_already_exists"}));
+    });
+    let member = again.mock(|when, then| {
+        when.method(POST).path("/v1/teams/acme/memberships");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "membership_already_confirmed"}));
+    });
+    let report = apply_seed(&seed, "main", &api(&again), &mut creds).unwrap();
+    assert_eq!(
+        (report.teams_new, report.teams_existed, report.memberships_new, report.memberships_existed),
+        (0, 1, 0, 1)
+    );
+    assert!(report.users_created.is_empty() && report.users_known.len() == 1);
+    team.assert_calls(1);
+    member.assert_calls(1);
+
+    // A concurrent run that won the membership insert is also "already there".
+    let raced = MockServer::start();
+    mock_mint(&raced);
+    raced.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+    });
+    raced.mock(|when, then| {
+        when.method(POST).path("/v1/teams");
+        then.status(201).json_body(json!({}));
+    });
+    raced.mock(|when, then| {
+        when.method(POST).path("/v1/teams/acme/memberships");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "membership_already_exists"}));
+    });
+    let report = apply_seed(&seed, "main", &api(&raced), &mut creds).unwrap();
+    assert_eq!(report.memberships_existed, 1);
+}
+
+/// Review m1: a seed user whose account this folder did not create (409 with
+/// no confirmed password on record) is never given its seed team roles.
+#[test]
+fn seed_memberships_skip_users_this_folder_did_not_create() {
+    let m = notas_with_team();
+    let seed = load_seed(&notas_dir(), &m, datetime!(2026-11-30 12:00:00 UTC)).unwrap();
+    let seed = SeedSet { documents: vec![], ..seed };
+    for confirmed_before in [None, Some(false)] {
+        let server = MockServer::start();
+        mock_mint(&server);
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/users");
+            then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+        });
+        let team = server.mock(|when, then| {
+            when.method(POST).path("/v1/teams");
+            then.status(201).json_body(json!({}));
+        });
+        let member = server.mock(|when, then| {
+            when.method(POST).path("/v1/teams/acme/memberships");
+            then.status(201).json_body(json!({}));
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let mut creds = Credentials::open(tmp.path()).unwrap();
+        if let Some(confirmed) = confirmed_before {
+            creds.set("demo@example.com", &Secret::new("recordedPassword1234"), confirmed).unwrap();
+        }
+        let report = apply_seed(&seed, "main", &api(&server), &mut creds).unwrap();
+        assert_eq!(report.memberships_skipped, [("acme".to_string(), "demo".to_string())], "{confirmed_before:?}");
+        assert_eq!((report.memberships_new, report.memberships_existed), (0, 0));
+        team.assert_calls(1);
+        member.assert_calls(0);
+    }
+}
+
+/// Ruling P2-C11: seed labels are set with the project key on users this
+/// folder created (again on resume, same set), never on an account it did
+/// not create.
+#[test]
+fn seed_labels_are_set_on_vouched_users_only() {
+    let mut raw = notas_raw();
+    raw["seed"]["users"] = json!([
+        { "id": "demo", "name": "Demo", "email": "demo@example.com", "labels": ["admin"] },
+        { "id": "other", "name": "Other", "email": "other@example.com", "labels": ["vip"] },
+        { "id": "plain", "name": "Plain", "email": "plain@example.com" }
+    ]);
+    let m = validate(&raw, Mode::Template).unwrap();
+    let seed = load_seed(&notas_dir(), &m, datetime!(2026-11-30 12:00:00 UTC)).unwrap();
+    let seed = SeedSet { documents: vec![], ..seed };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut creds = Credentials::open(tmp.path()).unwrap();
+
+    // First run: demo is new, other already existed (not ours).
+    let server = MockServer::start();
+    mock_mint(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/users").json_body_includes(r#"{"userId": "other"}"#);
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(201).json_body(json!({}));
+    });
+    let demo = server.mock(|when, then| {
+        when.method(PUT).path("/v1/users/demo/labels").json_body(json!({"labels": ["admin"]}));
+        then.status(200).json_body(json!({"$id": "demo", "labels": ["admin"]}));
+    });
+    let any_labels = server.mock(|when, then| {
+        when.method(PUT).path_includes("/labels");
+        then.status(200).json_body(json!({}));
+    });
+    let report = apply_seed(&seed, "main", &api(&server), &mut creds).unwrap();
+    assert_eq!((report.labels_set, report.labels_skipped.as_slice()), (1, &["other".to_string()][..]));
+    demo.assert_calls(1);
+    any_labels.assert_calls(0);
+
+    assert_eq!(creds.applied_labels("demo@example.com"), Some(vec!["admin".to_string()]));
+
+    // Resume (re-review m2): the same seed labels were already set, so they
+    // are left alone; the owner may have removed them in the console since.
+    let resume = |seed: &SeedSet, creds: &mut Credentials, want: Option<Value>| {
+        let server = MockServer::start();
+        mock_mint(&server);
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/users");
+            then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+        });
+        let labels = server.mock(|when, then| {
+            when.method(PUT).path("/v1/users/demo/labels");
+            then.status(200).json_body(json!({}));
+        });
+        let exact = want.map(|body| {
+            server.mock(move |when, then| {
+                when.method(PUT).path("/v1/users/demo/labels").json_body(body);
+                then.status(200).json_body(json!({}));
+            })
+        });
+        let report = apply_seed(seed, "main", &api(&server), creds).unwrap();
+        let calls = exact.as_ref().map_or(0, |m| m.calls()) + labels.calls();
+        (report, calls)
+    };
+    let (report, calls) = resume(&seed, &mut creds, None);
+    assert_eq!((report.labels_set, report.labels_unchanged, calls), (0, 1, 0));
+    assert_eq!(report.labels_skipped, ["other"]);
+
+    // The seed's labels changed since: set again (the new set), and recorded.
+    let mut changed = seed.clone();
+    changed.users[0].labels = vec!["admin".into(), "editor".into()];
+    let (report, calls) = resume(&changed, &mut creds, Some(json!({"labels": ["admin", "editor"]})));
+    assert_eq!((report.labels_set, report.labels_unchanged, calls), (1, 0, 1));
+    assert_eq!(creds.applied_labels("demo@example.com"), Some(vec!["admin".to_string(), "editor".to_string()]));
+    // Same set in another order: unchanged.
+    changed.users[0].labels = vec!["editor".into(), "admin".into()];
+    let (report, calls) = resume(&changed, &mut creds, None);
+    assert_eq!((report.labels_set, calls), (0, 0));
+    // The recorded labels survive the password record being rewritten.
+    let p = Secret::new("abcdefghijABCDEFGHIJ");
+    creds.set("demo@example.com", &p, true).unwrap();
+    assert!(creds.applied_labels("demo@example.com").is_some());
+    let reopened = Credentials::open(tmp.path()).unwrap();
+    assert_eq!(reopened.applied_labels("demo@example.com"), Some(vec!["admin".to_string(), "editor".to_string()]));
+}
+
+/// A user created but never labelled (a run that failed in between) gets its
+/// labels on resume: nothing was recorded for it.
+#[test]
+fn seed_labels_missing_from_the_record_are_set_on_resume() {
+    let mut raw = notas_raw();
+    raw["seed"]["users"][0]["labels"] = json!(["admin"]);
+    let m = validate(&raw, Mode::Template).unwrap();
+    let seed = load_seed(&notas_dir(), &m, datetime!(2026-11-30 12:00:00 UTC)).unwrap();
+    let seed = SeedSet { documents: vec![], ..seed };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut creds = Credentials::open(tmp.path()).unwrap();
+    creds.set("demo@example.com", &Secret::new("abcdefghijABCDEFGHIJ"), true).unwrap();
+    let server = MockServer::start();
+    mock_mint(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
+    });
+    let labels = server.mock(|when, then| {
+        when.method(PUT).path("/v1/users/demo/labels").json_body(json!({"labels": ["admin"]}));
+        then.status(200).json_body(json!({}));
+    });
+    let report = apply_seed(&seed, "main", &api(&server), &mut creds).unwrap();
+    assert_eq!(report.labels_set, 1);
+    labels.assert_calls(1);
+}
+
+#[test]
+fn seed_team_errors_stop_the_load() {
+    let m = notas_with_team();
+    let seed = load_seed(&notas_dir(), &m, datetime!(2026-11-30 12:00:00 UTC)).unwrap();
+    let server = MockServer::start();
+    mock_mint(&server);
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(201).json_body(json!({}));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/v1/teams");
+        then.status(401).json_body(json!({"message": "no", "code": 401, "type": "general_unauthorized_scope"}));
+    });
+    let docs = server.mock(|when, then| {
+        when.method(POST).path_includes("/documents");
+        then.status(201).json_body(json!({}));
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let err = apply_seed(&seed, "main", &api(&server), &mut Credentials::open(tmp.path()).unwrap()).unwrap_err();
+    assert!(format!("{err:#}").contains("creating seed team acme"), "{err:#}");
+    docs.assert_calls(0);
 }
 
 #[test]
@@ -555,7 +894,7 @@ fn existing_seed_user_has_no_password_to_show() {
             when.method(POST).path("/v1/users");
             then.status(409).json_body(json!({"message": "dup", "code": 409, "type": kind}));
         });
-        let seed = SeedSet { users: notas().seed.unwrap().users, documents: vec![] };
+        let seed = SeedSet { users: notas().seed.unwrap().users, teams: vec![], documents: vec![] };
         let dir = tempfile::tempdir().unwrap();
         let report = apply_seed(&seed, "main", &api(&server), &mut Credentials::open(dir.path()).unwrap()).unwrap();
         assert!(report.users_created.is_empty() && report.users_known.is_empty(), "{kind}");
@@ -639,13 +978,24 @@ fn mock_doctor(server: &MockServer, findings: Value) -> Mock<'_> {
 
 /// The test's own user config folder: never the real `~/.config/zarpa`.
 fn env_with(trusted: Option<String>) -> DeployEnv {
-    DeployEnv { token: Ok(token()), endpoint: trusted, config_dir: Some(config_dir()), locale: Locale::En }
+    DeployEnv {
+        token: Ok(token()),
+        token_endpoint: None,
+        endpoint: trusted,
+        config_dir: Some(config_dir()),
+        locale: Locale::En,
+    }
 }
 
 /// Runs deploy with `--endpoint` = `flag` and `ZARPA_ENDPOINT` = `trusted`.
 fn run_deploy_with(dir: &Path, project: Option<&str>, flag: Option<String>, env: DeployEnv) -> (i32, String, String) {
-    let args =
-        DeployArgs { schema: true, dir: dir.to_path_buf(), endpoint: flag, project: project.map(str::to_string) };
+    let args = DeployArgs {
+        schema: true,
+        dir: dir.to_path_buf(),
+        endpoint: flag,
+        project: project.map(str::to_string),
+        ..DeployArgs::default()
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = deploy::run(&args, env, &mut out, &mut err);
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
@@ -812,14 +1162,27 @@ fn deploy_usage_errors_exit_2() {
     assert!(err.contains("--project"), "{err}");
 
     // No --schema.
-    let args = DeployArgs { schema: false, dir: dir.path().to_path_buf(), endpoint: None, project: Some("x".into()) };
+    let args = DeployArgs {
+        schema: false,
+        dir: dir.path().to_path_buf(),
+        endpoint: None,
+        project: Some("x".into()),
+        ..DeployArgs::default()
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     assert_eq!(deploy::run(&args, env_with(None), &mut out, &mut err), exit::USAGE);
 
     // Missing token.
-    let args = DeployArgs { schema: true, dir: dir.path().to_path_buf(), endpoint: None, project: Some("x".into()) };
+    let args = DeployArgs {
+        schema: true,
+        dir: dir.path().to_path_buf(),
+        endpoint: None,
+        project: Some("x".into()),
+        ..DeployArgs::default()
+    };
     let env = DeployEnv {
         token: Err(anyhow::anyhow!("ZARPA_TOKEN is not set")),
+        token_endpoint: None,
         endpoint: None,
         config_dir: None,
         locale: Locale::En,
@@ -923,7 +1286,7 @@ fn engine_reported_bounds_and_defaults_do_not_drift() {
         json!({ "key": "ratio", "type": "float", "required": false, "min": 0, "max": 1.5 }),
         json!({ "key": "since", "type": "datetime", "required": false, "default": "2026-01-01" }),
     ]);
-    let m = validate(&raw).unwrap();
+    let m = validate(&raw, Mode::Template).unwrap();
     let server = MockServer::start();
     mock_mint(&server);
     mock_schema(
@@ -1038,7 +1401,7 @@ fn seed_passwords_survive_a_later_failure_and_are_reused() {
 #[test]
 fn a_failed_user_create_retries_with_the_same_password() {
     let dir = tempfile::tempdir().unwrap();
-    let seed = SeedSet { users: notas().seed.unwrap().users, documents: vec![] };
+    let seed = SeedSet { users: notas().seed.unwrap().users, teams: vec![], documents: vec![] };
     let server = MockServer::start();
     mock_mint(&server);
     server.mock(|when, then| {
@@ -1139,6 +1502,7 @@ fn deploy_refuses_a_shipped_project_file_without_proof() {
         project: None,
         endpoint: None,
         json: true,
+        compat: false,
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
     assert_eq!(zarpa_cli::commands::doctor::run(&args, env_with(Some(server.base_url())), &mut o, &mut e), exit::USAGE);
@@ -1219,6 +1583,7 @@ fn doctor_with_project_records_nothing() {
         project: Some("shop".into()),
         endpoint: None,
         json: true,
+        compat: false,
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
     let code = zarpa_cli::commands::doctor::run(&args, env_with(Some(server.base_url())), &mut o, &mut e);
@@ -1287,6 +1652,7 @@ fn deploy_and_doctor_refuse_a_pending_project() {
         project: None,
         endpoint: None,
         json: false,
+        compat: false,
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
     assert_eq!(zarpa_cli::commands::doctor::run(&args, env_with(Some(server.base_url())), &mut o, &mut e), exit::USAGE);
@@ -1308,6 +1674,7 @@ fn user_config_outside_the_project_is_trusted() {
     Proofs::new(config.path()).record("shop", "org-1", &endpoint, dir.path()).unwrap();
     let env = DeployEnv {
         token: Ok(token()),
+        token_endpoint: None,
         endpoint: None,
         config_dir: Some(config.path().to_path_buf()),
         locale: Locale::En,
@@ -1446,7 +1813,7 @@ const PLANTED: &str = "Kn0wnToTheAuthor1234";
 #[test]
 fn planted_credentials_are_refused_and_never_used() {
     use std::os::unix::fs::PermissionsExt;
-    let seed = SeedSet { users: notas().seed.unwrap().users, documents: vec![] };
+    let seed = SeedSet { users: notas().seed.unwrap().users, teams: vec![], documents: vec![] };
     let server = MockServer::start();
     mock_mint(&server);
     let users = server.mock(|when, then| {
@@ -1566,7 +1933,7 @@ fn unconfirmed_login_on_409_is_reported_as_unconfirmed() {
         when.method(POST).path("/v1/users");
         then.status(409).json_body(json!({"message": "dup", "code": 409, "type": "user_already_exists"}));
     });
-    let seed = SeedSet { users: notas().seed.unwrap().users, documents: vec![] };
+    let seed = SeedSet { users: notas().seed.unwrap().users, teams: vec![], documents: vec![] };
     let report = apply_seed(&seed, "main", &api(&server), &mut Credentials::open(dir.path()).unwrap()).unwrap();
     assert_eq!(report.users_unconfirmed, ["demo@example.com"]);
     assert!(report.users_known.is_empty() && report.users_existed.is_empty() && report.users_created.is_empty());

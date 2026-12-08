@@ -1,0 +1,1 @@
+{"message": "Invalid `scopes` param: destructive is never granted to an agent token.", "code": 400, "type": "general_argument_invalid", "version": "zarpa-0.1.0"}

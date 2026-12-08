@@ -64,6 +64,13 @@ impl ProjectFile {
     }
 }
 
+/// Writes `<dir>/.zarpa/<name>` (creating `.zarpa/`), never through a
+/// link, replaced through a fresh temp file.
+pub fn write_zarpa_file(dir: &Path, name: &str, bytes: &[u8], mode: u32) -> anyhow::Result<()> {
+    let zarpa = zarpa_dir(dir)?;
+    replace_file(&zarpa, name, bytes, mode)
+}
+
 /// Creates `<dir>/.zarpa` if needed and returns it; refuses a `.zarpa` that
 /// is a symlink or not a directory (a planted link would steer writes).
 fn zarpa_dir(dir: &Path) -> anyhow::Result<PathBuf> {
@@ -167,6 +174,11 @@ struct StoredUser {
     /// `true` once the engine answered that it created the user with this
     /// password; `false` while the create is pending or its answer was lost.
     confirmed: bool,
+    /// The seed labels zarpa last set on this user. A resume sets labels
+    /// again only when the seed's differ from these, so labels the owner
+    /// removed in the console are not put back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    labels: Option<Vec<String>>,
 }
 
 fn ser_secret<S: Serializer>(s: &Secret, ser: S) -> Result<S::Ok, S::Error> {
@@ -298,13 +310,38 @@ impl Credentials {
         self.save()
     }
 
-    /// Records a login and writes the file at once.
+    /// Records a login and writes the file at once (recorded labels stay).
     pub fn set(&mut self, email: &str, password: &Secret, confirmed: bool) -> anyhow::Result<()> {
-        let entry = StoredUser { email: email.to_string(), password: password.clone(), confirmed };
         match self.doc.users.iter_mut().find(|u| u.email == email) {
-            Some(u) => *u = entry,
-            None => self.doc.users.push(entry),
+            Some(u) => {
+                u.password = password.clone();
+                u.confirmed = confirmed;
+            }
+            None => self.doc.users.push(StoredUser {
+                email: email.to_string(),
+                password: password.clone(),
+                confirmed,
+                labels: None,
+            }),
         }
+        self.save()
+    }
+
+    /// The labels zarpa last set on the seed user `email`, if any.
+    pub fn applied_labels(&self, email: &str) -> Option<Vec<String>> {
+        self.doc.users.iter().find(|u| u.email == email).and_then(|u| u.labels.clone())
+    }
+
+    /// Records that `labels` were set on the seed user `email` (already
+    /// recorded as a login) and writes the file at once.
+    pub fn set_applied_labels(&mut self, email: &str, labels: &[String]) -> anyhow::Result<()> {
+        let u = self
+            .doc
+            .users
+            .iter_mut()
+            .find(|u| u.email == email)
+            .ok_or_else(|| anyhow::anyhow!("no recorded login for {email}"))?;
+        u.labels = Some(labels.to_vec());
         self.save()
     }
 
@@ -327,7 +364,7 @@ fn ensure_ignored(zarpa: &Path) -> anyhow::Result<()> {
 
 /// Makes `<dir>/.gitignore` list every line of `lines` (appending what is
 /// missing, with `header` above them in a new file), never through a link.
-fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<()> {
+pub fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<()> {
     let path = dir.join(".gitignore");
     let current = match std::fs::symlink_metadata(&path) {
         Ok(m) if !m.file_type().is_file() => {
@@ -337,9 +374,17 @@ fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
-    let missing: Vec<&str> = lines.iter().copied().filter(|l| !current.lines().any(|x| x.trim() == *l)).collect();
+    let mut missing: Vec<&str> = lines.iter().copied().filter(|l| !current.lines().any(|x| x.trim() == *l)).collect();
     if missing.is_empty() {
         return Ok(());
+    }
+    // A negation only works after the pattern it undoes: when a pattern is
+    // appended, its negations are appended again after it.
+    if missing.iter().any(|l| !l.starts_with('!')) {
+        for neg in lines.iter().copied().filter(|l| l.starts_with('!')) {
+            missing.retain(|l| *l != neg);
+            missing.push(neg);
+        }
     }
     let mut text = current;
     if text.is_empty() {
@@ -359,7 +404,9 @@ fn ensure_gitignore(dir: &Path, lines: &[&str], header: &str) -> anyhow::Result<
 pub const ENV_LOCAL: &str = ".env.local";
 /// Lines the project `.gitignore` must hold (the temp file of an
 /// interrupted `.env.local` write included).
-pub const PROJECT_IGNORED: [&str; 3] = [".env*.local", ".env.local.tmp", ".zarpa/"];
+/// `.env` and `.env.*` hold secrets too; `.env.example` stays committed
+/// (negations are kept after the patterns they undo).
+pub const PROJECT_IGNORED: [&str; 6] = [".env*.local", ".env.local.tmp", ".zarpa/", ".env", ".env.*", "!.env.example"];
 
 /// One `.env.local` line.
 #[derive(Clone, PartialEq, Eq)]
@@ -410,6 +457,26 @@ pub fn write_env_local(dir: &Path, vars: &[EnvEntry]) -> anyhow::Result<()> {
     replace_file(dir, ENV_LOCAL, text.as_bytes(), 0o600)
 }
 
+/// Name prefixes that frameworks ship to every browser (Next.js, Vite,
+/// SvelteKit/Astro, Expo).
+pub const PUBLIC_PREFIXES: [&str; 4] = ["NEXT_PUBLIC_", "VITE_", "PUBLIC_", "EXPO_PUBLIC_"];
+
+/// Whether a `.env.local` line `name=value` puts a secret key (`zk_`) or an
+/// agent token (`zat_`) into a variable that reaches the browser. Reads the
+/// line the way dotenv tools do: a leading `export `, surrounding single or
+/// double quotes and spaces do not hide it, and the key may sit anywhere in
+/// the value (a publishable `zpk_` key never matches).
+pub fn public_secret(name: &str, value: &str) -> bool {
+    let name = name.trim();
+    let name = name.strip_prefix("export").filter(|r| r.starts_with([' ', '\t'])).map(str::trim_start).unwrap_or(name);
+    if !PUBLIC_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        return false;
+    }
+    let v = value.trim();
+    let v = ['"', '\''].iter().find_map(|q| v.strip_prefix(*q).and_then(|x| x.strip_suffix(*q))).unwrap_or(v);
+    v.contains("zk_") || v.contains("zat_")
+}
+
 /// Reads `NAME=value` pairs back from a `.env.local` zarpa wrote.
 pub fn read_env_local(dir: &Path) -> anyhow::Result<Vec<(String, String)>> {
     let path = dir.join(ENV_LOCAL);
@@ -430,27 +497,51 @@ pub const ENDPOINT_ENV: &str = "ZARPA_ENDPOINT";
 
 /// User-level settings outside any project (`$XDG_CONFIG_HOME/zarpa/config.json`,
 /// else `~/.config/zarpa/config.json`). A cloned repo cannot write here,
-/// so its endpoint can be trusted with the agent token.
+/// so its endpoint can be trusted with the agent token. `zarpa login`
+/// writes the endpoint it logged in to (an explicit act of trust) and the
+/// login's details, which are not secret: the token itself lives in the
+/// OS credential store or in `credentials.json` (`crate::auth::store`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UserConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    /// Saved logins by engine base URL ([`crate::endpoint::Endpoint::base`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub logins: std::collections::BTreeMap<String, crate::auth::Meta>,
 }
+
+/// File name of [`UserConfig`] in the user config folder.
+pub const CONFIG_FILE: &str = "config.json";
 
 impl UserConfig {
     /// The user config folder from the environment, if one can be found.
     pub fn dir_from_env() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
+        Self::dir_from(&|k| std::env::var(k).ok())
+    }
+
+    /// The user config folder from `XDG_CONFIG_HOME`, else `HOME/.config`,
+    /// as `var` reads them.
+    pub fn dir_from(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+        let base = var("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
+            .or_else(|| var("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
         Some(base.join("zarpa"))
+    }
+
+    /// Writes `<dir>/config.json` (mode 0600 in a private folder), never
+    /// through a symbolic link.
+    pub fn write(&self, dir: &Path) -> anyhow::Result<()> {
+        crate::auth::store::private_dir(dir)?;
+        let mut text = serde_json::to_string_pretty(self)?;
+        text.push('\n');
+        replace_file(dir, CONFIG_FILE, text.as_bytes(), 0o600)
     }
 
     /// Reads `<dir>/config.json`; default when it does not exist.
     pub fn read(dir: &Path) -> anyhow::Result<UserConfig> {
-        let path = dir.join("config.json");
+        let path = dir.join(CONFIG_FILE);
         match std::fs::read_to_string(&path) {
             Ok(t) => {
                 serde_json::from_str(&t).with_context(|| format!("{} is not a valid zarpa config", path.display()))
@@ -459,4 +550,35 @@ impl UserConfig {
             Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
         }
     }
+}
+
+/// Writes `pairs` (non-secret values pulled from the engine) into
+/// `<dir>/.env.local`: a line of the same name is replaced, a new name is
+/// appended, and every other line stays as it was. Mode 0600, never
+/// through a link, and `.gitignore` lists the file.
+pub fn merge_env_local(dir: &Path, pairs: &[(String, String)]) -> anyhow::Result<()> {
+    let path = dir.join(ENV_LOCAL);
+    let current = match std::fs::symlink_metadata(&path) {
+        Ok(m) if !m.file_type().is_file() => bail!("{} is not a regular file (a symbolic link?)", path.display()),
+        Ok(_) => std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "# Written by zarpa. Never commit this file.\n".into(),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    };
+    let mut lines: Vec<String> = current.lines().map(str::to_string).collect();
+    for (name, value) in pairs {
+        let line = format!("{name}={}", env_value(name, value)?);
+        let at = lines.iter().position(|l| {
+            let l = l.trim_start();
+            let l = l.strip_prefix("export ").unwrap_or(l);
+            l.split_once('=').is_some_and(|(k, _)| k.trim() == name)
+        });
+        match at {
+            Some(i) => lines[i] = line,
+            None => lines.push(line),
+        }
+    }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    ensure_gitignore(dir, &PROJECT_IGNORED, "# Local settings and zarpa state: never commit them.")?;
+    replace_file(dir, ENV_LOCAL, text.as_bytes(), 0o600)
 }

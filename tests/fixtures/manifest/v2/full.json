@@ -1,0 +1,55 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 2,
+  "collections": [
+    {
+      "id": "posts",
+      "name": "Posts",
+      "documentSecurity": true,
+      "permissions": ["create(\"users\")"],
+      "attributes": [{ "key": "title", "type": "string", "required": true, "size": 200 }],
+      "indexes": []
+    }
+  ],
+  "site": {
+    "id": "web",
+    "name": "Web",
+    "framework": "nextjs",
+    "adapter": "ssr",
+    "root": "apps/web",
+    "variables": [
+      { "name": "SESSION_SECRET", "generate": "hex32", "description": "Signs the session cookie" },
+      { "name": "DIGEST_SECRET", "generate": "base64url32" },
+      { "name": "SERVER_API_KEY", "from": "serverKey" },
+      { "name": "NEXT_PUBLIC_ZARPA_ENDPOINT", "secret": false, "from": "endpoint" },
+      { "name": "PUBLIC_SITE_TITLE", "secret": false, "required": false, "default": "My shop" },
+      { "name": "STRIPE_KEY", "description": { "es": "Clave secreta de Stripe", "en": "Stripe secret key" } }
+    ]
+  },
+  "functions": [
+    {
+      "id": "digest",
+      "name": "Digest",
+      "path": "functions/digest",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": ["users"],
+      "scopes": ["rows.read", "rows.write", "users.status.read"],
+      "variables": [{ "name": "DIGEST_SECRET", "sameAs": "site:DIGEST_SECRET" }]
+    }
+  ],
+  "rooms": [
+    {
+      "id": "scene-*",
+      "name": "Whiteboard sessions",
+      "permissions": ["read(\"users\")", "update(\"users\")"],
+      "graceSeconds": 30,
+      "stateWriters": "members"
+    }
+  ],
+  "platforms": [
+    { "type": "web", "hostname": "shop.example.com" },
+    { "type": "android", "key": "com.example.shop" }
+  ],
+  "serverKey": { "scopes": ["documents.read", "documents.write", "users.status.read"] }
+}

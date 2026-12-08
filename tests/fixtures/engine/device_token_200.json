@@ -1,0 +1,9 @@
+{
+  "token": "zat_k3j5h7g9f1d3s5a7p9o1i3u5y7t9r1e3w5q7m9n1b3v5c7x9",
+  "tokenId": "agt_6f1c2b9e0d4a",
+  "expiresAt": "2027-01-02T10:00:00.000+00:00",
+  "org": {"id": "org_ana", "name": "Ana's shop"},
+  "scopes": ["read", "write"],
+  "projectIds": ["shop"],
+  "project": {"id": "shop", "endpoint": "https://api.zarpa.test/v1"}
+}

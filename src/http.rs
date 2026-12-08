@@ -94,11 +94,38 @@ pub struct ApiError {
     /// The engine's `type` (`collection_already_exists`, ...).
     pub kind: String,
     pub message: String,
+    /// The engine's machine-readable fix (`{id, kind, summary, command?,
+    /// file?, names?, url?, approvalId?, retryAfter?}`), when it sent one.
+    pub fix: Option<Value>,
+    /// The plan limit a `403 project_limit_exceeded` names (`{key, scope,
+    /// unit, used, cap, reason, resetsAt?}`), when the engine sent one.
+    pub limit: Option<Value>,
 }
 
 impl ApiError {
     pub fn local(kind: &str, message: impl Into<String>) -> ApiError {
-        ApiError { status: 0, kind: kind.into(), message: message.into() }
+        ApiError { status: 0, kind: kind.into(), message: message.into(), fix: None, limit: None }
+    }
+
+    /// The `Fix:` line for a person, from the engine's fix.
+    pub fn fix_line(&self) -> Option<String> {
+        let f = self.fix.as_ref()?;
+        let summary = f.get("summary").and_then(Value::as_str).unwrap_or("");
+        let detail = ["command", "url", "file"]
+            .iter()
+            .find_map(|k| f.get(*k).and_then(Value::as_str))
+            .map(|d| format!(" ({d})"))
+            .unwrap_or_default();
+        let names = f
+            .get("names")
+            .and_then(Value::as_array)
+            .map(|n| n.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+            .filter(|n| !n.is_empty())
+            .map(|n| format!(" [{n}]"))
+            .unwrap_or_default();
+        let id = f.get("id").and_then(Value::as_str).unwrap_or("fix");
+        let text = if summary.is_empty() { id.to_string() } else { summary.to_string() };
+        Some(crate::term::line(&format!("Fix: {text}{names}{detail}")))
     }
 
     pub(crate) fn network(e: &reqwest::Error) -> ApiError {
@@ -113,6 +140,7 @@ impl ApiError {
 
     /// Reads a non-success answer into the engine's error shape.
     pub(crate) fn from_response(resp: Response) -> ApiError {
+        let url = resp.url().clone();
         let status = resp.status();
         let text = resp.text().unwrap_or_default();
         let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -131,7 +159,9 @@ impl ApiError {
         } else {
             message
         };
-        ApiError { status: status.as_u16(), kind, message }
+        let fix = body.get("fix").and_then(|f| sanitize_fix(f, &fix_origins(&url)));
+        let limit = body.get("limit").filter(|l| l.is_object()).cloned();
+        ApiError { status: status.as_u16(), kind, message, fix, limit }
     }
 
     /// A `409 *_already_exists`: the resource is there from an earlier run.
@@ -151,6 +181,112 @@ impl fmt::Display for ApiError {
 }
 
 impl std::error::Error for ApiError {}
+
+fn url_host(u: &reqwest::Url) -> Option<String> {
+    u.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase())
+}
+
+/// `ZARPA_CONSOLE_URL`: the console the person trusts for fix links, when
+/// it is not on the engine's own origin.
+pub const CONSOLE_URL_ENV: &str = "ZARPA_CONSOLE_URL";
+
+/// Origins a fix URL may point at: the engine that answered and the
+/// console named in `ZARPA_CONSOLE_URL`.
+fn fix_origins(answered: &reqwest::Url) -> Vec<String> {
+    let mut out = vec![answered.origin().ascii_serialization()];
+    if let Some(c) = std::env::var(CONSOLE_URL_ENV).ok().and_then(|c| reqwest::Url::parse(c.trim()).ok()) {
+        out.push(c.origin().ascii_serialization());
+    }
+    out
+}
+
+/// Fix kinds the engine publishes.
+const FIX_KINDS: [&str; 8] =
+    ["run", "edit_file", "set_variable", "wait_approval", "console", "upgrade_plan", "retry_after", "relogin"];
+static FIX_ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z][a-z0-9_]{0,63}$").expect("fix id regex"));
+/// A plain `zarpa` command: no shell syntax at all.
+static FIX_COMMAND_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:npx (?:-y )?)?zarpa(?: [A-Za-z0-9_./:=,@+-]+)*$").expect("fix command regex"));
+static FIX_FILE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*$").expect("fix file regex"));
+static FIX_NAME_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_.]{0,254}$").expect("fix name regex"));
+static FIX_APPROVAL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._-]{1,64}$").expect("approval id regex"));
+
+fn loopback(host: &str) -> bool {
+    host == "localhost" || host.ends_with(".localhost") || host == "::1" || host.starts_with("127.")
+}
+
+/// A fix the engine sent, reduced to what is safe to show (a fix is data
+/// from a server, and agents act on it):
+/// - `id` snake_case, `kind` a published kind, `summary` text; else no fix;
+/// - `url` only https (plain http only on this machine), no user info, and
+///   an exact origin of `allowed` (the engine that answered, the console the
+///   person named);
+/// - `file` only a relative path inside the project (no `..`, no root, no
+///   drive, no `~`);
+/// - `command` only a plain `zarpa` / `npx zarpa` command, never shell syntax;
+/// - `names` only variable or scope names; `approvalId` an id; `retryAfter`
+///   at most a day.
+///
+/// Anything else is dropped (the fix keeps its summary).
+pub fn sanitize_fix(fix: &Value, allowed: &[String]) -> Option<Value> {
+    let f = fix.as_object()?;
+    let text = |k: &str| f.get(k).and_then(Value::as_str);
+    let id = text("id").filter(|s| FIX_ID_RE.is_match(s))?;
+    let kind = text("kind").filter(|s| FIX_KINDS.contains(s))?;
+    let summary: String = text("summary").filter(|s| !s.trim().is_empty())?.chars().take(500).collect();
+    let mut out = serde_json::Map::new();
+    out.insert("id".into(), Value::from(id));
+    out.insert("kind".into(), Value::from(kind));
+    out.insert("summary".into(), Value::from(summary));
+    if let Some(c) = text("command").filter(|c| c.len() <= 200 && FIX_COMMAND_RE.is_match(c)) {
+        out.insert("command".into(), Value::from(c));
+    }
+    if let Some(p) = text("file")
+        .filter(|p| p.len() <= 255 && FIX_FILE_RE.is_match(p) && !p.split('/').any(|seg| seg == ".." || seg.is_empty()))
+    {
+        out.insert("file".into(), Value::from(p));
+    }
+    if let Some(u) = text("url").filter(|u| fix_url_ok(u, allowed)) {
+        out.insert("url".into(), Value::from(u));
+    }
+    if let Some(names) = f.get("names").and_then(Value::as_array) {
+        let ok: Vec<Value> = names
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|n| FIX_NAME_RE.is_match(n))
+            .take(50)
+            .map(Value::from)
+            .collect();
+        if !ok.is_empty() {
+            out.insert("names".into(), Value::Array(ok));
+        }
+    }
+    if let Some(a) = text("approvalId").filter(|a| FIX_APPROVAL_RE.is_match(a)) {
+        out.insert("approvalId".into(), Value::from(a));
+    }
+    if let Some(r) = f.get("retryAfter").and_then(Value::as_u64).filter(|r| *r <= 86_400) {
+        out.insert("retryAfter".into(), Value::from(r));
+    }
+    Some(Value::Object(out))
+}
+
+fn fix_url_ok(raw: &str, allowed: &[String]) -> bool {
+    let Ok(u) = reqwest::Url::parse(raw) else { return false };
+    let Some(host) = url_host(&u) else { return false };
+    if !u.username().is_empty() || u.password().is_some() || raw.len() > 2048 {
+        return false;
+    }
+    let scheme_ok = match u.scheme() {
+        "https" => true,
+        "http" => loopback(&host),
+        _ => false,
+    };
+    let origin = u.origin().ascii_serialization();
+    scheme_ok && allowed.contains(&origin)
+}
 
 /// The blocking HTTP client every engine call goes through.
 #[derive(Debug, Clone)]

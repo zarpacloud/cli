@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.94"
 license = "MIT"
 description = "Command-line tool for Zarpa templates and projects"
-repository = "https://github.com/OmeniusCorp/zarpa-cli"
+repository = "https://github.com/zarpacloud/cli"
 publish = false
 
 [lib]
@@ -18,16 +18,43 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+# The `=?base64?…?=` form of the MCP `Mcp-Name` header (zarpa mcp).
+base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+# Ctrl-C and SIGTERM during a chunked upload cancel it on the engine first.
+ctrlc = { version = "3.4", features = ["termination"] }
 flate2 = "1"
 # No remote `$ref` resolution: the schema is embedded and self-contained.
 jsonschema = { version = "0.63", default-features = false }
+# `zarpa login` keeps the agent token in the OS credential store: macOS
+# Keychain, Windows Credential Manager, and the Linux Secret Service over
+# pure-Rust D-Bus (zbus + RustCrypto), so the static musl build needs no C
+# library. Without a store that answers, a 0600 file is used instead.
+keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+# `zarpa import supabase` reads users and public tables through a
+# read-only database URL (TLS with rustls on ring, so the static build
+# needs no OpenSSL).
+postgres = "=0.19.14"
 rand = "0.9"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+# `zarpa import pocketbase --sqlite pb_data/data.db` reads the users'
+# bcrypt hashes from PocketBase's own SQLite file, opened read-only. Bundled
+# SQLite: built with the C compiler `ring` already needs, no system library.
+rusqlite = { version = "=0.37.0", features = ["bundled"] }
+# Hidden prompt for secret values (`zarpa env set`) on every platform:
+# the terminal's echo is off while the person types. Apache-2.0.
+rpassword = "=7.4.0"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Config fixes record the hash of each file they read, so a file changed
+# between the plan and the write is never overwritten.
+sha2 = "0.10"
 tar = "0.4"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+webpki-roots = "1"
+tokio-postgres-rustls = { version = "=0.14.0", default-features = false, features = ["ring", "webpki-roots"] }
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 url = "2"
@@ -38,3 +65,7 @@ libc = "0.2"
 
 [dev-dependencies]
 httpmock = "0.8"
+
+[profile.release]
+# Release archives and npm packages ship the binary without symbols.
+strip = true

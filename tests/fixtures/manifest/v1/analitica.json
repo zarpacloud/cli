@@ -1,0 +1,400 @@
+{
+  "$schema": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
+  "schemaVersion": 1,
+  "id": "analitica",
+  "name": {
+    "es": "Analítica",
+    "en": "Analytics",
+    "pt": "Analítica",
+    "zh": "网站分析",
+    "ja": "アナリティクス"
+  },
+  "description": {
+    "es": "Analítica web respetuosa con la privacidad basada en Umami (MIT): visitas, visitantes, rebote, tiempo, páginas, referentes, navegadores, sistemas, dispositivos e idiomas por sitio. El script de seguimiento envía cada evento a una función de Zarpa que escribe contadores por hora y por día; no se guardan IP ni eventos sueltos.",
+    "en": "Privacy-friendly web analytics based on Umami (MIT): views, visitors, bounce rate, time on site, pages, referrers, browsers, OS, devices and languages per site. The tracking script sends each event to a Zarpa function that writes hourly and daily counters; no IPs or raw events are stored.",
+    "pt": "Analítica web que respeita a privacidade baseada no Umami (MIT): visualizações, visitantes, rejeição, tempo, páginas, referências, navegadores, sistemas, dispositivos e idiomas por site. O script envia cada evento a uma função do Zarpa que grava contadores por hora e por dia; nenhum IP ou evento bruto é guardado.",
+    "zh": "基于 Umami（MIT）的注重隐私的网站分析：按站点统计浏览量、访客、跳出率、停留时间、页面、来源、浏览器、系统、设备和语言。跟踪脚本把每个事件发送到 Zarpa 函数，由它写入按小时和按天的计数器；不保存 IP 或原始事件。",
+    "ja": "Umami（MIT）をベースにしたプライバシーに配慮したウェブ解析。サイトごとの閲覧数、訪問者、直帰率、滞在時間、ページ、参照元、ブラウザー、OS、デバイス、言語。トラッキングスクリプトは各イベントを Zarpa の関数に送り、関数が時間別・日別のカウンターを書き込みます。IP や生のイベントは保存しません。"
+  },
+  "category": "web",
+  "accent": "#2C5BD8",
+  "requires": [
+    "db",
+    "auth",
+    "functions",
+    "cron",
+    "sites"
+  ],
+  "database": {
+    "id": "main",
+    "name": "Main"
+  },
+  "collections": [
+    {
+      "id": "websites",
+      "name": "Websites (each readable by its owner; written by the sites function)",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "name",
+          "type": "string",
+          "required": true,
+          "size": 100
+        },
+        {
+          "key": "domain",
+          "type": "string",
+          "required": true,
+          "size": 253
+        },
+        {
+          "key": "ownerId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_ownerId",
+          "type": "key",
+          "attributes": [
+            "ownerId"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stats_hourly",
+      "name": "Totals per website and hour (readable by the website's owner)",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "websiteId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "hour",
+          "type": "string",
+          "required": true,
+          "size": 13
+        },
+        {
+          "key": "pageviews",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "visitors",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "visits",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "bounces",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "totaltime",
+          "type": "integer",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_websiteId_hour",
+          "type": "key",
+          "attributes": [
+            "websiteId",
+            "hour"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stats_daily",
+      "name": "Totals per website and day (readable by the website's owner)",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "websiteId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "day",
+          "type": "string",
+          "required": true,
+          "size": 10
+        },
+        {
+          "key": "pageviews",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "visitors",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "visits",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "bounces",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "totaltime",
+          "type": "integer",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_websiteId_day",
+          "type": "key",
+          "attributes": [
+            "websiteId",
+            "day"
+          ],
+          "orders": [
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "metrics_daily",
+      "name": "Views and visitors per value, website and day (readable by the website's owner)",
+      "public": false,
+      "documentSecurity": true,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "websiteId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "day",
+          "type": "string",
+          "required": true,
+          "size": 10
+        },
+        {
+          "key": "type",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "value",
+          "type": "string",
+          "required": true,
+          "size": 500
+        },
+        {
+          "key": "views",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "visitors",
+          "type": "integer",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_websiteId_type_day",
+          "type": "key",
+          "attributes": [
+            "websiteId",
+            "type",
+            "day"
+          ],
+          "orders": [
+            "ASC",
+            "ASC",
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "seen",
+      "name": "Event, visitor and visit records for counting once (server only, two days)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "websiteId",
+          "type": "string",
+          "required": true,
+          "size": 36
+        },
+        {
+          "key": "kind",
+          "type": "string",
+          "required": true,
+          "size": 8
+        },
+        {
+          "key": "day",
+          "type": "string",
+          "required": true,
+          "size": 10
+        },
+        {
+          "key": "views",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "lastAt",
+          "type": "string",
+          "required": false,
+          "size": 30
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_day",
+          "type": "key",
+          "attributes": [
+            "day"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "limits",
+      "name": "Rate-limit and cardinality counters, job claims (server only)",
+      "public": false,
+      "documentSecurity": false,
+      "permissions": [],
+      "attributes": [
+        {
+          "key": "scope",
+          "type": "string",
+          "required": true,
+          "size": 80
+        },
+        {
+          "key": "bucket",
+          "type": "string",
+          "required": true,
+          "size": 16
+        },
+        {
+          "key": "count",
+          "type": "integer",
+          "required": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "by_bucket",
+          "type": "key",
+          "attributes": [
+            "bucket"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "id": "collect",
+      "name": "Collect",
+      "path": "functions/collect",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": [
+        "any"
+      ],
+      "public": true,
+      "timeout": 15
+    },
+    {
+      "id": "sites",
+      "name": "Sites",
+      "path": "functions/sites",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": [
+        "users"
+      ],
+      "timeout": 30
+    },
+    {
+      "id": "analytics-maintenance",
+      "name": "Analytics maintenance",
+      "path": "functions/analytics-maintenance",
+      "runtime": "node-22",
+      "entrypoint": "index.js",
+      "execute": [],
+      "schedule": "23 * * * *",
+      "timeout": 60
+    }
+  ],
+  "site": {
+    "id": "analitica",
+    "name": "Analítica",
+    "framework": "nextjs",
+    "adapter": "ssr"
+  },
+  "seed": {
+    "users": [
+      {
+        "id": "demo",
+        "name": "Demo",
+        "email": "demo@example.com"
+      },
+      {
+        "id": "ana",
+        "name": "Ana Torres",
+        "email": "ana@example.com"
+      }
+    ],
+    "documentsDir": "seed"
+  },
+  "app": {
+    "framework": "nextjs",
+    "port": 3002
+  }
+}

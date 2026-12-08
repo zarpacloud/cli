@@ -1,0 +1,272 @@
+{
+  "methods": {
+    "account.createEmailToken": "none",
+    "account.createMagicURLToken": "none",
+    "account.createMfaAuthenticator": "none",
+    "account.createMfaChallenge": "none",
+    "account.createPhoneToken": "none",
+    "account.createPhoneVerification": "none",
+    "account.createPushTarget": "none",
+    "account.delete": "none",
+    "account.updateMfa": "none",
+    "account.updatePhone": "none",
+    "account.updateSession": "none",
+    "databases.createDocuments": "none",
+    "databases.createRelationshipAttribute": "none",
+    "databases.deleteDocuments": "none",
+    "databases.updateDocuments": "none",
+    "databases.upsertDocuments": "none",
+    "functions.createDuplicateDeployment": "none",
+    "functions.createVcsDeployment": "none",
+    "functions.listTemplates": "none",
+    "messaging.createPush": "none",
+    "messaging.createSms": "none",
+    "messaging.createSubscriber": "none",
+    "messaging.createTopic": "none",
+    "messaging.updateEmail": "none",
+    "sites.createVcsDeployment": "none",
+    "sites.listTemplates": "none",
+    "tablesDB.createRows": "none",
+    "tablesDB.deleteRows": "none",
+    "tablesDB.updateRows": "none",
+    "tablesDB.upsertRows": "none",
+    "teams.listLogs": "none",
+    "users.createJWT": "none",
+    "users.createMfaRecoveryCodes": "none",
+    "users.createSession": "none",
+    "users.createToken": "none",
+    "users.listIdentities": "none"
+  },
+  "routes501": [
+    {
+      "method": "DELETE",
+      "path": "/v1/account"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/account/sessions/{sessionId}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/account/{*rest}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/databases/{databaseId}/collections/{collectionId}/attributes/{kind}/{key}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/databases/{databaseId}/collections/{collectionId}/documents"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/databases/{databaseId}/collections/{collectionId}/documents"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/databases/{databaseId}/collections/{collectionId}/documents"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/templates"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/templates/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/usage"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/{functionId}/deployments/duplicate"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/{functionId}/deployments/template"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/{functionId}/deployments/vcs"
+    },
+    {
+      "method": "*",
+      "path": "/v1/functions/{functionId}/{*rest}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/messaging/messages/email/{messageId}"
+    },
+    {
+      "method": "other",
+      "path": "/v1/messaging/messages/email/{messageId}"
+    },
+    {
+      "method": "other",
+      "path": "/v1/messaging/messages/{messageId}"
+    },
+    {
+      "method": "other",
+      "path": "/v1/messaging/providers/{providerId}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/messaging/providers/{providerId}/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/messaging/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/templates"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/templates/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/usage"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/{siteId}/deployments/template"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/{siteId}/deployments/vcs"
+    },
+    {
+      "method": "*",
+      "path": "/v1/sites/{siteId}/{*rest}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/columns/{kind}/{key}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/rows"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/rows"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/rows"
+    },
+    {
+      "method": "*",
+      "path": "/v1/teams/{teamId}/{*rest}"
+    },
+    {
+      "method": "*",
+      "path": "/v1/users/identities"
+    },
+    {
+      "method": "*",
+      "path": "/v1/users/identities/{identityId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/users/{userId}/sessions"
+    },
+    {
+      "method": "*",
+      "path": "/v1/users/{userId}/{*rest}"
+    }
+  ],
+  "sdkTested": {
+    "appwrite": [
+      "29.3.1",
+      "24.2.0 (realtime only)"
+    ],
+    "node-appwrite": [
+      "32.1.0",
+      "23.1.0"
+    ]
+  },
+  "sdks": {
+    "appwrite": ">=29.3.1 <30",
+    "node-appwrite": ">=32.1.0 <33 || >=23.1.0 <24"
+  },
+  "services": [
+    {
+      "name": "databases",
+      "notes": "Collections, attributes (string, integer, float, boolean, datetime, email, url, ip, enum), indexes, documents, queries and transactions. Not served: bulk writes, attribute updates, relationship, spatial and encrypted attributes.",
+      "status": "partial"
+    },
+    {
+      "name": "tablesDB",
+      "notes": "Tables, columns, indexes, rows and transactions, with the same limits as databases.",
+      "status": "partial"
+    },
+    {
+      "name": "account",
+      "notes": "Email and password, anonymous sessions, JWTs, verification, recovery, preferences and OAuth2 with Google, GitHub and Microsoft. Not served: magic URL, email or phone OTP, MFA, passkeys, phone, session updates, account deletion.",
+      "status": "partial"
+    },
+    {
+      "name": "users",
+      "notes": "Users, labels, status, passwords, preferences, sessions and imports with password hashes. Not served: identities, targets, MFA, tokens, JWTs, creating sessions.",
+      "status": "partial"
+    },
+    {
+      "name": "teams",
+      "notes": "Teams, memberships, roles and preferences. Not served: team logs.",
+      "status": "partial"
+    },
+    {
+      "name": "storage",
+      "notes": "Buckets, files, downloads, previews and file tokens.",
+      "status": "full"
+    },
+    {
+      "name": "functions",
+      "notes": "Functions on node-22 and bun-1.3, deployments, variables, executions, schedules and events. Not served: templates, usage, deployment duplicates and Git deployments.",
+      "status": "partial"
+    },
+    {
+      "name": "sites",
+      "notes": "Static sites and apps with a server, deployments, variables, logs, rollback and custom domains (/v1/sites/{siteId}/domains, not Appwrite proxy rules). Not served: templates, Git deployments and usage.",
+      "status": "partial"
+    },
+    {
+      "name": "messaging",
+      "notes": "Email through the project's own provider (SMTP, Resend). Not served: SMS, push, topics, subscribers and targets.",
+      "status": "partial"
+    },
+    {
+      "name": "realtime",
+      "notes": "Document and row events only: the channels documents, rows, databases.<db>.collections.<c>.documents[.<id>], databases.<db>.tables.<t>.rows[.<id>] and tablesdb.<db>.tables.<t>.rows[.<id>], each also with .create, .update or .delete. Zarpa rooms add presence and shared state. Not served: events on files, buckets, account, teams, memberships, functions, executions or videos (those channels are accepted but never receive an event; file and video changes reach functions as function events).",
+      "status": "partial"
+    },
+    {
+      "name": "videos",
+      "notes": "Videos made from Storage files: videos, profiles and codecs, renditions (H.264 packaged as HLS, DASH or CMAF), WebVTT captions, timeline sheets and thumbnails, HLS and DASH playback with playback grants, a hosted player on its own domain where the server configures one (embeddable, with an inspector; private videos play with the viewer's JWT, except on browsers that only play HLS natively), and file and video events for functions. Off until the project's plan includes videos (the videos capability is not announced yet). Not served: codecs other than H.264 and realtime video channels.",
+      "status": "partial"
+    },
+    {
+      "name": "avatars",
+      "notes": "Not served.",
+      "status": "none",
+      "zarpa": "Generate images in your app or a function."
+    },
+    {
+      "name": "locale",
+      "notes": "Not served.",
+      "status": "none",
+      "zarpa": "Read the locale from the browser or the request headers."
+    },
+    {
+      "name": "graphql",
+      "notes": "Not served.",
+      "status": "none",
+      "zarpa": "Use the REST API through the SDKs."
+    }
+  ],
+  "version": 1
+}

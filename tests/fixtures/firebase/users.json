@@ -1,0 +1,9 @@
+{"users": [
+  {"localId": "Zx8fKq2LmN3pQ4rS5tU6vW7xY8z1", "email": "ana@example.com", "emailVerified": true,
+   "passwordHash": "lSrfV15cpx95/sZS2W9c9Kp6i/LVgQNDNC/qzrCnh1SAyZvqmZqAjTdn3aoItz+VHjoZilo78198JAdRuid5lQ==",
+   "salt": "42xEC+ixf3L2lw==", "displayName": "Ana", "createdAt": "1700000000000", "disabled": false},
+  {"localId": "Ab1cDe2fGh3iJk4lMn5oPq6rSt7u", "email": "bo@example.com", "emailVerified": false,
+   "passwordHash": "UxpvAs9qPKYRIdNJ8bAm1L8shUq8cNYU1ExZ4K0uwoNajbeYEJPj9V0qUrDBXrGtX3kn+RsWwFsjp0RrxV3ahQ==",
+   "salt": "hDO6UlzTL/l1LQ==", "createdAt": "1700000001000", "disabled": true},
+  {"localId": "Ph0neOnlyUser00000000000000a", "phoneNumber": "+15550002222", "createdAt": "1700000002000"}
+]}

@@ -1,0 +1,11 @@
+{
+  "name": "app",
+  "private": true,
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@sveltejs/kit": "2.8.0",
+    "@sveltejs/adapter-auto": "3.3.0"
+  }
+}

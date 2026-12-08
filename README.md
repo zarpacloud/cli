@@ -6,8 +6,30 @@ for common security mistakes.
 
 ## Install
 
-Build it from this repository (it is not published to a package registry
-yet):
+Once the first release is published:
+
+```sh
+npx zarpa --help            # npm: the binary for linux x64/arm64, macOS x64/arm64 or windows x64
+npm install -g zarpa        # or keep it installed
+```
+
+The npm package `zarpa` is a small launcher. Its optional dependencies
+are one package per platform (`@zarpa/cli-<os>-<cpu>`), and npm installs
+only the one that matches the machine. The binary ships inside that
+package: nothing runs at install time and nothing is downloaded when the
+command runs. Node 18 or later.
+
+Without npm, download the archive for your platform from the GitHub
+release and check it before use, with the public key kept in this
+repository (`minisign.pub`) and on the Zarpa website, never one taken from
+the release itself:
+
+```sh
+minisign -Vm SHA256SUMS -p minisign.pub
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+Then put `zarpa` on your `PATH`. You can also build from this repository:
 
 ```sh
 cargo install --path .
@@ -15,9 +37,57 @@ cargo install --path .
 
 ## Authentication
 
-The CLI reads the agent token from the `ZARPA_TOKEN` environment variable.
-There is no token flag. Create a token in the Zarpa console. It acts with at
-most the role of the member who made it.
+Log in once from a browser:
+
+```sh
+zarpa login
+```
+
+The CLI prints an address and a code (and opens the browser; `--no-browser`
+only prints them). Check that the console shows the same code as your
+terminal, then approve. Approve only a login you started yourself. On the
+approval page you can lower the scopes, pick the projects and shorten the
+lifetime; nothing can be raised above what the CLI asked for, and a token
+never holds `destructive`. Flags: `--scopes read,write,doctor,deploy`
+(default all four), `--project <id>` (repeat for more; default: the project this folder is
+linked to, else you pick the projects when approving; only you can choose
+"All projects" there), `--days N` (1-90,
+default 30), `--endpoint <url>`, and `--json`, which prints
+`{"verificationUri", "userCode", "expiresIn"}` first, so an agent can relay
+it, and the result last.
+
+The agent token you get is saved in the OS credential store (macOS Keychain,
+Windows Credential Manager, the Linux Secret Service). Where none answers
+(headless Linux, WSL, containers) it goes to
+`~/.config/zarpa/credentials.json`, mode 0600 in a 0700 folder; zarpa refuses
+that file when it is a link, another user's or readable by others.
+`ZARPA_CREDENTIALS_STORE=keychain|file` forces one. The token is never
+printed, never written to a project folder and never part of `--json`
+output. The login's details (organization, token id, scopes, projects,
+expiry) go to `~/.config/zarpa/config.json` for `whoami` and expiry warnings.
+
+```sh
+zarpa whoami [--offline] [--json]   # which token, organization, scopes, projects, expiry
+zarpa logout [--local]              # revoke the token (and the keys it minted) on the engine, then forget it
+```
+
+Logging in makes that engine the trusted one (see below) and revokes your
+previous login there: one token per engine. A saved login is only ever sent
+to the engine it was made for. Fewer than 7 days left prints one warning;
+after it expires, run `zarpa login` again. `zarpa mcp` uses the same login,
+so agent configurations carry no token:
+`claude mcp add zarpa -- npx -y zarpa mcp`.
+
+Besides the engine's tools, `zarpa mcp` adds four that read the disk, only
+below the folder it started in: `deploy_dir` (deploy a function folder,
+scanned for keys first), `doctor_local` (that key scan), `link_dir` (the
+`zarpa link` plan; with `apply` and `project` it links, using the login the
+server already has and never opening a browser) and `compat_scan` (the
+`zarpa doctor --compat` report as compact JSON).
+
+CI and scripts set `ZARPA_TOKEN` to an agent token made in the console
+instead; it is used before a saved login. There is no token flag. A token
+acts with at most the role of the member who approved it.
 
 ```sh
 export ZARPA_TOKEN=zat_...
@@ -30,7 +100,7 @@ The token goes to the first of these that is set:
 1. `--endpoint <url>`
 2. `ZARPA_ENDPOINT`
 3. `{"endpoint": "<url>"}` in `$XDG_CONFIG_HOME/zarpa/config.json` (default
-   `~/.config/zarpa/config.json`)
+   `~/.config/zarpa/config.json`), which `zarpa login` writes
 4. `https://api.zarpa.run`
 
 A project folder never chooses the engine. When `.zarpa/project.json` names
@@ -42,12 +112,47 @@ for `localhost`, `127.0.0.0/8` and `::1`.
 ## Commands
 
 ```sh
-zarpa validate [PATH]             # check a zarpa.json manifest (default ./zarpa.json)
+zarpa login | logout | whoami     # see Authentication
+zarpa env set NAME [--site <id> | --function <id>]   # value typed hidden or piped; never an argument
+zarpa env list | pull | unset NAME                  # names only; pull writes public values to .env.local
+zarpa link [DIR] [--project <id> | --new <name>] [--root apps/web] [--yes] [--dry-run --json]
+zarpa validate [PATH] [--template] # check a zarpa.json manifest (default ./zarpa.json); --template needs the template fields
 zarpa templates [--json]          # list the available templates
 zarpa init --template <id>        # a new app folder and project from a template
 zarpa init --resume               # finish an init that stopped (run inside its folder)
 zarpa deploy --schema             # apply zarpa.json's schema to the project, then run the doctor
-zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle
+zarpa deploy --functions          # create/update zarpa.json's functions, upload their code, wait for the build
+zarpa deploy --site               # publish zarpa.json's site, static or with a server (built by the engine)
+zarpa deploy --site --prebuilt dist [--preview]   # upload a finished static build; --preview keeps the live one
+zarpa site list | rollback [--to <id>] | open [--deployment <id>] [--no-browser]
+zarpa domains list [--site <id>] [--status s] [--search text] [--wildcard] [--json]  # your own domains, their status and what is missing; see Custom domains
+zarpa domains add <domain>… [--file <path>] [--site <id>]  # connect app.mitienda.com, mitienda.com or *.tiendas.com; prints the DNS records to create
+zarpa domains verify <domain>               # check the DNS now; exit 1 until the domain is verified
+zarpa domains remove <domain> [--yes]       # a live domain asks first
+zarpa domains events [--after <id>] [--json]  # what happened to the domains: connected, verified, failing, failed, removed
+zarpa github connect [--repo owner/name] [--branch B] [--root DIR] [--no-previews] [--silent]   # see Deploying from GitHub
+zarpa github status | disconnect [--site <id> | --function <id>] [--json]   # the link and the last 5 deployments
+zarpa github deploy [--branch B] [--no-wait]  # deploy the tip of the branch now and wait for the address
+zarpa doctor [--json]             # engine findings plus keys found in the repo or the bundle, and the local build's traffic findings
+zarpa usage [--org <id> | --project <id>] [--json]   # this month's usage against the plan limits and the renewal date
+zarpa doctor --compat [--json]    # Appwrite, Supabase and Firebase use, file by file, and a migration plan
+zarpa import appwrite --endpoint <url> --project <id> [--only schema,users,teams,data,files,code] [--dry-run] [--yes] [--resume]
+                                  # key from APPWRITE_API_KEY, a hidden prompt or stdin; users keep their password hashes
+zarpa import supabase [--only users,tables] [--ca supabase-ca.pem] [--dry-run] [--yes]   # URL from SUPABASE_DB_URL, read-only
+zarpa import firebase --users users.json [--rules firestore.rules] [--dry-run] [--yes]  # signer key from FIREBASE_HASH_KEY
+zarpa site download [--deployment <id>] [--out <dir>] [--archive]   # a deployment's code into a new folder
+zarpa fn download <id> [--deployment <id>] [--out <dir>] [--archive]
+zarpa schema diff [--json]        # missing, changed and extra schema items; exit 1 when they differ
+zarpa schema prune [--yes]        # remove what zarpa.json lacks (with an agent token: one approval each)
+zarpa db snapshots [--json]       # the nightly snapshots and the one taken before each approved destructive change
+zarpa db restore --snapshot <id> [--yes]   # type the project id to confirm; restoring to a moment is not available
+zarpa db restore status [<id>] | undo <id> | cancel <id>   # pause, report; undo within 7 days; cancel one still queued
+zarpa videos list | get <id> | renditions <id> [--add 480p]   # see Videos
+zarpa videos create <bucket>/<file> [--profiles 360p,720p] [--output cmaf]
+zarpa videos captions add <id> <file.vtt|.srt> --lang spa [--default]
+zarpa videos player <id> [--jwt] [--start 1m30s] [--autoplay] [--muted]
+zarpa videos delete <id> [--yes]
+zarpa agents install [--claude] [--codex] [--cursor] [--all] [--dir .]   # see Agents
 ```
 
 Run `zarpa <command> --help` for every flag.
@@ -59,10 +164,24 @@ Run `zarpa <command> --help` for every flag.
 2. Copies the files.
 3. Creates the project.
 4. Registers `localhost` as a web platform.
-5. Applies the schema.
-6. Loads the demo data.
+5. Applies the schema, then the room rules and platforms the template
+   declares (the same additive step as `zarpa deploy --schema`).
+6. Loads the demo data: seed users, then seed teams and their memberships,
+   then documents. In documents, `@now[±<n>(d|h|m)]` and
+   `@today[±<n>d][@HH:MM]` (UTC day grid) become dates at load time, and
+   `$createdAt`/`$updatedAt` are kept as given. Any string that starts with
+   `@today` must be a valid token, so literal text such as "@today's menu"
+   cannot be seeded. A seed user that already existed, and that this folder
+   did not create, is not added to its seed teams and does not get its seed
+   `labels` (a warning says so). Seed users may declare `labels` (at most
+   20, each 1-36 letters or digits, e.g. `admin`), set with the project
+   key; users can never set their own labels. They are set when the user is
+   created, and again on `--resume` only if the seed's labels changed since
+   zarpa last set them (recorded in `.zarpa/credentials.json`), so labels
+   you removed in the console are not put back.
 7. Mints the app's server key.
-8. Writes `.env.local`.
+8. Writes `.env.local`. When it writes the server key, a `ZARPA_API_KEY`
+   line (the key's old name) is replaced by `SERVER_API_KEY`, with a note.
 9. Runs `npm install`, with every `ZARPA_*` variable removed from its
    environment.
 10. Runs the doctor.
@@ -72,6 +191,79 @@ If a step fails after the project exists, `init` prints the
 and never creates a second project. `deploy --schema` is additive only: it
 never deletes or alters existing attributes or indexes, and it never loads
 demo data.
+
+### Linking any app folder
+
+`zarpa link` makes a folder you already have a Zarpa project folder. It
+reads the folder (never runs it) to find the framework, whether the app is
+static or has a server, the install, build and start commands, and the
+variables the code reads. Config changes the app needs (for example
+`output: 'standalone'` in `next.config.*`, the Node adapter of SvelteKit or
+Astro, listening on `PORT`) are shown as a diff and written only when you
+answer `y` or pass `--yes`, never to files with uncommitted git changes
+unless you pass `--allow-dirty`. `--dry-run --json` prints the plan and
+writes nothing.
+
+It then picks the project (`--project`, `--new <name>`, or the one your
+login reaches; without a login it starts one for this folder), writes
+`zarpa.json` (schema version 2; an existing file only gets a missing
+`site` or `variables`), `.zarpa/project.json` and `.gitignore` lines for
+`.zarpa/` and `.env` files, and adds `localhost` as a web platform. When
+the folder has no git repository it creates one and commits everything with
+your own `git config user.name`/`user.email`; without an identity the
+repository is created with nothing committed. `zarpa init` does the same
+for a new template folder.
+
+### Variables, rooms and platforms (schema version 2)
+
+`zarpa.json` version 2 declares the site's and functions' `variables`
+(names, never values, except a public `default`), function `scopes`, room
+rules (`rooms`) and `platforms`. `zarpa deploy --site`/`--functions` checks
+every declared variable before uploading anything: `generate` values are
+created once and never rotated, `from` values are filled in by zarpa
+(endpoint, project id, site URL, the publishable key, a server key minted
+for the app), `sameAs` variables share one value, and a required variable
+without a value stops the deploy with the `zarpa env set` command to run.
+Secret values are typed by a person (`zarpa env set NAME` prompts with the
+typing hidden, or reads a pipe) and never printed, listed or written to a
+file. `zarpa deploy --schema` also applies the room rules (created or
+brought in line, never deleted) and the platforms; a new web platform
+added with an agent token waits for an owner's or admin's approval. (Custom
+domains, `zarpa domains`, need an approval only to remove a verified
+one.) A function
+asking for a sensitive scope (for example `users.read`) also waits for
+approval: the deploy says so and goes on with the next one. A folder that
+was never linked stops with `Fix: zarpa link` (or runs it, in a terminal).
+
+Variable names follow the engine's rule, checked by `zarpa validate` (and
+`zarpa env set`) before anything is deployed: 1 to 255 letters, digits and
+`_`, not starting with a digit, and none of the names the platform reserves,
+in any case: the prefixes `APPWRITE_`, `ZARPA_` and `OPEN_RUNTIMES_`, and
+`NODE_OPTIONS`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY` and
+`NODE_USE_ENV_PROXY`. Name the app's server key `SERVER_API_KEY` (with
+`"from": "serverKey"`), not `ZARPA_API_KEY`. One exception: a site may set
+`NODE_OPTIONS` (exactly that name, `"secret": false`) to give its builds more
+Node heap, and only to `--max-old-space-size=<MB>` with MB from 256 to 4096;
+functions keep it reserved.
+
+The optional `traffic` block sets who may load the project's public files and
+videos (`publicReferrers`: `any` or `platforms`, `allowedOrigins`,
+`allowEmptyReferer`) and how much one address may download a day
+(`clientShare`: 0.5 to 10 percent of the plan's monthly traffic, or `off`).
+`zarpa validate` checks it now. `zarpa deploy` does not apply it: nothing is protected by
+this block until the console's traffic settings apply it, once they are available.
+
+### Usage and limits
+
+Monthly limits (traffic, requests, active users, storage, function
+executions, realtime messages) belong to the organization. `zarpa usage`
+shows this month's use of each, the renewal date (the 1st, 00:00 UTC) and,
+for a resource that stopped, what to do (with its fix id). Commands that talk
+to the engine print one line when something is at 80 % or more, at most once
+every 10 minutes and only from a cached check (silent when the engine cannot
+be reached); `ZARPA_NO_USAGE_WARNING=1` turns it off. `zarpa deploy --site`
+prints what the site's files weigh (in all and gzipped), the five largest,
+and images over 500 KB, video files and source maps to fix.
 
 ### Which project a folder acts on
 
@@ -101,7 +293,7 @@ folder you created yourself.
 ## Files in a project folder
 
 - `.env.local` (mode 0600) holds the endpoint, project and database ids,
-  the server key (`ZARPA_API_KEY`) and the demo login. Next.js reads it.
+  the server key (`SERVER_API_KEY`) and the demo login. Next.js reads it.
 - `.zarpa/project.json` holds the engine, project and organization the folder
   belongs to.
 - `.zarpa/credentials.json` (mode 0600) holds the generated demo passwords
@@ -110,31 +302,344 @@ folder you created yourself.
 `init` adds `.env*.local` and `.zarpa/` to the project's `.gitignore`. Never
 commit either of them.
 
+## Deploying code (functions and sites)
+
+`deploy --functions` and `deploy --site` need an agent token with the
+`deploy` scope, for a member who is a developer or above. Without it the
+command stops before writing anything and says so (exit 2).
+
+`deploy --functions` handles each entry of `functions` in `zarpa.json`:
+
+1. checks the runtime against the ones the engine serves (`node-22`,
+   `bun-1.3`); an unknown one is exit 2 with the list;
+2. creates the function, or updates it when `name`, `runtime`, `execute`,
+   `events`, `schedule`, `timeout`, `entrypoint` or `commands` differ. The
+   settings `zarpa.json` does not manage (enabled, logging, scopes,
+   retention) are kept;
+3. packs its `path` folder and uploads it in 5 MiB chunks;
+4. waits for the build, prints the log tail if it fails (exit 1), and makes
+   the build the active deployment;
+5. prints the function's URL.
+
+`deploy --site` publishes the `site` entry of `zarpa.json`:
+
+```json
+"site": { "id": "web", "name": "Web", "framework": "vite" }
+```
+
+Optional fields are `installCommand`, `buildCommand`, `outputDirectory` and
+`fallbackFile`. Any field you leave out takes the framework's default, and
+`""` means none. Without `--prebuilt`, the project folder is uploaded as the
+source and the engine builds it. A framework with nothing to build (`other`)
+needs `--prebuilt <folder>`, so that a project folder is never published
+as it is. `--prebuilt` uploads a finished build. It must be inside the
+project folder, and it is published as soon as the upload completes.
+`--preview` builds the deployment without activating it. The command
+prints the site's default address and the deployment's own preview address.
+`zarpa site list` shows the deployments, `zarpa site rollback` activates
+the previous ready one (only a pointer moves), and `zarpa site open` prints
+the address and opens it.
+
+A site can also be an app with a server: set `"adapter": "ssr"` with the
+framework `nextjs` (Next.js `output: 'standalone'`), `sveltekit`
+(`@sveltejs/adapter-node`) or `node` (any server listening on `$PORT`):
+
+```json
+"site": { "id": "web", "name": "Web", "framework": "nextjs", "adapter": "ssr" }
+```
+
+`adapter` defaults to `static`. `node` exists only with `ssr` and needs a
+`startCommand` (for example `"node server.js"`). The defaults are:
+
+| Framework | `startCommand` | `outputDirectory` (the server bundle) |
+|---|---|---|
+| `nextjs` | `node server.js` | `./.next/standalone` |
+| `sveltekit` | `node build/index.js` | `./` |
+| `node` | required | `./` |
+
+Install and build commands default to `npm install` and the framework's
+build (`node` builds nothing). A `startCommand` with the `static` adapter
+is refused, and so is `ssr` with a static-only framework. The engine must
+have the `site-apps` capability, and the project's plan must include
+functions, because the app runs like a function. An app with a server is
+always built by the engine, so `--prebuilt` is refused for it. Its output
+folder is the server bundle, which is never served as files; only the
+framework's static folders are public (`.next/static` and `public` for
+Next.js, `build/client` for SvelteKit). The output can therefore be the
+project folder (`./`), and the upload rules below still leave out
+`.zarpa/`, `.env*` and the other secret files.
+
+A `node` app chooses its own static folders with `staticDirectories`. Each
+is a folder of the bundle, and its files are served at the site's root
+without reaching the app. Up to 8 plain relative paths are allowed, for
+example `["public"]`. The bundle root, `..`, `node_modules` and a folder
+inside another are refused, as is the field on any other framework. When
+you leave it out, a new app gets `["public"]` and an update keeps the
+current list. Every file under those folders is public, and the app's
+middleware (auth, headers) never sees those requests. To route everything
+through the app, set `"staticDirectories": []`.
+
+Against a dev engine on its own port (for example `http://localhost:8796`),
+the printed site and function addresses carry that port.
+
+What is uploaded is read once. The key scan reads those same bytes, and the
+archive is built from them. Upload rules:
+
+- some files are never uploaded, at any depth (names compared without
+  case): `.git` and `node_modules`, and secret files (`.zarpa/`, `.env*`,
+  `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `*.pem`, `*.key`,
+  `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `.aws/`, `.ssh/`,
+  `.docker/config.json`). The output lists the secret files it left out;
+- a `--prebuilt` folder that is the project folder, or that holds
+  `zarpa.json` or `.zarpa/`, is refused. So is an `outputDirectory` of
+  `./` for a build. Point either one at the build output, e.g. `dist/`;
+- a symbolic link stops the upload, and so does a function `path` or
+  `--prebuilt` folder that leads outside the project;
+- a secret in any file to upload blocks the upload (exit 1). The error
+  names the file, line and kind, never the value. Secrets are Zarpa keys,
+  agent tokens, npm tokens (`npm_`), GitHub tokens (`ghp_`, `github_pat_`),
+  AWS access keys (`AKIA`) and private key headers. The engine scans the
+  published files again;
+- an upload sent in chunks that stops halfway is deleted on the engine
+  (best effort). This happens when a chunk fails, on Ctrl-C and on SIGTERM.
+  Without it, the engine would keep the upload's slot for 24 hours.
+
+## Deploying from GitHub
+
+Link a site (or a function) to a GitHub repository and every push to its
+production branch is built and published by Zarpa, with a preview for each
+pull request, the result shown on the commit in GitHub, and the preview
+removed when the pull request closes.
+
+Connecting the GitHub account is done once per organization by an owner or
+admin in the console (organization settings): it installs the Zarpa app on
+the GitHub account or organization that owns the repositories. After that:
+
+```sh
+zarpa github connect            # inside the repository: origin remote, the repository's default branch, current folder
+zarpa github connect --repo acme/web --branch main --root apps/web
+zarpa github status             # repository, branch, folder and the last 5 deployments
+zarpa github deploy             # deploy the tip again later (connect already queued the first); --branch, --no-wait
+zarpa github disconnect         # what is published stays online
+```
+
+- `connect` takes its defaults from git: the `origin` remote on GitHub (SSH
+  or HTTPS), the repository's default branch (another branch checked out
+  only gets a note: `--branch` chooses the production branch) and
+  the folder you run it in, inside the repository, plus `site.root` of
+  `zarpa.json`. The remote's address is never printed: it may hold a
+  token. `--no-previews` turns pull request previews off; `--silent`
+  leaves no comment on pull requests (the commit status still shows).
+- When no GitHub account connected to the organization can see the
+  repository, `connect` exits 2 with the fix `github_app_not_installed` and
+  the console page where an owner or admin installs the app.
+- Linking publishes the branch at once: the first deployment is queued
+  when the link is made (`zarpa github status` follows it), so there is no
+  need to run `deploy` after `connect`.
+- With an agent token, linking a repository waits for an owner or admin to
+  approve it in the console, and the branch is published as soon as it is
+  approved: `connect` prints the approval id and exits 0. The approval
+  applies only when the token belongs to an owner or admin (a developer's
+  ends as failed). Deploying and disconnecting are direct. Every write needs the `deploy`
+  scope.
+- `deploy` exits 0 once published, printing the address and the preview;
+  1 when the deployment fails, with the engine's fix and the last lines of
+  the build log. Pull requests from forks are never built.
+- The target is the site of `zarpa.json`, or `--site <id>` / `--function
+  <id>`. An engine that does not deploy from GitHub exits 3. Messages follow
+  `LANG` (Spanish or English), and so does what Zarpa writes on GitHub for
+  a link made from the CLI.
+
+## Videos
+
+`zarpa videos create media/intro-mp4 --profiles 360p,720p` makes a video
+from a file already in the `media` bucket and queues one rendition per
+profile; the engine encodes them in the background.
+`zarpa videos renditions <id>` prints one line per rendition
+(`720p cmaf ready 4.2MB`, `1080p cmaf processing 37%`); `--add 1080p`
+queues more first. The output is `cmaf` unless `--output hls|dash` says
+otherwise.
+
+Profile names are profile ids. Every project starts with `360p`, `720p` and
+`1080p`. The other presets (`480p`, `1440p`, `2160p`) are created in the
+console (Videos > Profiles); when a project lacks one, the error gives its
+exact size and bit rates. The CLI never changes profiles.
+
+`zarpa videos captions add <id> es.vtt --lang spa` uploads the file to the
+video's bucket (or `--bucket <id>`) and adds the track (WebVTT or SubRip,
+UTF-8, at most 2 MB).
+
+`zarpa videos player <id>` prints the hosted player's address. Its host is
+a setting of the server: pass `--player-host <host>` or set
+`ZARPA_VIDEO_PLAYER_HOST`. For a private video, `--jwt` reads a viewer's
+JWT (from `account.createJWT()`) at a hidden prompt or from stdin, never as
+an argument, and puts it after `#`: browsers never send the fragment to a
+server, and the player removes it from the address bar.
+
+`zarpa videos delete <id>` asks first. Without a terminal it needs `--yes`
+(exit 2 otherwise). The source file stays in its bucket.
+
+`zarpa doctor` also reports video findings (a public video from a private
+file, a missing source, profiles that only upscale, failed encodes).
+
+## Custom domains
+
+`zarpa domains add app.mitienda.com` connects your own domain to the
+project's site (`--site <id>` when the project has several) and prints the
+DNS records to create where the domain's DNS is managed: a TXT record that
+proves the domain is yours, and a CNAME that points a subdomain to the
+site. A root domain (`mitienda.com`) gets A and AAAA records instead (an
+ALIAS, ANAME or flattened CNAME to the printed target works too). A pasted
+address (`https://app.mitienda.com/`) is fine: only its host is used.
+
+Zarpa checks the records every few minutes for 7 days.
+`zarpa domains verify <domain>` checks them now: it exits 0 once the
+domain is verified, and 1 while it is not, saying what is missing (the TXT
+record is not visible yet, the domain points somewhere else, ...). With
+`--json` it prints the domain and the exit code still says whether it is
+verified. HTTPS is set up on the first visit.
+
+The TXT record is only needed for that first verification: you may delete
+it afterwards. Zarpa keeps checking where the domain points; if it stops
+pointing to the site, the project's owners are warned, the domain is
+disconnected after a few failed checks, and it comes back by itself
+within 7 days once its DNS points to the site again (`zarpa domains list`
+shows it).
+
+A domain connected on another Zarpa account can still be added: whoever
+publishes their own TXT record (with the other account's one gone) gets
+it when they verify; while the other account's TXT record is still
+published, `verify` answers that the domain is taken.
+
+Where the engine offers a single record, a subdomain needs only one
+CNAME (to a name made for that domain alone): it proves the domain is
+yours and points it to the site. The TXT record plus a CNAME to the site
+stays printed as the alternative for DNS providers that flatten or proxy
+CNAME records.
+
+### Many domains (apps that host their customers' domains)
+
+`zarpa domains add a.com b.com …` or `zarpa domains add --file
+dominios.txt` connects many names at once (one per line in the file;
+empty lines and `#` comments are skipped), 100 per request, and prints
+one line per name: `created` with its records, `exists` (already in the
+project), `invalid`, `limit` (the plan's limit) or `error`. It exits 1
+if any name could not be connected; running the same file again only
+adds what is missing. `--strict` makes a name prove itself with its own
+record even when the site has a brand target (use it for a name that
+moves from one of your customers to another); `--target` marks a domain
+of yours (`sites.miapp.com`) as that brand target, so your customers'
+domains can point to it with one CNAME.
+
+`zarpa domains add '*.tiendas.com'` connects a wildcard: every name one
+level under it shows the site with no record per name. It needs two
+records (the printed CNAME for `*.tiendas.com` and the `_acme-challenge`
+CNAME that lets Zarpa issue one HTTPS certificate for all the names);
+HTTPS is ready a few minutes after it is verified. A name connected on
+its own wins over the wildcard. Quote the `*` in your shell.
+
+`zarpa domains events` lists what happened to the project's domains
+(connected, verified, failing, failed, removed; kept for 30 days), oldest
+first, and ends with the `--after <id>` to pass next time; `--json`
+prints `{"events", "nextAfter"}` for a script that polls.
+
+`zarpa domains list` shows every domain with its site, status, what is
+missing and the last check, page after page; `--status`, `--search`
+(part of the name), `--wildcard` and `--site` narrow it. `zarpa domains remove <domain>` disconnects
+one; a verified domain is live, so it asks first (`--yes` for scripts,
+exit 2 without it when nobody can answer). With an agent token, removing a
+verified domain waits for an owner or admin to approve it in the console.
+
+How many domains a project can connect depends on the plan; at the limit
+the error says how many are in use and how to free one. An engine that
+does not offer custom domains exits 3.
+
+## Agents
+
+`zarpa agents install` teaches coding agents about Zarpa in this project
+folder (`--dir`, default `.`):
+
+| Client | Flag | What it writes |
+|---|---|---|
+| Claude Code | `--claude` | `.claude/skills/zarpa*/`, the `zarpa` server in `.mcp.json` |
+| Codex | `--codex` | `.agents/skills/zarpa*/`, the `AGENTS.md` block; prints `codex mcp add zarpa -- npx -y zarpa mcp` |
+| Cursor | `--cursor` | `.agents/skills/zarpa*/`, `.cursor/rules/zarpa.mdc`, `.cursor/mcp.json`, the `AGENTS.md` block |
+| VS Code | `--vscode` | `.vscode/mcp.json`, the `AGENTS.md` block |
+| Zed | `--zed` | `.zed/settings.json` (`context_servers`), the `AGENTS.md` block |
+| Gemini CLI | `--gemini` | `.gemini/settings.json`, the `GEMINI.md` block |
+
+Without a flag it writes for Claude Code, Codex and Cursor, plus VS Code,
+Zed and Gemini CLI when their folder exists; `--all` writes for all six.
+
+- It prints the plan and asks first. Without a terminal it needs `--yes`
+  (exit 2 otherwise); `--dry-run` (with `--json`) only prints the plan.
+- No file gets a token: every MCP entry runs `npx -y zarpa mcp`, which uses
+  your `zarpa login`.
+- Nothing outside the folder is written, and nothing through a symbolic
+  link (one anywhere on a target's path stops the whole install).
+- A changed file you own gets a copy first, in `.zarpa/backups/<path>`
+  (git ignores that folder, so a backup of a config holding another
+  server's key is never committed). A rewritten file keeps its permissions;
+  an MCP config it creates is readable only by you.
+  `AGENTS.md` and `GEMINI.md` change only between `<!-- zarpa:start -->` and
+  `<!-- zarpa:end -->`. A config that already has a `zarpa` server, or that
+  is not plain JSON (comments), is left as it is; a `zarpa` server that
+  runs something else is reported, with both commands.
+- Running it again changes nothing. The skills are the ones built into this
+  CLI, so they match the commands it has.
+
 ## The app's server key
 
-`init` mints `ZARPA_API_KEY` with data scopes only, through your agent
-token, and **the key is bound to that token**. Revoking the token (routine
+`init` mints `SERVER_API_KEY` with exactly the scopes the template's
+`serverKey.scopes` lists: data (`documents.*`, `rows.*`, `files.*`) and,
+only when the template asks for them, `teams.*`. Never schema, users,
+sessions or buckets. A teams key adds only existing project users to a
+team (it cannot create users), and it shows members' names and emails. The key is minted through your agent token, within
+your role, and **the key is bound to that token**. Revoking the token (routine
 rotation: tokens last at most 90 days), removing its member, or demoting
 that member below developer deletes the key, and an app that uses it stops working. For
 production, create a key in the console and put it in your host's
 environment.
+
+## Errors and fixes
+
+Errors the CLI can explain end with a `Fix:` line; with `--json` they are
+`{"error": {"type", "message", "fix": {"id", "kind", "summary", "command"}}}`.
+The `id` is stable (for example `project_not_linked`, `variables_missing`,
+`choose_project`, `choose_root`, `choose_site`, `project_out_of_reach`,
+`device_code_expired`) and `kind` says what to do: `run` a command,
+`relogin`, `edit_file`, `set_variable` or use the `console`. Ids the engine
+also returns mean the same thing there.
+
+An engine's fix is shown only in parts that are safe to act on: a link
+only on the engine's own origin (or the console you name in
+`ZARPA_CONSOLE_URL`), https except on this machine; a file only as a
+relative path inside the project; a command only when it is a plain
+`zarpa` command.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Runtime error (network, engine, files), or critical/high doctor findings |
-| 2 | Usage error, invalid manifest, untrusted endpoint, or a project folder you did not choose |
-| 3 | The engine lacks a capability the template requires |
+| 1 | Runtime error (network, engine, files), critical/high doctor findings, a failed build, a key in the files to upload, or a domain `zarpa domains verify` could not verify yet |
+| 2 | Usage error, invalid manifest, untrusted endpoint, a project folder you did not choose, a runtime the engine does not run, or a token without the `deploy` scope |
+| 3 | The engine lacks a capability the template (or the command, such as `zarpa videos` or `zarpa domains`) requires |
 | 4 | Applying the schema would need a destructive change |
 
 ## Development
 
 ```sh
-scripts/check.sh                         # fmt, clippy -D warnings, tests
+scripts/check.sh                         # fmt, clippy -D warnings, tests, npm package smoke (Linux)
 scripts/live-test.sh <engine-checkout>   # live tests against a throwaway engine dev stack
+scripts/release.sh --builder zigbuild    # release archives, SHA256SUMS and npm packages in dist/<version>
 ```
+
+`scripts/release.sh` builds on this machine and never publishes. It
+prints the `npm publish` commands and the files for the GitHub release. The
+`cargo` builder needs each target and its linker. `zigbuild`
+(cargo-zigbuild) cross-compiles all five platforms from Linux. Run
+`scripts/release.sh --help` for the options. There is no hosted CI.
 
 ## License
 

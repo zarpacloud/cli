@@ -13,20 +13,18 @@ use anyhow::{Context, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
 /// The public template collection.
-pub const DEFAULT_SOURCE: &str = "https://codeload.github.com/OmeniusCorp/zarpa-templates/tar.gz/refs/heads/main";
+pub const DEFAULT_SOURCE: &str = "https://codeload.github.com/zarpacloud/templates/tar.gz/refs/heads/main";
 /// Environment variable overriding [`DEFAULT_SOURCE`].
 pub const SOURCE_ENV: &str = "ZARPA_TEMPLATES_SOURCE";
 /// Largest archive download.
 pub const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
-/// Largest total size once extracted (a gzip bomb stops here).
-pub const MAX_EXTRACTED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-/// Most entries an archive may hold.
-pub const MAX_ENTRIES: usize = 100_000;
+pub use crate::unpack::MAX_ENTRIES;
+pub use crate::unpack::MAX_EXTRACTED_BYTES;
 
 /// Names a template copy never takes along: dependencies, build output,
 /// local runs, and anything `zarpa` writes itself (`.zarpa`).
@@ -168,87 +166,11 @@ fn archive_root(dir: &Path) -> anyhow::Result<PathBuf> {
     }
 }
 
-/// The entry's path relative to the root, or `None` when it would leave it
-/// (`..`, an absolute path, a drive prefix).
-fn safe_relative(p: &Path) -> Option<PathBuf> {
-    let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
-            Component::Normal(part) => out.push(part),
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    Some(out)
-}
-
-/// Whether any component is a folder a template never ships (`.zarpa`).
-fn in_zarpa_dir(p: &Path) -> bool {
-    p.components().any(|c| c.as_os_str() == ".zarpa")
-}
-
-/// Extracts a `.tar.gz` into `dest` (which must be empty). Entries whose
-/// path leaves the root are refused (`unsafe path in template archive`),
-/// as are links, which could point anywhere; devices and other special
-/// entries are skipped, and so is everything under `.zarpa/`. Files are
-/// written by this function (new files, mode 0644 or 0755), never by the
-/// archive's own metadata.
+/// Extracts a template `.tar.gz` into `dest` (which must be empty), with
+/// the rules of [`crate::unpack`]: no path out of the root, no links,
+/// nothing under `.zarpa/`, files written by zarpa itself.
 pub fn extract_tar_gz(reader: impl Read, dest: &Path) -> anyhow::Result<()> {
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(reader));
-    let mut total: u64 = 0;
-    for (n, entry) in archive.entries().context("reading the template archive")?.enumerate() {
-        if n >= MAX_ENTRIES {
-            bail!("the template archive has more than {MAX_ENTRIES} entries");
-        }
-        let mut entry = entry.context("reading the template archive")?;
-        let raw = entry.path().context("reading the template archive")?.into_owned();
-        let shown = crate::term::line(&raw.to_string_lossy());
-        let Some(rel) = safe_relative(&raw) else { bail!("unsafe path in template archive: {shown}") };
-        let kind = entry.header().entry_type();
-        if kind.is_symlink() || kind.is_hard_link() {
-            bail!("unsafe path in template archive: {shown} (links are not allowed)");
-        }
-        if rel.as_os_str().is_empty() || in_zarpa_dir(&rel) {
-            continue;
-        }
-        let target = dest.join(&rel);
-        if kind.is_dir() {
-            std::fs::create_dir_all(&target).with_context(|| format!("cannot create {}", target.display()))?;
-            continue;
-        }
-        if !kind.is_file() {
-            continue;
-        }
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
-        }
-        let executable = entry.header().mode().is_ok_and(|m| m & 0o111 != 0);
-        let mut file = new_file(&target, executable).with_context(|| format!("cannot write {}", target.display()))?;
-        // Count the bytes actually written, not a header field: a PAX `size`
-        // can differ from the ustar one, so only real bytes are trusted.
-        let left = MAX_EXTRACTED_BYTES - total;
-        let written = std::io::copy(&mut (&mut entry).take(left + 1), &mut file)
-            .with_context(|| format!("cannot write {}", target.display()))?;
-        total += written;
-        if total > MAX_EXTRACTED_BYTES {
-            bail!("the template archive expands to more than {MAX_EXTRACTED_BYTES} bytes");
-        }
-    }
-    Ok(())
-}
-
-/// A new file (never an existing one, never through a link).
-fn new_file(path: &Path, executable: bool) -> std::io::Result<std::fs::File> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(if executable { 0o755 } else { 0o644 });
-    }
-    #[cfg(not(unix))]
-    let _ = executable;
-    opts.open(path)
+    crate::unpack::unpack_tar_gz(reader, dest, "template archive")
 }
 
 /// Opens a file for reading without following a link swapped in after the check.
@@ -326,7 +248,8 @@ fn copy_dir(src: &Path, dest: &Path, root: &Path) -> anyhow::Result<()> {
             };
             #[cfg(not(unix))]
             let executable = false;
-            let mut out = new_file(&to, executable).with_context(|| format!("cannot write {}", to.display()))?;
+            let mut out =
+                crate::unpack::new_file(&to, executable).with_context(|| format!("cannot write {}", to.display()))?;
             let mut input = open_no_follow(&path).with_context(|| format!("cannot read {}", path.display()))?;
             std::io::copy(&mut input, &mut out).with_context(|| format!("cannot write {}", to.display()))?;
         }

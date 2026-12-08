@@ -1,0 +1,12 @@
+{
+  "id": "agt_6f1c2b9e0d4a",
+  "name": "zarpa-cli on ana-laptop",
+  "org": {"id": "org_ana", "name": "Ana's shop"},
+  "role": "developer",
+  "scopes": ["read", "write"],
+  "projectIds": ["shop"],
+  "createdAt": "2026-12-03T10:00:00.000+00:00",
+  "expiresAt": "2027-01-02T10:00:00.000+00:00",
+  "source": "device",
+  "owner": {"id": "acc_ana", "name": "Ana"}
+}

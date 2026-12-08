@@ -400,7 +400,8 @@ fn project_api_remints_session_key_once_on_401() {
         then.status(201).json_body(json!({"$id": "d1"}));
     });
     let p = session_project(&server);
-    let doc = json!({"$id": "d1", "$permissions": ["read(\"any\")"], "$createdAt": "x", "slug": "a"});
+    let doc =
+        json!({"$id": "d1", "$permissions": ["read(\"any\")"], "$sequence": "x", "$collectionId": "y", "slug": "a"});
     assert_eq!(p.create_document("main", "links", &doc).unwrap(), Created::New);
     first_mint.assert_calls(1);
     later_mint.assert_calls(1);
@@ -506,7 +507,7 @@ fn other_conflicts_and_errors_are_errors() {
     let p = session_project(&server);
     let db = Database::default();
     assert_eq!(p.create_database(&db).unwrap_err().kind, "document_update_conflict");
-    let u = SeedUser { id: "demo".into(), name: "Demo".into(), email: "demo@example.com".into() };
+    let u = SeedUser { id: "demo".into(), name: "Demo".into(), email: "demo@example.com".into(), labels: vec![] };
     assert_eq!(p.create_user(&u, &Secret::new("pw-123456789")).unwrap_err().status, 400);
 }
 
@@ -539,7 +540,7 @@ fn create_calls_send_the_engine_shapes() {
         elements: vec!["on".into(), "off".into()],
     };
     assert_eq!(p.create_attribute("main", "links", &a).unwrap(), Created::New);
-    let u = SeedUser { id: "demo".into(), name: "Demo".into(), email: "demo@example.com".into() };
+    let u = SeedUser { id: "demo".into(), name: "Demo".into(), email: "demo@example.com".into(), labels: vec![] };
     assert_eq!(p.create_user(&u, &Secret::new("pw-123456789")).unwrap(), Created::New);
     attr.assert_calls(1);
     user.assert_calls(1);
@@ -628,6 +629,31 @@ fn capabilities_missing_lists_unknown() {
     assert!(caps.missing(&["auth".into(), "storage".into()]).is_empty());
 }
 
+#[test]
+fn public_secret_reads_lines_like_dotenv() {
+    use zarpa_cli::envfile::public_secret;
+    let k = format!("zk_{}", "a1".repeat(24));
+    for (name, value) in [
+        ("NEXT_PUBLIC_A", k.clone()),
+        ("export NEXT_PUBLIC_A", k.clone()),
+        ("NEXT_PUBLIC_A", format!("\"{k}\"")),
+        ("NEXT_PUBLIC_A", format!(" '{k}' ")),
+        ("VITE_A", k.clone()),
+        ("PUBLIC_A", format!("prefix-{k}")),
+        ("EXPO_PUBLIC_A", format!("zat_{}", "b2".repeat(24))),
+    ] {
+        assert!(public_secret(name, &value), "{name}={value}");
+    }
+    for (name, value) in [
+        ("ZARPA_API_KEY", k.clone()),
+        ("NEXT_PUBLIC_ZARPA_CLIENT_KEY", "zpk_abcdefghij0123456789klmnopqrst0123456789".to_string()),
+        ("exportNEXT_PUBLIC_A", k.clone()),
+        ("NEXT_PUBLIC_A", "plain".to_string()),
+    ] {
+        assert!(!public_secret(name, &value), "{name}={value}");
+    }
+}
+
 // ---- zarpa init --------------------------------------------------------------
 
 mod init_cmd {
@@ -647,6 +673,7 @@ mod init_cmd {
     fn env(server: &MockServer) -> CliEnv {
         CliEnv {
             token: Ok(token()),
+            token_endpoint: None,
             endpoint: Some(server.base_url()),
             config_dir: Some(config_dir()),
             locale: Locale::En,
@@ -662,6 +689,7 @@ mod init_cmd {
             project_id: None,
             no_install: true,
             resume: false,
+            git: zarpa_cli::git::Git { off: true, ..Default::default() },
         }
     }
 
@@ -744,6 +772,50 @@ mod init_cmd {
         assert!(err.contains("Project notas-abc123 was created. Fix the cause and run: cd "), "{err}");
         assert!(err.contains("&& zarpa init --resume"), "{err}");
         assert!(dir.join("zarpa.json").exists(), "the copied app stays for the resume");
+    }
+
+    #[test]
+    fn init_template_now_initializes_git() {
+        let server = MockServer::start();
+        mock_caps(&server);
+        mock_console(&server);
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/databases");
+            then.status(500).json_body(json!({"message": "disk full", "code": 500, "type": "general_unknown"}));
+        });
+        let base = tempfile::tempdir().unwrap();
+        let gitconfig = base.path().join("gitconfig");
+        std::fs::write(
+            &gitconfig,
+            "[user]\n\tname = Ana Example\n\temail = ana@example.com\n[commit]\n\tgpgsign = false\n",
+        )
+        .unwrap();
+        let dir = base.path().join("notas");
+        let a = InitArgs {
+            git: zarpa_cli::git::Git { off: false, global_config: Some(gitconfig.clone()) },
+            ..args(&dir, &fixtures())
+        };
+        let (code, out, err) = run_init(&a, env(&server));
+        // The schema step fails later; the repository was made right after the copy.
+        assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+        assert!(out.contains("git: new repository, first commit"), "{out}");
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .env("GIT_CONFIG_GLOBAL", &gitconfig)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(args)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        assert_eq!(git(&["log", "-1", "--format=%an <%ae>|%B"]), "Ana Example <ana@example.com>|Initial commit");
+        let files = git(&["ls-files"]);
+        assert!(files.lines().any(|f| f == "zarpa.json"), "{files}");
+        assert!(!files.lines().any(|f| f.starts_with(".zarpa/") || f.starts_with(".env")), "{files}");
+        let ignore = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
+        assert!(ignore.lines().any(|l| l == ".zarpa/") && ignore.lines().any(|l| l == "node_modules/"), "{ignore}");
     }
 
     #[test]
@@ -856,6 +928,79 @@ mod init_cmd {
         any.assert_calls(0);
     }
 
+    /// A copy of the fixtures whose `notas` template declares room rules
+    /// and a platform (schema version 2).
+    fn fixtures_with_rooms() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        copy_dir(&fixtures(), root.path());
+        let path = root.path().join("templates/notas/zarpa.json");
+        let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        m["schemaVersion"] = json!(2);
+        m["requires"].as_array_mut().unwrap().push(json!("rooms"));
+        m["rooms"] = json!([{ "id": "board-*", "permissions": ["read(\"users\")", "update(\"users\")"] }]);
+        m["platforms"] = json!([{ "type": "web", "hostname": "notas.example.com" }]);
+        std::fs::write(&path, serde_json::to_string_pretty(&m).unwrap()).unwrap();
+        root
+    }
+
+    #[test]
+    fn init_applies_room_rules_and_platforms_and_resume_keeps_them() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/capabilities");
+            then.status(200)
+                .json_body(json!({"version": "zarpa-0.1.0", "capabilities": ["db", "auth", "storage", "rooms"]}));
+        });
+        mock_console(&server);
+        mock_rest(&server);
+        // The rule is missing on the first run and in line afterwards.
+        let room_body =
+            json!({"$id": "board-*", "name": "board-*", "$permissions": ["read(\"users\")", "update(\"users\")"]});
+        let mut missing = server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/rooms/board-%2A");
+            then.status(404).json_body(json!({"message": "x", "code": 404, "type": "room_rule_not_found"}));
+        });
+        let create_room = server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/zarpa/rooms")
+                .json_body(json!({"roomId": "board-*", "name": "board-*", "permissions": ["read(\"users\")", "update(\"users\")"]}));
+            then.status(201).json_body(room_body.clone());
+        });
+        let platform = server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/zarpa/console/projects/notas-abc123/platforms")
+                .json_body_includes(r#"{"hostname": "notas.example.com"}"#);
+            then.status(201).json_body(json!({}));
+        });
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let src = fixtures_with_rooms();
+        let (code, out, err) = run_init(&args(&dir, src.path()), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        create_room.assert_calls(1);
+        platform.assert_calls(1);
+        assert!(
+            out.contains("room rule board-*: created") && out.contains("platform notas.example.com: added"),
+            "{out}"
+        );
+
+        // A resume finds the rule in line and creates nothing.
+        missing.delete();
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/rooms/board-%2A");
+            then.status(200).json_body(room_body.clone());
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123");
+            then.status(200).json_body(json!({"id": "notas-abc123", "orgId": "org-1"}));
+        });
+        let resume = InitArgs { template: None, source: None, resume: true, ..args(&dir, src.path()) };
+        let (code, out, err) = run_init(&resume, env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        create_room.assert_calls(1);
+        assert!(out.contains("room rule board-*: unchanged"), "{out}");
+    }
+
     #[test]
     fn init_creates_everything_in_order() {
         let server = MockServer::start();
@@ -901,7 +1046,7 @@ mod init_cmd {
                 "NEXT_PUBLIC_ZARPA_ENDPOINT",
                 "NEXT_PUBLIC_ZARPA_PROJECT",
                 "NEXT_PUBLIC_ZARPA_DATABASE",
-                "ZARPA_API_KEY",
+                "SERVER_API_KEY",
                 "ZARPA_DEMO_EMAIL",
                 "ZARPA_DEMO_PASSWORD"
             ]
@@ -909,7 +1054,7 @@ mod init_cmd {
         let get = |k: &str| env_local.iter().find(|(n, _)| n == k).unwrap().1.clone();
         assert_eq!(get("NEXT_PUBLIC_ZARPA_ENDPOINT"), format!("{}/v1", server.base_url()));
         assert_eq!(get("NEXT_PUBLIC_ZARPA_PROJECT"), "notas-abc123");
-        assert_eq!(get("ZARPA_API_KEY"), runtime_key);
+        assert_eq!(get("SERVER_API_KEY"), runtime_key);
         let password = Credentials::open(&dir).unwrap().get("demo@example.com").unwrap().password;
         assert_eq!(get("ZARPA_DEMO_PASSWORD"), password.expose());
         // Secrets never reach the terminal.
@@ -940,6 +1085,222 @@ mod init_cmd {
         let creds = std::fs::read_to_string(Credentials::path(&dir)).unwrap();
         assert!(!creds.contains("\"project\""), "{creds}");
     }
+
+    // ---- C5: the app's publishable key (engine gap 8) ----
+
+    const CLIENT_KEY: &str = "zpk_abcdefghij0123456789klmnopqrst0123456789";
+
+    /// The routes init_creates_everything_in_order mocks, minus the keys.
+    fn mock_rest(server: &MockServer) -> httpmock::Mock<'_> {
+        server.mock(|when, then| {
+            when.method(POST).is_true(|req| {
+                let p = req.uri().path().to_string();
+                p.starts_with("/v1/databases") || p.starts_with("/v1/storage/buckets") || p == "/v1/users"
+            });
+            then.status(201).json_body(json!({}));
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/zarpa/console/projects/notas-abc123/keys");
+            then.status(201).json_body(json!({"item": {}, "secret": format!("zk_{}", "r7".repeat(24))}));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123/doctor");
+            then.status(200).json_body(json!({"findings": []}));
+        });
+        server.mock(|when, then| {
+            when.method(PATCH)
+                .path("/v1/zarpa/console/projects/notas-abc123")
+                .json_body(json!({"requireClientKey": true}));
+            then.status(200).json_body(json!({"id": "notas-abc123", "orgId": "org-1", "requireClientKey": true}));
+        })
+    }
+
+    fn key_json(name: &str, key: &str, replaced: bool) -> serde_json::Value {
+        json!({"id": format!("ck-{name}"), "name": name, "key": key, "platformIds": null, "rateLimitPerMinute": null,
+               "enabled": true, "createdAt": "2026-12-01T00:00:00.000+00:00", "expiresAt": null, "lastUsedAt": null,
+               "replacedBy": if replaced { json!("ck-next") } else { json!(null) }})
+    }
+
+    /// The fixture templates, with `clientKey` set in the notas manifest.
+    fn source_with_client_key(required: bool) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        copy_dir(&fixtures(), dir.path());
+        let path = dir.path().join("templates/notas/zarpa.json");
+        let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        m["clientKey"] = json!({"required": required});
+        std::fs::write(&path, serde_json::to_string_pretty(&m).unwrap()).unwrap();
+        dir
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_dir(&e.path(), &target);
+            } else {
+                std::fs::copy(e.path(), &target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn env_has_client_key_and_no_secret_in_public_vars() {
+        let server = MockServer::start();
+        mock_caps(&server);
+        mock_console(&server);
+        let require = mock_rest(&server);
+        let list = server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123/client-keys");
+            then.status(200).json_body(json!([]));
+        });
+        let create = server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/zarpa/console/projects/notas-abc123/client-keys")
+                .json_body(json!({"name": "notas-web"}));
+            then.status(201).json_body(key_json("notas-web", CLIENT_KEY, false));
+        });
+        let source = source_with_client_key(true);
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, out, err) = run_init(&args(&dir, source.path()), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        list.assert_calls(1);
+        create.assert_calls(1);
+        let env_local = read_env_local(&dir).unwrap();
+        let get = |k: &str| env_local.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        assert_eq!(get("NEXT_PUBLIC_ZARPA_CLIENT_KEY").as_deref(), Some(CLIENT_KEY));
+        // Public variables never hold a secret; the server key stays server-only.
+        for (name, value) in &env_local {
+            if name.starts_with("NEXT_PUBLIC_") {
+                assert!(!value.starts_with("zk_") && !value.starts_with("zat_"), "{name}");
+            }
+        }
+        assert!(get("SERVER_API_KEY").unwrap().starts_with("zk_"));
+        // The template asks for it: required only after the app has its key.
+        require.assert_calls(1);
+        assert!(out.contains("requireClientKey on"), "{out}");
+        // A publishable key is not a leak for the local scan.
+        assert!(
+            zarpa_cli::localscan::key_lines(format!("NEXT_PUBLIC_ZARPA_CLIENT_KEY={CLIENT_KEY}").as_bytes()).is_empty()
+        );
+    }
+
+    #[test]
+    fn resume_reuses_key() {
+        let server = MockServer::start();
+        mock_caps(&server);
+        mock_console(&server);
+        let require = mock_rest(&server);
+        // An earlier run made notas-web; a rotated copy and other apps' keys are not reused.
+        let rotated = "zpk_rotatedrotatedrotatedrotated0123456789";
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123/client-keys");
+            then.status(200).json_body(json!([
+                key_json("notas-web", rotated, true),
+                key_json("mobile", "zpk_mobilemobilemobilemobilemobile01234567", false),
+                key_json("notas-web", CLIENT_KEY, false),
+            ]));
+        });
+        let create = server.mock(|when, then| {
+            when.method(POST).path("/v1/zarpa/console/projects/notas-abc123/client-keys");
+            then.status(201).json_body(key_json("notas-web", "zpk_shouldnotbecreated0000000000000000000", false));
+        });
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, out, err) = run_init(&args(&dir, &fixtures()), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        create.assert_calls(0);
+        let env_local = read_env_local(&dir).unwrap();
+        let key = env_local.iter().find(|(n, _)| n == "NEXT_PUBLIC_ZARPA_CLIENT_KEY").map(|(_, v)| v.as_str());
+        assert_eq!(key, Some(CLIENT_KEY));
+        // The fixture template does not ask for a required key.
+        require.assert_calls(0);
+    }
+
+    #[test]
+    fn old_engine_without_route_skips_with_warning() {
+        let server = MockServer::start();
+        mock_caps(&server);
+        mock_console(&server);
+        let require = mock_rest(&server);
+        let list = server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123/client-keys");
+            then.status(404)
+                .json_body(json!({"message": "Route not found", "code": 404, "type": "general_route_not_found"}));
+        });
+        let source = source_with_client_key(true);
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, out, err) = run_init(&args(&dir, source.path()), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        list.assert_calls(1);
+        assert!(err.contains("no publishable keys") && err.contains("zarpa init --resume"), "{err}");
+        assert!(err.contains("accepts requests without one"), "{err}");
+        require.assert_calls(0);
+        let env_local = read_env_local(&dir).unwrap();
+        assert!(env_local.iter().all(|(n, _)| n != "NEXT_PUBLIC_ZARPA_CLIENT_KEY"));
+        assert!(env_local.iter().any(|(n, _)| n == "SERVER_API_KEY"));
+    }
+
+    #[test]
+    fn a_non_publishable_client_key_answer_is_refused() {
+        let server = MockServer::start();
+        mock_caps(&server);
+        mock_console(&server);
+        mock_rest(&server);
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123/client-keys");
+            then.status(200).json_body(json!([key_json("notas-web", &format!("zk_{}", "s3".repeat(24)), false)]));
+        });
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, out, err) = run_init(&args(&dir, &fixtures()), env(&server));
+        assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+        assert!(err.contains("not a publishable"), "{err}");
+        assert!(
+            !dir.join(".env.local").exists()
+                || read_env_local(&dir).unwrap().iter().all(|(n, _)| n != "NEXT_PUBLIC_ZARPA_CLIENT_KEY")
+        );
+    }
+
+    /// Review M5: a secret the user kept in a public variable stops
+    /// `--resume`, however the line is written.
+    #[test]
+    fn resume_refuses_a_kept_secret_in_a_public_variable() {
+        let server = MockServer::start();
+        mock_caps(&server);
+        mock_console(&server);
+        mock_rest(&server);
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123/client-keys");
+            then.status(200).json_body(json!([key_json("notas-web", CLIENT_KEY, false)]));
+        });
+        // The resume looks the project up first.
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/zarpa/console/projects/notas-abc123");
+            then.status(200).json_body(json!({"id": "notas-abc123", "orgId": "org-1", "name": "Notes"}));
+        });
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("notas");
+        let (code, out, err) = run_init(&args(&dir, &fixtures()), env(&server));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        let leaked = format!("zk_{}", "q9w8e7r6t5y4u3i2o1p0a9s8d7f6g5h4j3k2l1z0x9c8v7b6");
+        let path = dir.join(".env.local");
+        let original = std::fs::read_to_string(&path).unwrap();
+        for line in [
+            format!("export NEXT_PUBLIC_ADMIN=\"{leaked}\""),
+            format!("VITE_ADMIN='{leaked}'"),
+            format!("NEXT_PUBLIC_URL=https://x.example/?k={leaked}"),
+        ] {
+            std::fs::write(&path, format!("{original}{line}\n")).unwrap();
+            let resume = InitArgs { resume: true, source: None, ..args(&dir, &fixtures()) };
+            let (code, out, err) = run_init(&resume, env(&server));
+            assert_eq!(code, exit::RUNTIME, "{line}: {out}\n{err}");
+            assert!(err.contains("server-only variable"), "{err}");
+            assert!(!err.contains(&leaked) && !out.contains(&leaked), "never printed");
+        }
+    }
 }
 
 // ---- zarpa doctor ----------------------------------------------------------
@@ -954,7 +1315,13 @@ mod doctor_cmd {
     use zarpa_cli::locale::Locale;
 
     fn env(server: &MockServer, locale: Locale) -> CliEnv {
-        CliEnv { token: Ok(token()), endpoint: Some(server.base_url()), config_dir: Some(config_dir()), locale }
+        CliEnv {
+            token: Ok(token()),
+            token_endpoint: None,
+            endpoint: Some(server.base_url()),
+            config_dir: Some(config_dir()),
+            locale,
+        }
     }
 
     /// A folder whose project the user chose (proof in the test's config).
@@ -982,7 +1349,7 @@ mod doctor_cmd {
     }
 
     fn run_doctor(dir: &Path, json: bool, env: CliEnv) -> (i32, String, String) {
-        let args = DoctorArgs { dir: dir.to_path_buf(), project: None, endpoint: None, json };
+        let args = DoctorArgs { dir: dir.to_path_buf(), project: None, endpoint: None, json, compat: false };
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = run(&args, env, &mut out, &mut err);
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
@@ -1037,7 +1404,13 @@ mod doctor_cmd {
             then.status(200).json_body(json!({"findings": []}));
         });
         let dir = project_dir(&other);
-        let e = CliEnv { token: Ok(token()), endpoint: None, config_dir: Some(config_dir()), locale: Locale::En };
+        let e = CliEnv {
+            token: Ok(token()),
+            token_endpoint: None,
+            endpoint: None,
+            config_dir: Some(config_dir()),
+            locale: Locale::En,
+        };
         let (code, _, err) = run_doctor(dir.path(), true, e);
         assert_eq!(code, exit::USAGE, "{err}");
         stolen.assert_calls(0);
@@ -1065,6 +1438,7 @@ mod resume_cmd {
     fn env(server: &MockServer) -> CliEnv {
         CliEnv {
             token: Ok(token()),
+            token_endpoint: None,
             endpoint: Some(server.base_url()),
             config_dir: Some(config_dir()),
             locale: Locale::En,
@@ -1080,6 +1454,7 @@ mod resume_cmd {
             project_id: Some("notas-abc123".into()),
             no_install: true,
             resume: false,
+            git: zarpa_cli::git::Git { off: true, ..Default::default() },
         }
     }
 
@@ -1092,6 +1467,7 @@ mod resume_cmd {
             project_id: None,
             no_install: true,
             resume: true,
+            git: zarpa_cli::git::Git { off: true, ..Default::default() },
         }
     }
 
@@ -1197,7 +1573,7 @@ mod resume_cmd {
         assert!(out.contains("resuming project notas-abc123"), "{out}");
         let vars = read_env_local(&dir).unwrap();
         let get = |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
-        assert_eq!(get("ZARPA_API_KEY"), RUNTIME_KEY);
+        assert_eq!(get("SERVER_API_KEY"), RUNTIME_KEY);
         assert_eq!(get("NEXT_PUBLIC_ZARPA_PROJECT"), "notas-abc123");
         assert!(!get("ZARPA_DEMO_PASSWORD").is_empty(), "the seed login survives the failure");
         engine.create.assert_calls(1);
@@ -1267,7 +1643,7 @@ mod resume_cmd {
         // The mock answers 201 again where a real engine says 409: the recorded password is reused.
         engine.users.assert_calls(2);
         let vars = read_env_local(&dir).unwrap();
-        assert!(vars.iter().any(|(k, v)| k == "ZARPA_API_KEY" && v == RUNTIME_KEY));
+        assert!(vars.iter().any(|(k, v)| k == "SERVER_API_KEY" && v == RUNTIME_KEY));
         assert!(vars.iter().any(|(k, v)| k == "MY_OWN" && v == "kept"), "{vars:?}");
         assert!(
             !vars.iter().any(|(k, _)| k == "ZARPA_DEMO_PASSWORD") || {
@@ -1555,7 +1931,10 @@ mod resume_cmd {
         assert_eq!(code, exit::OK, "{out}\n{err}");
         engine.keys.assert_calls(1);
         let vars = read_env_local(dir.path()).unwrap();
-        assert!(vars.iter().any(|(k, v)| k == "ZARPA_API_KEY" && v == RUNTIME_KEY), "{vars:?}");
+        assert!(vars.iter().any(|(k, v)| k == "SERVER_API_KEY" && v == RUNTIME_KEY), "{vars:?}");
+        // The old name is replaced, never kept next to the new one.
+        assert!(!vars.iter().any(|(k, _)| k == "ZARPA_API_KEY"), "{vars:?}");
+        assert!(err.contains("ZARPA_API_KEY in .env.local is the server key's old name"), "{err}");
     }
 
     // npm never sees ZARPA_* variables.
