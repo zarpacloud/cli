@@ -391,6 +391,7 @@ struct Plan {
 
 fn plan(args: &GithubArgs, res: &Resource, l: Locale) -> Result<Plan, Problem> {
     let GithubAction::Connect { repo, branch, root, .. } = &args.action else { unreachable!("connect only") };
+    let repo_given = repo.is_some();
     let repo = match repo {
         Some(r) => repo_flag(r).ok_or_else(|| {
             Problem::new(
@@ -419,25 +420,33 @@ fn plan(args: &GithubArgs, res: &Resource, l: Locale) -> Result<Plan, Problem> {
     };
     // The production branch is never the work branch checked out by
     // default: linking publishes it at once.
-    let branch = branch.clone().filter(|b| !b.trim().is_empty());
-    let local_branch = git::current_branch(&args.dir);
-    let outside = || {
+    let branch = branch.as_deref().map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
+    // The local branch is only compared with origin's repository: with
+    // --repo it may belong to another one.
+    let local_branch = if repo_given { None } else { git::current_branch(&args.dir) };
+    let outside = |what: &str, que: &str| {
         Problem::new(
             exit::USAGE,
             "root_invalid",
             tr(
                 l,
-                "--root debe ser una carpeta dentro del repositorio, como apps/web (sin .. ni rutas absolutas)",
-                "--root must be a folder inside the repository, such as apps/web (no .. and no absolute path)",
+                &format!(
+                    "{que} debe ser una carpeta dentro del repositorio, como apps/web (sin .. ni rutas absolutas)"
+                ),
+                &format!(
+                    "{what} must be a folder inside the repository, such as apps/web (no .. and no absolute path)"
+                ),
             ),
         )
     };
     let root = match root {
-        Some(r) => checked_root(r).ok_or_else(outside)?,
+        Some(r) => checked_root(r).ok_or_else(|| outside("--root", "--root"))?,
         None => {
             let here = git::path_in_repo(&args.dir).unwrap_or_default();
             let manifest = res.manifest_root.as_deref().unwrap_or("");
-            join_root(&here, &checked_root(manifest).ok_or_else(outside)?)
+            let manifest =
+                checked_root(manifest).ok_or_else(|| outside("site.root in zarpa.json", "site.root de zarpa.json"))?;
+            join_root(&here, &manifest)
         }
     };
     Ok(Plan { repo, branch, local_branch, root })
@@ -729,22 +738,28 @@ impl Ctx<'_> {
             }
             (None, default) => default.to_string(),
         };
-        if plan.branch.is_none()
-            && let Some(local) = plan.local_branch.as_deref().filter(|b| *b != branch)
-        {
-            // Both languages: this note decides what goes live.
+        // Both languages: this note decides what goes live. `--json` also
+        // carries it as fields, for an agent reading stdout only.
+        let local = plan.local_branch.as_deref().filter(|b| plan.branch.is_none() && *b != branch);
+        let note = local.map(|local| {
             let (b, local) = (term::line(&branch), term::line(local));
-            writeln!(
-                err,
+            format!(
                 "Nota: se enlaza la rama principal del repositorio, {b}, no tu rama actual {local}. Para publicar \
-                 otra rama, vuelve a ejecutar con --branch {local}."
-            )?;
-            writeln!(
-                err,
-                "Note: linking the repository's main branch, {b}, not your current branch {local}. To publish \
+                 otra rama, vuelve a ejecutar con --branch {local}.\n\
+                 Note: linking the repository's default branch, {b}, not your current branch {local}. To publish \
                  another branch, run again with --branch {local}."
-            )?;
+            )
+        });
+        if let Some(n) = &note {
+            writeln!(err, "{n}")?;
         }
+        let with_note = |mut j: Value| {
+            if let (Some(n), Some(local)) = (&note, local) {
+                j["localBranch"] = json!(local);
+                j["note"] = json!(n);
+            }
+            j
+        };
         let mut body = json!({
             "installationId": f.installation,
             "repositoryId": f.repository,
@@ -773,8 +788,8 @@ impl Ctx<'_> {
         let label = self.res.label(l);
         if let Some(approval) = crate::vars::approval_of(&v).filter(|a| !a.is_empty()) {
             if self.args.json {
-                let j = json!({"pending": true, "approvalId": approval, "repository": repo, "branch": branch,
-                               "rootDirectory": plan.root});
+                let j = with_note(json!({"pending": true, "approvalId": approval, "repository": repo,
+                                         "branch": branch, "rootDirectory": plan.root}));
                 writeln!(out, "{j}")?;
                 return Ok(());
             }
@@ -799,7 +814,7 @@ impl Ctx<'_> {
             return Ok(());
         }
         if self.args.json {
-            writeln!(out, "{v}")?;
+            writeln!(out, "{}", with_note(v))?;
             return Ok(());
         }
         let linked = self.res.agree(l, "enlazado");
@@ -1281,6 +1296,34 @@ mod tests {
         }
         assert_eq!(checked_root("./apps/web/").as_deref(), Some("apps/web"));
         assert_eq!(checked_root("..apps").as_deref(), Some("..apps"));
+    }
+
+    #[test]
+    fn a_manifest_root_outside_the_repository_names_zarpa_json() {
+        let args = GithubArgs {
+            action: GithubAction::Connect {
+                repo: Some("acme/web".into()),
+                branch: None,
+                root: None,
+                previews: true,
+                silent: false,
+            },
+            target: GithubTarget::Site(None),
+            dir: std::env::temp_dir(),
+            project: None,
+            endpoint: None,
+            json: false,
+        };
+        let res = Resource {
+            function: false,
+            id: "web".into(),
+            path: "/sites/web".into(),
+            manifest_root: Some("C:\\x".into()),
+        };
+        let p = plan(&args, &res, Locale::En).err().expect("refused");
+        assert_eq!(p.code, exit::USAGE);
+        assert!(p.message.contains("site.root") && p.message.contains("zarpa.json"), "{}", p.message);
+        assert!(!p.message.contains("--root"), "{}", p.message);
     }
 
     #[test]

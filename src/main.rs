@@ -423,12 +423,12 @@ enum GithubCommand {
         target: GithubTargetArgs,
     },
     /// Link to a GitHub repository: every push to the branch deploys. Defaults come from git
-    /// (the origin remote, the current branch and folder).
+    /// (the origin remote, the repository's default branch and the current folder).
     Connect {
         /// The repository as owner/name (default: the origin remote).
         #[arg(long)]
         repo: Option<String>,
-        /// The production branch (default: the current branch).
+        /// The production branch (default: the repository's default branch).
         #[arg(long)]
         branch: Option<String>,
         /// The folder inside the repository to deploy (default: the current folder).

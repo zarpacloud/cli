@@ -415,7 +415,7 @@ admin in the console (organization settings): it installs the Zarpa app on
 the GitHub account or organization that owns the repositories. After that:
 
 ```sh
-zarpa github connect            # inside the repository: origin remote, main branch, current folder
+zarpa github connect            # inside the repository: origin remote, the repository's default branch, current folder
 zarpa github connect --repo acme/web --branch main --root apps/web
 zarpa github status             # repository, branch, folder and the last 5 deployments
 zarpa github deploy             # deploy the tip again later (connect already queued the first); --branch, --no-wait

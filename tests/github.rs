@@ -875,3 +875,65 @@ fn no_request_carries_a_token_in_its_address_or_body() {
     assert!(s.0 >= 15, "the inspector saw only {} requests", s.0);
     assert!(s.1.is_empty(), "{:?}", s.1);
 }
+
+#[test]
+fn branch_note_reaches_json_and_skips_an_explicit_repo() {
+    let repo_list = |server: &MockServer| {
+        installations(server, vec![installation("123", "acme")]);
+        repositories(
+            server,
+            "123",
+            vec![
+                json!({"id": "987", "fullName": "acme/mono", "private": true, "defaultBranch": "main", "pushedAt": null}),
+            ],
+        );
+    };
+    // --json: the note an agent needs is a field of the answer too.
+    let server = MockServer::start();
+    engine(&server);
+    repo_list(&server);
+    server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web/vcs").json_body_includes(r#"{"branch": "main"}"#);
+        then.status(200).json_body(link("main", "packages/web"));
+    });
+    let w = world(&server);
+    let mut args = w.args(connect());
+    args.json = true;
+    let (code, out, _) = w.run(&server, &args);
+    assert_eq!(code, exit::OK);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["localBranch"], "release");
+    assert!(v["note"].as_str().unwrap().contains("--branch release"), "{v}");
+
+    // --repo names another repository than origin: no note about the local branch.
+    let action = GithubAction::Connect {
+        repo: Some("acme/mono".into()),
+        branch: None,
+        root: None,
+        previews: true,
+        silent: false,
+    };
+    let (code, out, err) = w.run(&server, &w.args(action));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(!err.contains("Nota:") && !err.contains("Note:"), "{err}");
+
+    // --branch is trimmed before it is sent.
+    let server = MockServer::start();
+    engine(&server);
+    repo_list(&server);
+    let put = server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web/vcs").json_body_includes(r#"{"branch": "release"}"#);
+        then.status(200).json_body(link("release", "packages/web"));
+    });
+    let w = world(&server);
+    let action = GithubAction::Connect {
+        repo: None,
+        branch: Some("  release ".into()),
+        root: None,
+        previews: true,
+        silent: false,
+    };
+    let (code, out, err) = w.run(&server, &w.args(action));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    put.assert_calls(1);
+}
