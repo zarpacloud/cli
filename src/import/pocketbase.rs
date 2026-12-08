@@ -88,7 +88,8 @@ static TABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_]{1,25
 static TOKEN_QS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"token=[^&)\s]*").expect("token regex"));
 /// A quoted literal holding an `@` (an email) inside a rule.
 static EMAIL_LITERAL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""[^"]*@[^"]*"|'[^']*@[^']*'"#).expect("email literal regex"));
+    // No whitespace or quote inside: a match never spans two literals.
+    LazyLock::new(|| Regex::new(r#""[^"\s]*@[^"\s]*"|'[^'\s]*@[^'\s]*'"#).expect("email literal regex"));
 
 /// The phases `--only` names (all when `None`), in dependency order.
 pub fn phases(only: Option<&str>) -> Result<Vec<&'static str>, String> {
@@ -315,6 +316,8 @@ pub struct PbField {
     /// File: served only with a file token.
     pub protected: bool,
     pub max_size: u64,
+    /// Autodate: set on every update.
+    pub on_update: bool,
 }
 
 impl PbField {
@@ -341,6 +344,7 @@ impl PbField {
             collection_id: s("collectionId"),
             protected: b("protected"),
             max_size: n("maxSize") as u64,
+            on_update: b("onUpdate"),
         }
     }
 
@@ -434,8 +438,10 @@ impl PbCollection {
         self.rules.iter().find(|(r, _)| *r == name).and_then(|(_, v)| v.as_deref())
     }
 
+    /// An `updated` that changes on every write (a password change too):
+    /// the only one a `--sqlite` copy can be checked against.
     fn has_updated(&self) -> bool {
-        self.fields.iter().any(|f| f.name == "updated")
+        self.fields.iter().any(|f| f.name == "updated" && f.kind == "autodate" && f.on_update)
     }
 }
 
@@ -1040,6 +1046,25 @@ impl Direct {
         Ok(Direct::Sqlite(conn))
     }
 
+    /// A warning when a non-empty `-wal` file sits beside `path`: it is a
+    /// live (or uncleanly copied) database, whose recent changes the
+    /// immutable open does not see, and which can be read torn while
+    /// PocketBase writes.
+    pub fn wal_warning(path: &Path) -> Option<String> {
+        let mut wal = path.as_os_str().to_owned();
+        wal.push("-wal");
+        let n = std::fs::metadata(&wal).map_or(0, |m| m.len());
+        (n > 0).then(|| {
+            format!(
+                "warning: {}-wal holds changes not in {}: this looks like a live database. Point --sqlite at a \
+                 consistent copy (sqlite3 data.db \".backup copy.db\", or a PocketBase backup) or at a stopped \
+                 PocketBase; users changed since then get no password",
+                path.display(),
+                path.display()
+            )
+        })
+    }
+
     /// The SQL API when this PocketBase has it, else unavailable.
     pub fn probe(src: &Source) -> Direct {
         match src.sql("SELECT 1") {
@@ -1158,14 +1183,33 @@ pub fn bcrypt(h: &str) -> bool {
 /// Whether Zarpa's user `uid` is the one being imported: it exists and,
 /// when the record has an email, holds that email. `409` on create means
 /// the id **or** the email is taken, so this tells them apart.
-fn same_user(dst: &ProjectApi, uid: &str, email: Option<&str>) -> anyhow::Result<Result<bool, String>> {
+/// A record without an email matches only a Zarpa user without one. The
+/// user is returned (its labels are merged, never replaced).
+fn same_user(dst: &ProjectApi, uid: &str, email: Option<&str>) -> anyhow::Result<Result<Option<Value>, String>> {
     match dst.get_opt(&format!("/users/{}", seg(uid)?)) {
-        Ok(Some(u)) => Ok(Ok(
-            email.is_none_or(|e| u.get("email").and_then(Value::as_str).is_some_and(|z| z.eq_ignore_ascii_case(e)))
-        )),
-        Ok(None) => Ok(Ok(false)),
+        Ok(Some(u)) => {
+            let theirs = u.get("email").and_then(Value::as_str).filter(|z| !z.is_empty());
+            let same = match (email, theirs) {
+                (Some(e), Some(z)) => z.eq_ignore_ascii_case(e),
+                (None, None) => true,
+                _ => false,
+            };
+            Ok(Ok(same.then_some(u)))
+        }
+        Ok(None) => Ok(Ok(None)),
         Err(e) => Ok(Err(target_failure(&e)?)),
     }
+}
+
+/// `labels` with `tag` added, or `None` when it is already there.
+pub fn merged_labels(labels: Option<&Value>, tag: &str) -> Option<Vec<String>> {
+    let mut out: Vec<String> =
+        labels.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    if out.iter().any(|l| l == tag) {
+        return None;
+    }
+    out.push(tag.to_string());
+    Some(out)
 }
 
 // ----------------------------------------------------------- the dry run
@@ -1464,17 +1508,18 @@ fn users(
                     }
                     None => "/users",
                 };
-                let created = match dst.create_at(route, &body) {
+                // The user Zarpa already had (its labels are kept), or none.
+                let (created, existing) = match dst.create_at(route, &body) {
                     Ok(Created::New) => {
                         state.count(&key).imported += 1;
-                        true
+                        (true, None)
                     }
                     Ok(Created::Existed) => match same_user(dst, &uid, email)? {
-                        Ok(true) => {
+                        Ok(Some(u)) => {
                             state.count(&key).existed += 1;
-                            false
+                            (false, Some(u))
                         }
-                        Ok(false) => {
+                        Ok(None) => {
                             state.count(&key).failed += 1;
                             state.fail(item, TAKEN);
                             continue;
@@ -1498,10 +1543,16 @@ fn users(
                         state.count(&stale).imported += 1;
                     }
                 }
-                // Label and verification again for an existing user too
-                // (both idempotent): a run that stopped may have missed them.
+                // Label and verification again for an existing user too: a
+                // run that stopped may have missed them. The label is added
+                // to the user's labels, never replacing ones set on Zarpa.
                 let path = format!("/users/{}", seg(&uid)?);
-                let mut extra = dst.call(Method::PUT, &format!("{path}/labels"), &json!({"labels": [tag]})).map(drop);
+                let mut extra = match merged_labels(existing.as_ref().and_then(|u| u.get("labels")), &tag) {
+                    Some(labels) => {
+                        dst.call(Method::PUT, &format!("{path}/labels"), &json!({"labels": labels})).map(drop)
+                    }
+                    None => Ok(()),
+                };
                 if r.get("verified") == Some(&Value::Bool(true)) {
                     extra = extra.and_then(|()| {
                         dst.call(Method::PATCH, &format!("{path}/verification"), &json!({"emailVerification": true}))
@@ -1581,8 +1632,8 @@ fn data(
                 // A profile document only for a user Zarpa has.
                 if p.source.is_auth() {
                     match same_user(dst, &uid, text(r, "email"))? {
-                        Ok(true) => {}
-                        Ok(false) => {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
                             state.count(&key).failed += 1;
                             state.fail(item, "no Zarpa user with this id and email (see the users part)");
                             continue;
@@ -1809,6 +1860,11 @@ mod tests {
         assert!(staff.iter().any(|n| n.contains("label staffa (shared with staffa")), "{staff:?}");
         assert!(staff.iter().any(|n| n.contains("sign in with username")), "{staff:?}");
         assert!(PbCollection::from_json(&json!({"name": "old", "schema": []})).is_err());
+        // A literal before an @request reference is not swallowed.
+        assert_eq!(
+            redact("status = \"published\" && @request.auth.id != \"\" && a = 'x@y.z'"),
+            "status = \"published\" && @request.auth.id != \"\" && a = \"<redacted>\""
+        );
     }
 
     #[test]
@@ -1838,6 +1894,21 @@ mod tests {
         assert_eq!(d["pics"].as_array().unwrap().len(), 2);
         assert_ne!(file_id("posts", "abc123", "a.png"), file_id("posts", "abc123", "b.png"));
         assert!(file_id("posts", "x", "y").len() <= 36);
+    }
+
+    #[test]
+    fn only_an_updated_set_on_every_write_checks_a_copy() {
+        let c = |f: Value| PbCollection::from_json(&json!({"name": "users", "type": "auth", "fields": [f]})).unwrap();
+        assert!(c(json!({"name": "updated", "type": "autodate", "onUpdate": true})).has_updated());
+        assert!(!c(json!({"name": "updated", "type": "autodate", "onUpdate": false})).has_updated());
+        assert!(!c(json!({"name": "updated", "type": "text"})).has_updated());
+    }
+
+    #[test]
+    fn labels_are_added_never_replaced() {
+        assert_eq!(merged_labels(Some(&json!(["vip"])), "users"), Some(vec!["vip".to_string(), "users".to_string()]));
+        assert_eq!(merged_labels(Some(&json!(["users", "vip"])), "users"), None);
+        assert_eq!(merged_labels(None, "users"), Some(vec!["users".to_string()]));
     }
 
     #[test]

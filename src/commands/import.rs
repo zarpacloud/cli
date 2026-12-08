@@ -399,7 +399,13 @@ fn pocketbase_import(
     let base = Endpoint::parse(url).map_err(|e| usage(format!("--url: {e}")))?;
     // A wrong file fails before anything else is asked.
     let sqlite = match &args.sqlite {
-        Some(p) => Some(Direct::open_sqlite(p).map_err(|e| usage(format!("--sqlite: {e:#}")))?),
+        Some(p) => {
+            let d = Direct::open_sqlite(p).map_err(|e| usage(format!("--sqlite: {e:#}")))?;
+            if let Some(w) = Direct::wal_warning(p) {
+                let _ = writeln!(err, "{}", term::line(&w));
+            }
+            Some(d)
+        }
         None => None,
     };
     let tag = format!("pocketbase:{}", base.base());

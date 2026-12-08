@@ -106,7 +106,7 @@ fn users_collection() -> Value {
             {"name": "verified", "type": "bool", "system": true},
             {"name": "name", "type": "text", "max": 255},
             {"name": "avatar", "type": "file", "maxSelect": 1, "maxSize": 0},
-            {"name": "created", "type": "autodate"}, {"name": "updated", "type": "autodate"}],
+            {"name": "created", "type": "autodate"}, {"name": "updated", "type": "autodate", "onUpdate": true}],
         "indexes": ["CREATE UNIQUE INDEX `idx_tokenKey_pbc_users` ON `users` (`tokenKey`)",
                     "CREATE UNIQUE INDEX `idx_email_pbc_users` ON `users` (`email`) WHERE `email` != ''"]})
 }
@@ -130,7 +130,7 @@ fn posts_collection() -> Value {
             {"name": "notes", "type": "text", "hidden": true},
             {"name": "published", "type": "bool"},
             {"name": "when", "type": "date"},
-            {"name": "created", "type": "autodate"}, {"name": "updated", "type": "autodate"}],
+            {"name": "created", "type": "autodate"}, {"name": "updated", "type": "autodate", "onUpdate": true}],
         "indexes": ["CREATE UNIQUE INDEX `idx_slug` ON `posts` (`slug`)"]})
 }
 
@@ -412,6 +412,18 @@ fn sqlite_copy_gives_hashes_only_where_it_is_as_new_as_the_record() {
         assert!(!db_dir.path().join(side).exists(), "{side} was created");
     }
 
+    // A non-empty -wal beside the file: a live database, warned about.
+    let live = db_dir.path().join("live.db");
+    std::fs::copy(&db, &live).unwrap();
+    std::fs::write(db_dir.path().join("live.db-wal"), b"not checkpointed").unwrap();
+    let w3 = world(&target);
+    let mut a = w3.args(&src, "users");
+    a.sqlite = Some(live);
+    a.dry_run = true;
+    let (code, _, err) = w3.run(&target, &a);
+    assert_eq!(code, exit::OK, "{err}");
+    assert!(err.contains("live.db-wal holds changes") && err.contains("consistent copy"), "{err}");
+
     // A data.db of another PocketBase is refused before anything is copied.
     let other = db_dir.path().join("other.db");
     rusqlite::Connection::open(&other).unwrap().execute_batch("CREATE TABLE _collections (id TEXT);").unwrap();
@@ -426,7 +438,13 @@ fn sqlite_copy_gives_hashes_only_where_it_is_as_new_as_the_record() {
 #[test]
 fn taken_id_or_email_is_a_conflict_and_gets_no_profile() {
     let (src, target) = (MockServer::start(), MockServer::start());
-    source(&src, users_records(), json!([]));
+    let mut users = users_records();
+    // No email on PocketBase; on Zarpa the id belongs to someone with one.
+    users
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "u3", "email": "", "name": "Cy", "updated": "2024-01-01 00:00:00.000Z"}));
+    source(&src, users, json!([]));
     sql_api(&src);
     let w = world(&target);
     // Both creates answer 409; u1 is the same person (an earlier run), u2's email belongs to someone else.
@@ -438,7 +456,14 @@ fn taken_id_or_email_is_a_conflict_and_gets_no_profile() {
         when.method(POST).path("/v1/users");
         then.status(409).json_body(json!({"type": "user_already_exists", "message": "x", "code": 409}));
     });
-    target_users(&target, &[("u1", ANA_EMAIL)]);
+    target.mock(|when, then| {
+        when.method(GET).path("/v1/users/u1");
+        then.status(200).json_body(json!({"$id": "u1", "email": ANA_EMAIL, "labels": ["vip"]}));
+    });
+    target.mock(|when, then| {
+        when.method(GET).path("/v1/users/u3");
+        then.status(200).json_body(json!({"$id": "u3", "email": "other@example.com", "labels": ["admins"]}));
+    });
     target.mock(|when, then| {
         when.method(GET).path("/v1/users/u2");
         then.status(404).json_body(json!({"type": "user_not_found", "message": "x", "code": 404}));
@@ -449,9 +474,11 @@ fn taken_id_or_email_is_a_conflict_and_gets_no_profile() {
     assert_eq!(code, exit::RUNTIME, "the conflict is a failure: {out}\n{err}");
     assert!(out.contains("user u2: its id or email is already used by another Zarpa user"), "{out}");
     let b = bodies.lock().unwrap().clone();
-    // The same user existed: label and verification set again; the other gets nothing.
-    assert_eq!(json_at(&b, "/v1/users/u1/labels")["labels"], json!(["users"]));
+    // The same user existed: the label is added to its labels, never replacing them; the others get nothing.
+    assert_eq!(json_at(&b, "/v1/users/u1/labels")["labels"], json!(["vip", "users"]));
     assert!(by(&b, "/v1/users/u2/labels").is_empty());
+    assert!(out.contains("user u3: its id or email is already used"), "{out}");
+    assert!(by(&b, "/v1/users/u3/labels").is_empty() && by(&b, "/v1/users/u3/verification").is_empty());
     let docs: Vec<Value> = by(&b, "/v1/databases/main/collections/users/documents")
         .iter()
         .map(|s| serde_json::from_str(s).unwrap())
