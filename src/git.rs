@@ -1,6 +1,7 @@
-//! Git as the CLI uses it: status checks, and a first repository for a
-//! folder that has none (`zarpa link`, `zarpa init`). The first commit is
-//! made with the person's own configured identity (`user.name`,
+//! Git as the CLI uses it: status checks, the GitHub repository, branch
+//! and folder a folder sits in (`zarpa github connect`), and a first
+//! repository for a folder that has none (`zarpa link`, `zarpa init`).
+//! The first commit is made with the person's own configured identity (`user.name`,
 //! `user.email`) and a plain message: never another author, never an
 //! attribution line. Every call runs `git` without a shell, with
 //! `-C <dir>` and no stdin.
@@ -184,6 +185,85 @@ impl Git {
         }
         out
     }
+}
+
+impl Git {
+    /// The `owner/name` of the `origin` remote when it is on GitHub. The
+    /// remote's URL is read and parsed here, never returned or printed: it
+    /// may carry credentials (`https://user:token@github.com/...`).
+    pub fn remote_repo(&self, dir: &Path) -> Option<String> {
+        github_repo_of(&self.out(dir, &["remote", "get-url", "origin"])?)
+    }
+
+    /// The branch checked out in `dir`; `None` with a detached HEAD or
+    /// outside a repository.
+    pub fn current_branch(&self, dir: &Path) -> Option<String> {
+        self.out(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).filter(|b| !b.is_empty())
+    }
+
+    /// `dir` relative to the root of its repository (`apps/web`), `""` at
+    /// the root; `None` outside a repository.
+    pub fn path_in_repo(&self, dir: &Path) -> Option<String> {
+        let prefix = self.out(dir, &["rev-parse", "--show-prefix"])?;
+        Some(prefix.trim_end_matches('/').to_string())
+    }
+}
+
+/// `owner/name` of a GitHub remote URL: `git@github.com:o/n(.git)`,
+/// `https://github.com/o/n(.git)`, `ssh://git@github.com[:port]/o/n` (and
+/// `git://`). Any other host, or a path that is not exactly owner and
+/// name, is `None`. Credentials in the URL are dropped with the rest.
+pub fn github_repo_of(remote: &str) -> Option<String> {
+    let remote = remote.trim();
+    let path = if remote.contains("://") {
+        let u = url::Url::parse(remote).ok()?;
+        if !matches!(u.scheme(), "https" | "http" | "ssh" | "git" | "git+ssh") {
+            return None;
+        }
+        if !is_github_host(u.host_str()?) {
+            return None;
+        }
+        u.path().to_string()
+    } else {
+        // scp-like `[user@]host:path`.
+        let (head, path) = remote.split_once(':')?;
+        let host = head.rsplit('@').next()?;
+        if !is_github_host(host) {
+            return None;
+        }
+        path.to_string()
+    };
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let parts: Vec<&str> = path.split('/').collect();
+    let [owner, name] = parts.as_slice() else { return None };
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p != "."
+            && p != ".."
+            && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    (ok(owner) && ok(name)).then(|| format!("{owner}/{name}"))
+}
+
+fn is_github_host(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    h == "github.com" || h == "www.github.com"
+}
+
+/// [`Git::remote_repo`] with this machine's configuration.
+pub fn remote_repo(dir: &Path) -> Option<String> {
+    Git::system().remote_repo(dir)
+}
+
+/// [`Git::current_branch`] with this machine's configuration.
+pub fn current_branch(dir: &Path) -> Option<String> {
+    Git::system().current_branch(dir)
+}
+
+/// [`Git::path_in_repo`] with this machine's configuration.
+pub fn path_in_repo(dir: &Path) -> Option<String> {
+    Git::system().path_in_repo(dir)
 }
 
 /// [`Git::is_dirty`] with this machine's configuration.
