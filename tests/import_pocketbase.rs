@@ -127,6 +127,7 @@ fn posts_collection() -> Value {
             {"name": "secret", "type": "file", "maxSelect": 1, "protected": true, "maxSize": 3000000},
             {"name": "views", "type": "number", "onlyInt": true},
             {"name": "rating", "type": "number"},
+            {"name": "notes", "type": "text", "hidden": true},
             {"name": "published", "type": "bool"},
             {"name": "when", "type": "date"},
             {"name": "created", "type": "autodate"}, {"name": "updated", "type": "autodate"}],
@@ -169,8 +170,8 @@ fn source(s: &MockServer, users: Value, posts: Value) {
 
 fn users_records() -> Value {
     json!([
-        {"id": "u1", "email": ANA_EMAIL, "verified": true, "name": "Ana", "avatar": "", "created": "2024-01-01 00:00:00.000Z"},
-        {"id": "u2", "email": "bo@example.com", "verified": false, "name": "", "avatar": "bo_k2.png", "created": "2024-01-02 00:00:00.000Z"}
+        {"id": "u1", "email": ANA_EMAIL, "verified": true, "name": "Ana", "avatar": "", "created": "2024-01-01 00:00:00.000Z", "updated": "2024-01-01 00:00:00.000Z"},
+        {"id": "u2", "email": "bo@example.com", "verified": false, "name": "", "avatar": "bo_k2.png", "created": "2024-01-02 00:00:00.000Z", "updated": "2024-03-02 00:00:00.000Z"}
     ])
 }
 
@@ -188,8 +189,22 @@ fn sql_api(s: &MockServer) {
     });
     s.mock(|when, then| {
         when.method(POST).path("/api/sql").body_includes("FROM \\\"users\\\"");
-        then.status(200).json_body(json!({"rows": [["u1", HASH_ANA]]}));
+        then.status(200).json_body(json!({"rows": [["u1", "2024-01-01 00:00:00.000Z", HASH_ANA]]}));
     });
+    s.mock(|when, then| {
+        when.method(POST).path("/api/sql").body_includes("FROM \\\"posts\\\"").body_includes("\\\"notes\\\"");
+        then.status(200).json_body(json!({"rows": [["p1", "2024-01-06 10:00:00.000Z", "hidden note"]]}));
+    });
+}
+
+/// The engine's users: `GET /v1/users/{id}` answers each with its email.
+fn target_users(t: &MockServer, users: &[(&str, &str)]) {
+    for (id, email) in users {
+        t.mock(|when, then| {
+            when.method(GET).path(format!("/v1/users/{id}"));
+            then.status(200).json_body(json!({"$id": id, "email": email}));
+        });
+    }
 }
 
 fn file_routes(s: &MockServer) {
@@ -218,6 +233,7 @@ fn full_import_schema_users_data_files() {
     sql_api(&src);
     file_routes(&src);
     let w = world(&target);
+    target_users(&target, &[("u1", ANA_EMAIL), ("u2", "bo@example.com")]);
     let bodies: Bodies = Arc::new(Mutex::new(Vec::new()));
     target_create(&target, &bodies);
     let (code, out, err) = w.run(&target, &w.args(&src, "schema,users,data,files"));
@@ -290,6 +306,7 @@ fn full_import_schema_users_data_files() {
     assert_eq!(d["$createdAt"], "2024-01-05T10:00:00.000Z");
     let cover = file_id("posts", "p1", "cover_x.png");
     assert_eq!(d["cover"], json!(cover));
+    assert_eq!(d["notes"], "hidden note", "a hidden field the API left out is read through the SQL API");
     assert!(d.get("secret").is_none(), "an empty file field is left out");
     let profile_doc = by(&b, "/v1/databases/main/collections/users/documents");
     assert_eq!(profile_doc.len(), 2);
@@ -303,7 +320,7 @@ fn full_import_schema_users_data_files() {
 
     // The report: counts, the rules checklist with suggestions, the users without a password.
     assert!(out.contains("documents/posts") && out.contains("files/posts"), "{out}");
-    assert!(out.contains("posts: listRule \"\" → read(\"any\")"), "{out}");
+    assert!(out.contains("posts: listRule \"\" and viewRule \"\" → read(\"any\")"), "{out}");
     assert!(out.contains("updateRule \"author = @request.auth.id\" → turn on document security"), "{out}");
     assert!(out.contains("deleteRule null (locked) → grant no delete permission"), "{out}");
     assert!(out.contains("relation to users kept as the plain id"), "{out}");
@@ -341,6 +358,8 @@ fn dry_run_shows_the_plan_and_writes_nothing() {
         "files → bucket posts",
         "collection stats: skipped",
         "createRule \"@request.auth.id != \"\"\" → create(\"users\")",
+        "notes (text) → string (hidden: read directly)",
+        "Stop writes to PocketBase while it runs",
         "Dry run: nothing was copied.",
     ] {
         assert!(out.contains(want), "{want} in\n{out}");
@@ -348,7 +367,7 @@ fn dry_run_shows_the_plan_and_writes_nothing() {
 }
 
 #[test]
-fn sqlite_file_gives_hashes_when_the_server_has_no_sql_api() {
+fn sqlite_copy_gives_hashes_only_where_it_is_as_new_as_the_record() {
     let (src, target) = (MockServer::start(), MockServer::start());
     source(&src, users_records(), json!([]));
     // PocketBase before 0.39: no SQL API.
@@ -361,12 +380,18 @@ fn sqlite_file_gives_hashes_when_the_server_has_no_sql_api() {
     {
         let c = rusqlite::Connection::open(&db).unwrap();
         c.execute_batch(
-            "CREATE TABLE _collections (id TEXT PRIMARY KEY, name TEXT);
-             INSERT INTO _collections VALUES ('pbc_users', 'users');
-             CREATE TABLE users (id TEXT PRIMARY KEY, password TEXT, email TEXT);",
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE _collections (id TEXT PRIMARY KEY, name TEXT);
+             INSERT INTO _collections VALUES ('pbc_users', 'users'), ('pbc_posts', 'posts');
+             CREATE TABLE users (id TEXT PRIMARY KEY, password TEXT, email TEXT, updated TEXT);",
         )
         .unwrap();
-        c.execute("INSERT INTO users VALUES ('u1', ?1, 'x'), ('u2', ?2, 'y')", [HASH_ANA, HASH_ANA]).unwrap();
+        // u1 as new as the server's record; u2 changed since the copy (an old password).
+        c.execute(
+            "INSERT INTO users VALUES ('u1', ?1, 'x', '2024-01-01 00:00:00.000Z'), ('u2', ?1, 'y', '2024-01-02 00:00:00.000Z')",
+            [HASH_ANA],
+        )
+        .unwrap();
     }
     let before = std::fs::read(&db).unwrap();
     let w = world(&target);
@@ -377,10 +402,15 @@ fn sqlite_file_gives_hashes_when_the_server_has_no_sql_api() {
     let (code, out, err) = w.run(&target, &a);
     assert_eq!(code, exit::OK, "{out}\n{err}");
     let b = bodies.lock().unwrap().clone();
-    assert_eq!(by(&b, "/v1/users/bcrypt").len(), 2, "{b:?}");
-    assert!(by(&b, "/v1/users").is_empty());
-    assert!(!out.contains("must reset"), "{out}");
+    let with_hash = by(&b, "/v1/users/bcrypt");
+    assert_eq!(with_hash.len(), 1, "{b:?}");
+    assert!(with_hash[0].contains("\"u1\""));
+    assert_eq!(json_at(&b, "/v1/users")["userId"], "u2", "the stale hash is never used");
+    assert!(out.contains("1 user(s) have no password") && out.contains("stale backup, reset needed"), "{out}");
     assert_eq!(std::fs::read(&db).unwrap(), before, "the SQLite file is only read");
+    for side in ["data.db-wal", "data.db-shm"] {
+        assert!(!db_dir.path().join(side).exists(), "{side} was created");
+    }
 
     // A data.db of another PocketBase is refused before anything is copied.
     let other = db_dir.path().join("other.db");
@@ -391,6 +421,63 @@ fn sqlite_file_gives_hashes_when_the_server_has_no_sql_api() {
     let (code, _, err) = w2.run(&target, &a);
     assert_eq!(code, exit::RUNTIME, "{err}");
     assert!(err.contains("not this PocketBase's data.db"), "{err}");
+}
+
+#[test]
+fn taken_id_or_email_is_a_conflict_and_gets_no_profile() {
+    let (src, target) = (MockServer::start(), MockServer::start());
+    source(&src, users_records(), json!([]));
+    sql_api(&src);
+    let w = world(&target);
+    // Both creates answer 409; u1 is the same person (an earlier run), u2's email belongs to someone else.
+    target.mock(|when, then| {
+        when.method(POST).path("/v1/users/bcrypt");
+        then.status(409).json_body(json!({"type": "user_already_exists", "message": "x", "code": 409}));
+    });
+    target.mock(|when, then| {
+        when.method(POST).path("/v1/users");
+        then.status(409).json_body(json!({"type": "user_already_exists", "message": "x", "code": 409}));
+    });
+    target_users(&target, &[("u1", ANA_EMAIL)]);
+    target.mock(|when, then| {
+        when.method(GET).path("/v1/users/u2");
+        then.status(404).json_body(json!({"type": "user_not_found", "message": "x", "code": 404}));
+    });
+    let bodies: Bodies = Arc::new(Mutex::new(Vec::new()));
+    target_create(&target, &bodies);
+    let (code, out, err) = w.run(&target, &w.args(&src, "users,data"));
+    assert_eq!(code, exit::RUNTIME, "the conflict is a failure: {out}\n{err}");
+    assert!(out.contains("user u2: its id or email is already used by another Zarpa user"), "{out}");
+    let b = bodies.lock().unwrap().clone();
+    // The same user existed: label and verification set again; the other gets nothing.
+    assert_eq!(json_at(&b, "/v1/users/u1/labels")["labels"], json!(["users"]));
+    assert!(by(&b, "/v1/users/u2/labels").is_empty());
+    let docs: Vec<Value> = by(&b, "/v1/databases/main/collections/users/documents")
+        .iter()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(docs.len(), 1, "no profile document for a user Zarpa does not have: {docs:?}");
+    assert_eq!(docs[0]["documentId"], "u1");
+    assert!(out.contains("record users/u2: no Zarpa user with this id and email"), "{out}");
+    assert!(!out.contains("bo@example.com") && !w.state().contains("bo@example.com"));
+}
+
+#[test]
+fn hidden_fields_left_out_without_a_direct_read_are_reported() {
+    let (src, target) = (MockServer::start(), MockServer::start());
+    source(&src, json!([]), posts_records());
+    src.mock(|when, then| {
+        when.method(POST).path("/api/sql");
+        then.status(403).json_body(json!({"status": 403, "message": "Forbidden."}));
+    });
+    let w = world(&target);
+    let bodies: Bodies = Arc::new(Mutex::new(Vec::new()));
+    target_create(&target, &bodies);
+    let (code, out, err) = w.run(&target, &w.args(&src, "data"));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let doc = json_at(&bodies.lock().unwrap(), "/v1/databases/main/collections/posts/documents");
+    assert!(doc["data"].get("notes").is_none());
+    assert!(out.contains("hidden field(s) notes were not in PocketBase's answers"), "{out}");
 }
 
 #[test]
@@ -523,4 +610,38 @@ fn protected_large_file_streams_in_chunks_under_its_id() {
     assert_eq!(r[1].0, format!("bytes {}-{}/{total}", 5 * 1024 * 1024, total - 1));
     assert!(out.contains("files/posts"), "{out}");
     assert!(!out.contains("file_tok") && !w.state().contains("file_tok"));
+}
+
+#[test]
+fn dry_run_counts_emails_shared_by_auth_collections() {
+    let (src, target) = (MockServer::start(), MockServer::start());
+    src.mock(|when, then| {
+        when.method(POST).path("/api/collections/_superusers/auth-with-password");
+        then.status(200).json_body(json!({"token": TOKEN}));
+    });
+    let mut staff = users_collection();
+    staff["id"] = json!("pbc_staff");
+    staff["name"] = json!("staff");
+    src.mock(|when, then| {
+        when.method(GET).path("/api/collections");
+        then.status(200).json_body(json!({"totalPages": 1, "items": [users_collection(), staff]}));
+    });
+    for (coll, email) in [("users", ANA_EMAIL), ("staff", "ANA@example.com")] {
+        src.mock(|when, then| {
+            when.method(GET).path(format!("/api/collections/{coll}/records")).query_param("perPage", "1");
+            then.status(200).json_body(json!({"totalItems": 1, "items": []}));
+        });
+        src.mock(|when, then| {
+            when.method(GET).path(format!("/api/collections/{coll}/records")).query_param("perPage", "200");
+            then.status(200).json_body(json!({"items": [{"id": format!("{coll}1"), "email": email}]}));
+        });
+    }
+    sql_api(&src);
+    let w = world(&target);
+    let mut a = w.args(&src, "users");
+    a.dry_run = true;
+    let (code, out, err) = w.run(&target, &a);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("1 email(s) belong to users of more than one auth collection"), "{out}");
+    assert!(!out.contains(ANA_EMAIL) && !out.to_lowercase().contains("ana@example.com"));
 }

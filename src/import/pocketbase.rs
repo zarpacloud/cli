@@ -12,23 +12,31 @@
 //!   as the plain id (or ids) of the related record.
 //! - `users`: the records of every auth collection become Zarpa users with
 //!   the same id, email, name and verification, labelled with their
-//!   collection. Their bcrypt hashes are read from the superuser SQL API
-//!   (PocketBase 0.39+) or, with `--sqlite pb_data/data.db`, from
-//!   PocketBase's SQLite file opened read-only. Without either, users are
-//!   created without a password and must reset it: the report says so.
+//!   collection. A user whose id or email is already taken on Zarpa by
+//!   someone else is reported, never counted as imported. Their bcrypt
+//!   hashes are read directly ([`Direct`]): from the superuser SQL API
+//!   (PocketBase 0.39+) or, with `--sqlite`, from a copy of PocketBase's
+//!   `data.db` opened read-only and immutable, where a hash is used only
+//!   when the copy's `updated` equals the live record's (a stale copy
+//!   could bring back an old password). Otherwise users are created
+//!   without a password and the report says they must reset it.
 //! - `data`: records become documents keeping their id and dates; file
 //!   fields hold the Zarpa file ids the `files` phase uploads under
 //!   ([`file_id`], derived from the record and file name, so both phases
-//!   agree without a second write).
+//!   agree without a second write). Hidden fields, which the API may leave
+//!   out, are read directly too; without a direct read the report names
+//!   the hidden fields whose values did not arrive. A profile document of
+//!   an auth collection is written only when its user is on Zarpa.
 //! - `files`: each record file is streamed to a temporary file and
 //!   uploaded in 5 MiB chunks into the collection's bucket.
 //!
 //! API rules are not translated: the report lists each collection's rules
-//! with a suggested Zarpa permission ([`suggest`]). Lists are read by id
-//! (`id > cursor`), the cursor saved after each page, so `--resume`
-//! continues where a run stopped; an item already on Zarpa counts as
-//! existing. Nothing personal is printed or stored: ids, counts and error
-//! kinds only. Password hashes stay in memory.
+//! with a suggested Zarpa permission ([`suggest`], [`suggest_read`]) that
+//! is never broader than the rule. Lists are read by id (`id > cursor`),
+//! the cursor saved after each page, so `--resume` continues where a run
+//! stopped. Nothing personal is printed or stored: ids, counts and error
+//! kinds only (email literals in rules are redacted). Password hashes stay
+//! in memory.
 use super::state::{State, add_checksum};
 use super::{tally, target_failure};
 use crate::console::seg;
@@ -39,7 +47,7 @@ use crate::term;
 use anyhow::{Context, bail};
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -68,11 +76,19 @@ const URL_SIZE: i64 = 2048;
 const EMAIL_SIZE: i64 = 320;
 /// Ids of related records and files.
 const ID_SIZE: i64 = 255;
+/// The reason a user is not imported when its id or email is taken.
+const TAKEN: &str = "its id or email is already used by another Zarpa user (an earlier sign-up, or the same email in \
+                     another auth collection)";
 
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$").expect("id regex"));
 /// What may stand between quotes in a filter or SQL literal built here.
 static SAFE_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{1,255}$").expect("safe id regex"));
 static TABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_]{1,255}$").expect("table regex"));
+/// A file token in a URL a network error quotes.
+static TOKEN_QS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"token=[^&)\s]*").expect("token regex"));
+/// A quoted literal holding an `@` (an email) inside a rule.
+static EMAIL_LITERAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""[^"]*@[^"]*"|'[^']*@[^']*'"#).expect("email literal regex"));
 
 /// The phases `--only` names (all when `None`), in dependency order.
 pub fn phases(only: Option<&str>) -> Result<Vec<&'static str>, String> {
@@ -108,8 +124,13 @@ pub struct Source {
 
 fn short(e: &ApiError) -> String {
     // PocketBase's messages are generic, but a record's validation errors
-    // can quote data: only the status.
-    if e.status == 0 { e.message.clone() } else { format!("PocketBase answered {}", e.status) }
+    // can quote data: only the status. A network error quotes the URL,
+    // whose file token is a secret.
+    if e.status == 0 {
+        TOKEN_QS.replace_all(&e.message, "token=<redacted>").into_owned()
+    } else {
+        format!("PocketBase answered {}", e.status)
+    }
 }
 
 fn src_err(what: &str) -> impl Fn(ApiError) -> anyhow::Error + '_ {
@@ -134,7 +155,7 @@ impl Source {
                         "this PocketBase has no _superusers collection: zarpa imports from PocketBase 0.23 or newer \
                          (upgrade it first)"
                     ),
-                    Err(e) if e.status == 0 => bail!("cannot reach PocketBase: {}", e.message),
+                    Err(e) if e.status == 0 => bail!("cannot reach PocketBase: {}", short(&e)),
                     Err(e) => bail!(
                         "PocketBase refused the superuser sign-in ({}): check {EMAIL_ENV} and the password",
                         e.status
@@ -233,7 +254,8 @@ impl Source {
 
     /// Streams a record file into an anonymous temporary file (removed when
     /// dropped): its handle and size. `Err` with a reason for a file larger
-    /// than [`MAX_FILE_BYTES`].
+    /// than [`MAX_FILE_BYTES`] (refused before reading when the server says
+    /// its size) or missing on the server.
     pub fn download(
         &self,
         coll_id: &str,
@@ -242,6 +264,7 @@ impl Source {
         protected: bool,
     ) -> anyhow::Result<Result<(std::fs::File, u64), String>> {
         use std::io::{Read as _, Seek as _};
+        let too_large = || Ok(Err(format!("larger than {} MB", MAX_FILE_BYTES >> 20)));
         let mut query = Vec::new();
         if protected {
             let t = crate::http::json(
@@ -256,10 +279,15 @@ impl Source {
             Err(e) if e.status == 404 => return Ok(Err("not found on PocketBase".into())),
             Err(e) => return Err(src_err("a file")(e)),
         };
+        if resp.content_length().is_some_and(|n| n > MAX_FILE_BYTES) {
+            return too_large();
+        }
         let mut file = tempfile::tempfile().context("creating a temporary file")?;
-        let n = std::io::copy(&mut resp.take(MAX_FILE_BYTES + 1), &mut file).context("downloading a file")?;
+        let n = std::io::copy(&mut resp.take(MAX_FILE_BYTES + 1), &mut file).map_err(|e| {
+            anyhow::anyhow!("downloading a file: {}", TOKEN_QS.replace_all(&e.to_string(), "token=<redacted>"))
+        })?;
         if n > MAX_FILE_BYTES {
-            return Ok(Err(format!("larger than {} MB", MAX_FILE_BYTES >> 20)));
+            return too_large();
         }
         file.rewind()?;
         Ok(Ok((file, n)))
@@ -276,6 +304,8 @@ pub struct PbField {
     /// `autodate`, `select`, `json`, `file`, `relation`, `geoPoint`, `password`.
     pub kind: String,
     pub required: bool,
+    /// Left out of API answers (it may be left out for superusers too).
+    pub hidden: bool,
     pub max: i64,
     pub only_int: bool,
     pub max_select: u64,
@@ -296,6 +326,7 @@ impl PbField {
             name: s("name"),
             kind: s("type"),
             required: b("required"),
+            hidden: b("hidden"),
             max: n("max") as i64,
             only_int: b("onlyInt"),
             max_select: n("maxSelect") as u64,
@@ -317,6 +348,22 @@ impl PbField {
     fn multi(&self) -> bool {
         self.max_select > 1
     }
+
+    /// A value read directly from the database (SQL API or SQLite) in the
+    /// shape the records API gives it.
+    pub fn api_value(&self, v: Value) -> Value {
+        let parsed = |s: &str| serde_json::from_str::<Value>(s).ok();
+        match (self.kind.as_str(), v) {
+            ("bool", Value::Number(n)) => json!(n.as_f64().is_some_and(|f| f != 0.0)),
+            ("bool", Value::String(s)) => json!(matches!(s.as_str(), "1" | "true")),
+            ("number", Value::String(s)) => s.parse::<f64>().map_or(Value::Null, |f| json!(f)),
+            ("json" | "geoPoint", Value::String(s)) => parsed(&s).unwrap_or(Value::String(s)),
+            ("select" | "relation" | "file", Value::String(s)) if self.multi() => {
+                parsed(&s).filter(Value::is_array).unwrap_or(Value::String(s))
+            }
+            (_, v) => v,
+        }
+    }
 }
 
 /// A PocketBase collection.
@@ -330,12 +377,14 @@ pub struct PbCollection {
     pub fields: Vec<PbField>,
     /// `CREATE [UNIQUE] INDEX …` statements.
     pub indexes: Vec<String>,
-    /// `listRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`:
-    /// `None` is locked (superusers only), `""` is everyone.
+    /// The rules of [`RULES`] and, for auth collections, `authRule` and
+    /// `manageRule`: `None` is locked (superusers only), `""` is everyone.
     pub rules: Vec<(&'static str, Option<String>)>,
+    /// Auth: the fields people sign in with (`passwordAuth.identityFields`).
+    pub identity_fields: Vec<String>,
 }
 
-/// The rules and the permission each maps to.
+/// The record rules and the permission each maps to.
 pub const RULES: [(&str, &str); 5] = [
     ("listRule", "read"),
     ("viewRule", "read"),
@@ -343,6 +392,7 @@ pub const RULES: [(&str, &str); 5] = [
     ("updateRule", "update"),
     ("deleteRule", "delete"),
 ];
+const AUTH_RULES: [&str; 2] = ["authRule", "manageRule"];
 
 impl PbCollection {
     pub fn from_json(v: &Value) -> anyhow::Result<PbCollection> {
@@ -350,26 +400,42 @@ impl PbCollection {
         if v.get("fields").is_none() && v.get("schema").is_some() {
             bail!("this PocketBase is older than 0.23 (collections have a \"schema\"): upgrade it first, then import");
         }
+        let strings = |p: &str| -> Vec<String> {
+            v.pointer(p)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        };
         Ok(PbCollection {
             id: s("id"),
             name: s("name"),
             kind: s("type"),
             system: v.get("system").and_then(Value::as_bool).unwrap_or(false),
             fields: v.get("fields").and_then(Value::as_array).into_iter().flatten().map(PbField::from_json).collect(),
-            indexes: v
-                .get("indexes")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
+            indexes: strings("/indexes"),
+            rules: RULES
+                .iter()
+                .map(|(r, _)| *r)
+                .chain(AUTH_RULES)
+                .map(|r| (r, v.get(r).and_then(Value::as_str).map(str::to_string)))
                 .collect(),
-            rules: RULES.iter().map(|(r, _)| (*r, v.get(*r).and_then(Value::as_str).map(str::to_string))).collect(),
+            identity_fields: strings("/passwordAuth/identityFields"),
         })
     }
 
     pub fn is_auth(&self) -> bool {
         self.kind == "auth"
+    }
+
+    fn rule(&self, name: &str) -> Option<&str> {
+        self.rules.iter().find(|(r, _)| *r == name).and_then(|(_, v)| v.as_deref())
+    }
+
+    fn has_updated(&self) -> bool {
+        self.fields.iter().any(|f| f.name == "updated")
     }
 }
 
@@ -514,13 +580,26 @@ impl Plan {
     }
 
     pub fn file_fields(&self) -> Vec<&PbField> {
-        self.fields.iter().filter(|(f, t)| f.kind == "file" && matches!(t, Target::Attr(_))).map(|(f, _)| f).collect()
+        self.attr_fields().into_iter().filter(|f| f.kind == "file").collect()
+    }
+
+    /// Imported fields the API may leave out.
+    pub fn hidden_fields(&self) -> Vec<&PbField> {
+        self.attr_fields().into_iter().filter(|f| f.hidden && TABLE.is_match(&f.name)).collect()
+    }
+
+    fn attr_fields(&self) -> Vec<&PbField> {
+        self.fields.iter().filter(|(_, t)| matches!(t, Target::Attr(_))).map(|(f, _)| f).collect()
     }
 }
 
 /// The plan of every collection.
 pub fn plan(collections: &[PbCollection]) -> Vec<Plan> {
     let names: BTreeMap<String, String> = collections.iter().map(|c| (c.id.clone(), c.name.clone())).collect();
+    let mut labels: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for c in collections.iter().filter(|c| !c.system && c.is_auth()) {
+        labels.entry(label(&c.name)).or_default().push(&c.name);
+    }
     collections
         .iter()
         .filter(|c| !c.system)
@@ -544,21 +623,86 @@ pub fn plan(collections: &[PbCollection]) -> Vec<Plan> {
             let attrs = p.attributes();
             for sql in &c.indexes {
                 match index(sql, &attrs, c.is_auth()) {
-                    Ok(Some(ix)) => p.indexes.push(ix),
+                    Ok(Some((ix, note))) => {
+                        p.indexes.push(ix);
+                        p.notes.extend(note.map(|n| format!("collection {}: {n}", c.name)));
+                    }
                     Ok(None) => {}
                     Err(why) => {
                         p.notes.push(format!("collection {}: index not imported ({why}): {}", c.name, short_sql(sql)))
                     }
                 }
             }
-            for (rule, perm) in RULES {
-                let value = c.rules.iter().find(|(r, _)| *r == rule).and_then(|(_, v)| v.as_deref());
-                let shown = value.map_or_else(|| "null (locked)".to_string(), |v| format!("\"{}\"", short_sql(v)));
-                p.notes.push(format!("collection {}: {rule} {shown} → {}", c.name, suggest(perm, value)));
+            p.notes.extend(rule_lines(c));
+            if c.is_auth() {
+                let l = label(&c.name);
+                let shared = labels.get(&l).filter(|n| n.len() > 1).map(|n| {
+                    format!(
+                        " (shared with {}: tell them apart by id)",
+                        n.iter().filter(|x| **x != c.name).cloned().collect::<Vec<_>>().join(", ")
+                    )
+                });
+                p.notes.push(format!(
+                    "auth collection {}: imported users carry the label {l}{}; people who sign up later do not get \
+                     it unless the code adds it (users.updateLabels with a server key)",
+                    c.name,
+                    shared.unwrap_or_default()
+                ));
+                let others: Vec<&str> =
+                    c.identity_fields.iter().map(String::as_str).filter(|f| *f != "email").collect();
+                if !others.is_empty() {
+                    p.notes.push(format!(
+                        "auth collection {}: people could sign in with {}; Zarpa signs in with the email, so tell \
+                         them",
+                        c.name,
+                        others.join(", ")
+                    ));
+                }
             }
             p
         })
         .collect()
+}
+
+/// The checklist lines of a collection's rules.
+fn rule_lines(c: &PbCollection) -> Vec<String> {
+    let shown = |name: &str| {
+        c.rule(name).map_or_else(|| "null (locked)".to_string(), |v| format!("\"{}\"", short_sql(&redact(v))))
+    };
+    let mut out = vec![format!(
+        "collection {}: listRule {} and viewRule {} → {}",
+        c.name,
+        shown("listRule"),
+        shown("viewRule"),
+        suggest_read(c.rule("listRule"), c.rule("viewRule"))
+    )];
+    for (rule, perm) in &RULES[2..] {
+        out.push(format!("collection {}: {rule} {} → {}", c.name, shown(rule), suggest(perm, c.rule(rule))));
+    }
+    if c.is_auth() {
+        let auth = match c.rule("authRule") {
+            Some("") => "nothing to set: Zarpa lets every active user sign in".to_string(),
+            None => "sign-in was locked: block these users on Zarpa (users.updateStatus) if it must stay so".into(),
+            Some(_) => "no direct equivalent: Zarpa has no sign-in rule; block the users who must not sign in \
+                        (users.updateStatus) or check it in a function"
+                .into(),
+        };
+        out.push(format!("collection {}: authRule {} → {auth}", c.name, shown("authRule")));
+        let manage = match c.rule("manageRule") {
+            None => "nothing to set: on Zarpa only server keys manage other accounts".to_string(),
+            Some(_) => "no direct equivalent: people who managed other accounts need a function that acts with a \
+                        server key after checking them"
+                .into(),
+        };
+        out.push(format!("collection {}: manageRule {} → {manage}", c.name, shown("manageRule")));
+    }
+    out
+}
+
+/// A rule's email literals as `"<redacted>"`: the checklist goes into the
+/// state file, which never holds an email.
+fn redact(rule: &str) -> String {
+    EMAIL_LITERAL.replace_all(rule, "\"<redacted>\"").into_owned()
 }
 
 fn short_sql(s: &str) -> String {
@@ -572,28 +716,47 @@ static INDEX_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("index regex")
 });
+/// `… WHERE col != ''`: empty values are left out on Zarpa, so on that
+/// same column it is a plain index.
+static NOT_EMPTY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)^(.*\))\s*WHERE\s+[`"\[]?([A-Za-z0-9_]+)[`"\]]?\s*!=\s*''\s*;?\s*$"#).expect("where regex")
+});
 static WHERE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bWHERE\b").expect("where regex"));
 
-/// The Zarpa index of a `CREATE [UNIQUE] INDEX` statement. `Ok(None)` for
-/// an index on account fields (Zarpa keeps accounts unique itself).
-pub fn index(sql: &str, attrs: &[Attribute], auth: bool) -> Result<Option<Index>, String> {
-    if WHERE_RE.is_match(sql) {
-        return Err("a partial index (WHERE)".into());
-    }
-    let c = INDEX_RE.captures(sql).ok_or("not a plain CREATE INDEX")?;
+/// The Zarpa index of a `CREATE [UNIQUE] INDEX` statement, with a note
+/// when it differs. `Ok(None)` for an index on one account field (Zarpa
+/// keeps accounts unique itself) or on the id.
+pub fn index(sql: &str, attrs: &[Attribute], auth: bool) -> Result<Option<(Index, Option<String>)>, String> {
+    let (sql, not_empty) = match NOT_EMPTY.captures(sql) {
+        Some(c) => (c[1].to_string(), Some(c[2].to_string())),
+        None if WHERE_RE.is_match(sql) => return Err("a partial index (WHERE)".into()),
+        None => (sql.to_string(), None),
+    };
+    let c = INDEX_RE.captures(&sql).ok_or("not a plain CREATE INDEX")?;
     let unique = c.get(1).is_some();
-    let (mut keys, mut orders) = (Vec::new(), Vec::new());
-    for col in c[3].split(',') {
+    let cols: Vec<&str> = c[3].split(',').collect();
+    let (mut keys, mut orders, mut nocase) = (Vec::new(), Vec::new(), false);
+    for col in &cols {
         let mut words = col.split_whitespace();
         let name = words.next().unwrap_or_default().trim_matches(|ch| matches!(ch, '`' | '"' | '[' | ']'));
-        let desc = col.to_ascii_uppercase().split_whitespace().any(|w| w == "DESC");
+        let upper = col.to_ascii_uppercase();
+        let desc = upper.split_whitespace().any(|w| w == "DESC");
+        nocase |= upper.contains("NOCASE");
+        if let Some(w) = &not_empty
+            && (cols.len() > 1 || w != name)
+        {
+            return Err("a partial index (WHERE)".into());
+        }
         if auth && AUTH_FIELDS.contains(&name) {
-            return Ok(None);
+            if cols.len() == 1 {
+                return Ok(None);
+            }
+            return Err(format!("it includes the account field {name}"));
         }
         let key = match name {
             "created" => "$createdAt".to_string(),
             "updated" => "$updatedAt".to_string(),
-            "id" => return Ok(None),
+            "id" if cols.len() == 1 => return Ok(None),
             n if attrs.iter().any(|a| a.key == n) => n.to_string(),
             n if TABLE.is_match(n) => return Err(format!("field {n} is not imported")),
             _ => return Err("an expression index".into()),
@@ -609,7 +772,13 @@ pub fn index(sql: &str, attrs: &[Attribute], auth: bool) -> Result<Option<Index>
         let h: String = Sha256::digest(name.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
         format!("ix_{h}")
     };
-    Ok(Some(Index { key, kind: if unique { IndexType::Unique } else { IndexType::Key }, attributes: keys, orders }))
+    let note = nocase.then(|| {
+        format!("index {key} ignored case (COLLATE NOCASE) on PocketBase and is case-sensitive on Zarpa: store the values in one case")
+    });
+    Ok(Some((
+        Index { key, kind: if unique { IndexType::Unique } else { IndexType::Key }, attributes: keys, orders },
+        note,
+    )))
 }
 
 static OWNER: LazyLock<Regex> = LazyLock::new(|| {
@@ -622,48 +791,108 @@ static AUTH_COLLECTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^@request\.auth\.collectionName\s*=\s*["']([A-Za-z0-9_]+)["']$"#).expect("collection regex")
 });
 
-/// The Zarpa permission that matches a PocketBase rule for `perm`
-/// (`read`, `create`, `update`, `delete`), as advice: rules are never
-/// applied automatically.
-pub fn suggest(perm: &str, rule: Option<&str>) -> String {
-    let Some(rule) = rule else {
-        return format!("grant no {perm} permission: only server keys reach it");
-    };
+/// Who a PocketBase rule lets in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Access {
+    /// `null`: superusers only.
+    Locked,
+    /// `""`: everyone.
+    Any,
+    /// `@request.auth.id != ""`.
+    Users,
+    /// `@request.auth.collectionName = "x"`.
+    Label(String),
+    /// `field = @request.auth.id` (or `?=` for several users).
+    Owner { field: String, many: bool },
+    /// Anything else.
+    Custom,
+}
+
+impl Access {
+    /// How wide it is: comparable only between different ranks.
+    fn rank(&self) -> u8 {
+        match self {
+            Access::Locked => 0,
+            Access::Label(_) | Access::Owner { .. } | Access::Custom => 1,
+            Access::Users => 2,
+            Access::Any => 3,
+        }
+    }
+}
+
+pub fn classify(rule: Option<&str>) -> Access {
+    let Some(rule) = rule else { return Access::Locked };
+    if rule.trim().is_empty() {
+        return Access::Any;
+    }
     let clauses: Vec<&str> = rule
         .split("&&")
         .map(str::trim)
         .map(|c| c.trim_start_matches('(').trim_end_matches(')').trim())
         .filter(|c| !c.is_empty())
         .collect();
-    if rule.trim().is_empty() {
-        return format!("{perm}(\"any\") (everyone, signed in or not)");
-    }
     // `@request.auth.id != ""` adds nothing to an owner or collection check.
     let rest: Vec<&str> = clauses.iter().copied().filter(|c| !SIGNED_IN.is_match(c)).collect();
     match rest.as_slice() {
-        [] => format!("{perm}(\"users\") (any signed-in user)"),
+        [] => Access::Users,
         [one] if AUTH_COLLECTION.is_match(one) => {
-            let c = &AUTH_COLLECTION.captures(one).expect("matched")[1];
-            format!("{perm}(\"label:{}\") (imported users carry their collection as a label)", label(c))
+            Access::Label(label(&AUTH_COLLECTION.captures(one).expect("matched")[1]))
         }
         [one] if OWNER.is_match(one) => {
             let caps = OWNER.captures(one).expect("matched");
-            let field = caps.get(1).or_else(|| caps.get(4)).map_or("", |m| m.as_str());
-            let many = caps.get(2).or_else(|| caps.get(3)).is_some();
-            if perm == "create" {
-                return format!(
-                    "create(\"users\") on the collection, and the code sets {field} to the signed-in user (a function \
-                     can enforce it)"
-                );
-            }
-            let each = if many { format!("each user in {field}") } else { format!("the user in {field}") };
+            let field = caps.get(1).or_else(|| caps.get(4)).map_or("", |m| m.as_str()).to_string();
+            Access::Owner { field, many: caps.get(2).or_else(|| caps.get(3)).is_some() }
+        }
+        _ => Access::Custom,
+    }
+}
+
+fn suggest_access(perm: &str, a: &Access) -> String {
+    match a {
+        Access::Locked => format!("grant no {perm} permission: only server keys reach it"),
+        Access::Any => format!("{perm}(\"any\") (everyone, signed in or not)"),
+        Access::Users => format!("{perm}(\"users\") (any signed-in user)"),
+        Access::Label(l) => format!("{perm}(\"label:{l}\") (imported users carry their collection as a label)"),
+        Access::Owner { field, .. } if perm == "create" => format!(
+            "no bare create(\"users\") (it would let anyone create records for anyone): create them through a \
+             function that sets {field} to the caller and, with document security on, gives the creator \
+             read(\"user:<id>\"), update(\"user:<id>\") and delete(\"user:<id>\") on the document"
+        ),
+        Access::Owner { field, many } => {
+            let each = if *many { format!("each user in {field}") } else { format!("the user in {field}") };
             format!("turn on document security and give {perm}(\"user:<id>\") on each document to {each}")
         }
-        _ => format!(
+        Access::Custom => format!(
             "no direct equivalent: express it with teams, labels or document permissions, or check it in a function \
              ({perm})"
         ),
     }
+}
+
+/// The Zarpa permission that matches a PocketBase rule for `perm`
+/// (`create`, `update`, `delete`), as advice: rules are never applied.
+pub fn suggest(perm: &str, rule: Option<&str>) -> String {
+    suggest_access(perm, &classify(rule))
+}
+
+/// Zarpa's `read` both lists and views, so it is suggested from both rules
+/// and never wider than either: the narrower one when they differ, and no
+/// suggestion when they cannot be compared.
+pub fn suggest_read(list: Option<&str>, view: Option<&str>) -> String {
+    let (l, v) = (classify(list), classify(view));
+    if l == v {
+        return suggest_access("read", &l);
+    }
+    let narrow = if l.rank() <= v.rank() { &l } else { &v };
+    if l.rank() == v.rank() || *narrow == Access::Custom {
+        return "no direct equivalent: listRule and viewRule differ and Zarpa's read also lists; use document \
+                permissions or read through a function"
+            .into();
+    }
+    format!(
+        "{} (the narrower of listRule and viewRule: Zarpa's read also lists, so the wider one is not kept)",
+        suggest_access("read", narrow)
+    )
 }
 
 /// The label an auth collection's users carry (letters and digits, at most 36).
@@ -745,29 +974,58 @@ pub fn to_document(p: &Plan, record: &Value) -> Result<Value, String> {
     Ok(Value::Object(doc))
 }
 
-// --------------------------------------------------------- password hashes
+// --------------------------------------------- what the API does not give
 
-/// Where the users' bcrypt hashes come from.
-pub enum Hashes {
-    /// PocketBase's `data.db`, opened read-only.
+/// Where values the records API does not give (password hashes, hidden
+/// fields) are read from.
+pub enum Direct {
+    /// A copy of PocketBase's `data.db`, opened read-only and immutable.
     Sqlite(rusqlite::Connection),
     /// The superuser SQL API (PocketBase 0.39+).
     Api,
-    /// None: users are created without a password (the reason).
+    /// None: users are created without a password, hidden fields may not
+    /// arrive (the reason).
     Unavailable(String),
 }
 
-impl Hashes {
-    /// Opens `path` read-only (and `query_only`): nothing can be written.
-    pub fn open_sqlite(path: &Path) -> anyhow::Result<Hashes> {
+/// One row read directly: its `updated` (empty when the collection has
+/// none) and the columns asked for.
+#[derive(Debug, Clone, Default)]
+pub struct Row {
+    pub updated: String,
+    pub values: Map<String, Value>,
+}
+
+fn sql_value(v: rusqlite::types::ValueRef<'_>) -> Value {
+    use rusqlite::types::ValueRef;
+    match v {
+        ValueRef::Integer(i) => json!(i),
+        ValueRef::Real(f) => json!(f),
+        ValueRef::Text(t) => json!(String::from_utf8_lossy(t)),
+        ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+    }
+}
+
+impl Direct {
+    /// Opens `path` as `file:…?mode=ro&immutable=1` with `query_only`:
+    /// nothing is written, no `-wal` or `-shm` file is created, and a live
+    /// database's uncheckpointed changes are not seen (records whose
+    /// `updated` differs then get no hash). Point it at a consistent copy
+    /// (`sqlite3 data.db ".backup copy.db"`, a PocketBase backup) or the
+    /// file of a stopped PocketBase.
+    pub fn open_sqlite(path: &Path) -> anyhow::Result<Direct> {
         use rusqlite::OpenFlags;
         let meta = std::fs::metadata(path).with_context(|| format!("cannot read {}", path.display()))?;
         if !meta.is_file() {
-            bail!("{} is not a file (pass PocketBase's pb_data/data.db)", path.display());
+            bail!("{} is not a file (pass a copy of PocketBase's pb_data/data.db)", path.display());
         }
+        let abs = std::path::absolute(path)?;
+        let mut uri = url::Url::from_file_path(&abs)
+            .map_err(|()| anyhow::anyhow!("{} cannot be opened as a SQLite URI", path.display()))?;
+        uri.set_query(Some("mode=ro&immutable=1"));
         let conn = rusqlite::Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            uri.as_str(),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .with_context(|| format!("cannot open {} as SQLite", path.display()))?;
         conn.execute_batch("PRAGMA query_only = 1;")?;
@@ -779,34 +1037,40 @@ impl Hashes {
         if ok == 0 {
             bail!("{} is not a PocketBase data.db (it has no _collections table)", path.display());
         }
-        Ok(Hashes::Sqlite(conn))
+        Ok(Direct::Sqlite(conn))
     }
 
     /// The SQL API when this PocketBase has it, else unavailable.
-    pub fn probe(src: &Source) -> Hashes {
+    pub fn probe(src: &Source) -> Direct {
         match src.sql("SELECT 1") {
-            Ok(_) => Hashes::Api,
-            Err(e) => Hashes::Unavailable(format!(
-                "PocketBase does not read password hashes through its API here ({}; its SQL API is in 0.39+): pass \
-                 --sqlite pb_data/data.db to keep passwords",
+            Ok(_) => Direct::Api,
+            Err(e) => Direct::Unavailable(format!(
+                "PocketBase does not answer its SQL API here ({}; it is in 0.39+): pass --sqlite with a copy of \
+                 pb_data/data.db to keep passwords and hidden fields",
                 if e.status == 0 { e.kind } else { e.status.to_string() }
             )),
         }
     }
 
+    pub fn available(&self) -> bool {
+        !matches!(self, Direct::Unavailable(_))
+    }
+
     pub fn describe(&self) -> String {
         match self {
-            Hashes::Sqlite(_) => "with their bcrypt password hashes (from --sqlite, read-only)".into(),
-            Hashes::Api => "with their bcrypt password hashes (through the superuser SQL API)".into(),
-            Hashes::Unavailable(why) => format!("WITHOUT passwords: they must reset them ({why})"),
+            Direct::Sqlite(_) => {
+                "with their bcrypt password hashes from --sqlite (only where the copy is as new as the record)".into()
+            }
+            Direct::Api => "with their bcrypt password hashes (through the superuser SQL API)".into(),
+            Direct::Unavailable(why) => format!("WITHOUT passwords: they must reset them ({why})"),
         }
     }
 
-    /// Checks a `--sqlite` file holds these auth collections (the same
+    /// Checks a `--sqlite` file holds these collections (the same
     /// PocketBase), before anything is copied.
-    pub fn check(&self, auth: &[&PbCollection]) -> anyhow::Result<()> {
-        let Hashes::Sqlite(conn) = self else { return Ok(()) };
-        for c in auth {
+    pub fn check(&self, collections: &[&PbCollection]) -> anyhow::Result<()> {
+        let Direct::Sqlite(conn) = self else { return Ok(()) };
+        for c in collections {
             let n: i64 = conn.query_row("SELECT count(*) FROM _collections WHERE id = ?1", [&c.id], |r| r.get(0))?;
             if n == 0 {
                 bail!(
@@ -819,51 +1083,89 @@ impl Hashes {
         Ok(())
     }
 
-    /// The hashes of `ids` in auth collection `coll` (ids not found, or
-    /// unsafe to quote, are missing from the map).
-    pub fn of(&self, src: &Source, coll: &str, ids: &[&str]) -> anyhow::Result<BTreeMap<String, String>> {
+    /// `columns` of the records `ids` of `coll`, by id (ids not found, or
+    /// unsafe to quote, are missing).
+    pub fn rows(
+        &self,
+        src: &Source,
+        coll: &PbCollection,
+        columns: &[&str],
+        ids: &[&str],
+    ) -> anyhow::Result<BTreeMap<String, Row>> {
         let ids: Vec<&str> = ids.iter().copied().filter(|i| SAFE_ID.is_match(i)).collect();
-        if ids.is_empty() || !TABLE.is_match(coll) {
-            return Ok(BTreeMap::new());
-        }
+        let columns: Vec<&str> = columns.iter().copied().filter(|c| TABLE.is_match(c)).collect();
         let mut out = BTreeMap::new();
+        if ids.is_empty() || columns.is_empty() || !TABLE.is_match(&coll.name) {
+            return Ok(out);
+        }
+        // The table, the columns and the ids were checked against strict
+        // patterns above, so neither quoting can be broken out of.
+        let updated = if coll.has_updated() { "\"updated\"" } else { "''" };
+        let cols = columns.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
+        let select = format!("SELECT id, {updated}, {cols} FROM \"{}\" WHERE id IN", coll.name);
+        let mut push = |cells: Vec<Value>| {
+            let mut it = cells.into_iter();
+            let id = it.next().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            let updated = it.next().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            let values = columns.iter().map(|c| (c.to_string(), it.next().unwrap_or(Value::Null))).collect();
+            out.insert(id, Row { updated, values });
+        };
         match self {
-            Hashes::Unavailable(_) => {}
-            Hashes::Sqlite(conn) => {
+            Direct::Unavailable(_) => {}
+            Direct::Sqlite(conn) => {
                 let marks = vec!["?"; ids.len()].join(",");
-                let mut st = conn.prepare(&format!("SELECT id, password FROM \"{coll}\" WHERE id IN ({marks})"))?;
-                let rows = st.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-                })?;
-                for row in rows {
-                    if let (id, Some(h)) = row? {
-                        out.insert(id, h);
-                    }
+                let mut st = conn.prepare(&format!("{select} ({marks})"))?;
+                let n = columns.len() + 2;
+                let mut rows = st.query(rusqlite::params_from_iter(ids.iter()))?;
+                while let Some(r) = rows.next()? {
+                    push((0..n).map(|i| r.get_ref(i).map_or(Value::Null, sql_value)).collect());
                 }
             }
-            Hashes::Api => {
-                // Ids and the table name were checked against strict patterns
-                // above, so the literals cannot break out of their quotes.
+            Direct::Api => {
                 let list = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(",");
-                let v = src
-                    .sql(&format!("SELECT id, password FROM \"{coll}\" WHERE id IN ({list})"))
-                    .map_err(src_err("password hashes"))?;
+                let v = src.sql(&format!("{select} ({list})")).map_err(src_err("fields through the SQL API"))?;
                 for row in v.get("rows").and_then(Value::as_array).into_iter().flatten() {
-                    if let (Some(id), Some(h)) =
-                        (row.get(0).and_then(Value::as_str), row.get(1).and_then(Value::as_str))
-                    {
-                        out.insert(id.to_string(), h.to_string());
-                    }
+                    push(row.as_array().cloned().unwrap_or_default());
                 }
             }
         }
         Ok(out)
     }
+
+    /// Whether a row read directly is the record the API gave: always for
+    /// the live SQL API; for a `--sqlite` copy only when both carry the
+    /// same, non-empty `updated` (an older copy could hold an old password).
+    pub fn fresh(&self, row: &Row, api_updated: &str) -> bool {
+        match self {
+            Direct::Api => true,
+            Direct::Sqlite(_) => !api_updated.is_empty() && row.updated.trim() == api_updated.trim(),
+            Direct::Unavailable(_) => false,
+        }
+    }
 }
 
-/// A bcrypt hash the engine takes (`$2a$`/`$2b$`/`$2y$`, 60 characters).
-fn bcrypt(h: &str) -> bool {
-    h.len() == 60 && h.starts_with("$2")
+/// A bcrypt hash the engine takes: `$2a$`/`$2b$`/`$2x$`/`$2y$`, 60
+/// characters, cost 4 to 15.
+pub fn bcrypt(h: &str) -> bool {
+    let b = h.as_bytes();
+    h.len() == 60
+        && h.is_ascii()
+        && matches!(&b[..4], b"$2a$" | b"$2b$" | b"$2x$" | b"$2y$")
+        && b[6] == b'$'
+        && h[4..6].parse::<u32>().is_ok_and(|c| (4..=15).contains(&c))
+}
+
+/// Whether Zarpa's user `uid` is the one being imported: it exists and,
+/// when the record has an email, holds that email. `409` on create means
+/// the id **or** the email is taken, so this tells them apart.
+fn same_user(dst: &ProjectApi, uid: &str, email: Option<&str>) -> anyhow::Result<Result<bool, String>> {
+    match dst.get_opt(&format!("/users/{}", seg(uid)?)) {
+        Ok(Some(u)) => Ok(Ok(
+            email.is_none_or(|e| u.get("email").and_then(Value::as_str).is_some_and(|z| z.eq_ignore_ascii_case(e)))
+        )),
+        Ok(None) => Ok(Ok(false)),
+        Err(e) => Ok(Err(target_failure(&e)?)),
+    }
 }
 
 // ----------------------------------------------------------- the dry run
@@ -873,24 +1175,60 @@ pub struct Inventory {
     pub plans: Vec<Plan>,
     /// Records per collection name.
     pub totals: BTreeMap<String, u64>,
-    pub hashes: Hashes,
+    pub direct: Direct,
+    /// Emails held by users of more than one auth collection.
+    pub shared_emails: usize,
 }
 
-pub fn inventory(src: &Source, phases: &[&str], sqlite: Option<Hashes>) -> anyhow::Result<Inventory> {
-    let plans = plan(&src.collections()?);
+pub fn inventory(src: &Source, phases: &[&str], sqlite: Option<Direct>) -> anyhow::Result<Inventory> {
+    let mut plans = plan(&src.collections()?);
     let mut totals = BTreeMap::new();
     for p in plans.iter().filter(|p| p.skipped.is_none()) {
         totals.insert(p.name().to_string(), src.total(p.name())?);
     }
-    let hashes = match sqlite {
-        Some(h) => h,
-        None if phases.contains(&"users") => Hashes::probe(src),
-        None => Hashes::Unavailable("the users phase is not run".into()),
+    let hidden = plans.iter().any(|p| p.has_documents() && !p.hidden_fields().is_empty());
+    let direct = match sqlite {
+        Some(d) => d,
+        None if phases.contains(&"users") || (phases.contains(&"data") && hidden) => Direct::probe(src),
+        None => Direct::Unavailable("not needed by the parts run".into()),
     };
-    let auth: Vec<&PbCollection> =
-        plans.iter().filter(|p| p.skipped.is_none() && p.source.is_auth()).map(|p| &p.source).collect();
-    hashes.check(&auth)?;
-    Ok(Inventory { plans, totals, hashes })
+    let live: Vec<&PbCollection> = plans.iter().filter(|p| p.skipped.is_none()).map(|p| &p.source).collect();
+    direct.check(&live)?;
+    if !direct.available() {
+        for p in plans.iter_mut().filter(|p| p.has_documents()) {
+            let names: Vec<String> = p.hidden_fields().iter().map(|f| f.name.clone()).collect();
+            for n in names {
+                p.notes.push(format!(
+                    "collection {}: field {n} is hidden: if PocketBase leaves it out of its answers its values are \
+                     not imported (the report says so); use PocketBase 0.39+ or --sqlite to read it",
+                    p.name()
+                ));
+            }
+        }
+    }
+    let auth: Vec<&Plan> = plans.iter().filter(|p| p.skipped.is_none() && p.source.is_auth()).collect();
+    let mut shared_emails = 0;
+    if phases.contains(&"users") && auth.len() > 1 {
+        // In memory only, lowercased; never printed.
+        let mut seen: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+        for (i, p) in auth.iter().enumerate() {
+            let mut after: Option<String> = None;
+            loop {
+                let page = src.records(p.name(), after.as_deref())?;
+                for r in &page {
+                    if let Some(e) = r.get("email").and_then(Value::as_str).filter(|e| !e.is_empty()) {
+                        seen.entry(e.to_lowercase()).or_default().insert(i);
+                    }
+                }
+                after = page.last().and_then(|r| r.get("id")).and_then(Value::as_str).map(str::to_string);
+                if page.len() < PAGE {
+                    break;
+                }
+            }
+        }
+        shared_emails = seen.values().filter(|s| s.len() > 1).count();
+    }
+    Ok(Inventory { plans, totals, direct, shared_emails })
 }
 
 pub fn print_inventory(inv: &Inventory, phases: &[&str], out: &mut dyn Write) -> std::io::Result<()> {
@@ -903,7 +1241,7 @@ pub fn print_inventory(inv: &Inventory, phases: &[&str], out: &mut dyn Write) ->
         }
         let n = inv.totals.get(p.name()).copied().unwrap_or(0);
         if p.source.is_auth() {
-            writeln!(out, "  auth collection {name}: {n} user(s), {}", term::line(&inv.hashes.describe()))?;
+            writeln!(out, "  auth collection {name}: {n} user(s), {}", term::line(&inv.direct.describe()))?;
         }
         if p.has_documents() {
             writeln!(out, "  collection {name} → collection {name}: {n} document(s)")?;
@@ -911,7 +1249,12 @@ pub fn print_inventory(inv: &Inventory, phases: &[&str], out: &mut dyn Write) ->
                 let to = match t {
                     Target::Attr(a) => {
                         let list = if a.array { "[]" } else { "" };
-                        format!("{}{list}", a.kind.as_str())
+                        let hidden = match (f.hidden, inv.direct.available()) {
+                            (false, _) => "",
+                            (true, true) => " (hidden: read directly)",
+                            (true, false) => " (hidden: may not arrive)",
+                        };
+                        format!("{}{list}{hidden}", a.kind.as_str())
                     }
                     Target::Date(k) => (*k).to_string(),
                     Target::Account => continue,
@@ -928,6 +1271,15 @@ pub fn print_inventory(inv: &Inventory, phases: &[&str], out: &mut dyn Write) ->
             }
         }
     }
+    if inv.shared_emails > 0 {
+        writeln!(
+            out,
+            "  {} email(s) belong to users of more than one auth collection: Zarpa has one account per email, so \
+             only the first is imported and the others are reported",
+            inv.shared_emails
+        )?;
+    }
+    writeln!(out, "Stop writes to PocketBase while it runs: records created meanwhile can be missed.")?;
     let notes: Vec<&String> = inv.plans.iter().flat_map(|p| &p.notes).collect();
     if !notes.is_empty() {
         writeln!(out, "to do by hand after the import (API rules are not translated):")?;
@@ -957,8 +1309,8 @@ pub fn run(
         }
         match *phase {
             "schema" => schema(dst, state, &inv.plans)?,
-            "users" => users(src, dst, dir, state, &inv.plans, &inv.hashes)?,
-            "data" => data(src, dst, dir, state, &inv.plans)?,
+            "users" => users(src, dst, dir, state, &inv.plans, &inv.direct)?,
+            "data" => data(src, dst, dir, state, &inv.plans, &inv.direct)?,
             "files" => files(src, dst, dir, state, &inv.plans)?,
             _ => {}
         }
@@ -1032,7 +1384,7 @@ fn schema(dst: &ProjectApi, state: &mut State, plans: &[Plan]) -> anyhow::Result
 }
 
 /// Reads `coll` page by page from the state's cursor `key`, calling `each`
-/// per record, saving the cursor after each page.
+/// per page, saving the cursor after each page.
 fn paged(
     src: &Source,
     dir: &Path,
@@ -1055,54 +1407,99 @@ fn paged(
     }
 }
 
+fn ids_of(page: &[Value]) -> Vec<&str> {
+    page.iter().filter_map(|r| r.get("id").and_then(Value::as_str)).collect()
+}
+
+fn text<'a>(r: &'a Value, k: &str) -> Option<&'a str> {
+    r.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
 fn users(
     src: &Source,
     dst: &ProjectApi,
     dir: &Path,
     state: &mut State,
     plans: &[Plan],
-    hashes: &Hashes,
+    direct: &Direct,
 ) -> anyhow::Result<()> {
     for p in plans.iter().filter(|p| p.skipped.is_none() && p.source.is_auth()) {
         let coll = p.name();
         let key = format!("users/{coll}");
         let missing = format!("users/{coll} without password");
+        let stale = format!("users/{coll} stale in --sqlite");
         let named = p.source.fields.iter().any(|f| f.name == "name" && f.kind == "text");
         let tag = label(coll);
         paged(src, dir, state, &key, coll, |state, page| {
-            let ids: Vec<&str> = page.iter().filter_map(|r| r.get("id").and_then(Value::as_str)).collect();
-            let found = hashes.of(src, coll, &ids)?;
+            let rows = direct.rows(src, &p.source, &["password"], &ids_of(page))?;
             for r in page {
                 let raw = r.get("id").and_then(Value::as_str).unwrap_or_default();
                 let uid = map_id(raw);
+                let item = format!("user {uid}");
                 state.count(&key).read += 1;
                 // Checksum of ids and dates only: no email, no hash.
                 let created = r.get("created").and_then(Value::as_str).unwrap_or_default();
                 add_checksum(state.count(&key), format!("{uid}|{created}").as_bytes());
-                let text = |k: &str| r.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+                let email = text(r, "email");
+                let row = rows.get(raw);
+                let fresh = row.is_some_and(|row| direct.fresh(row, text(r, "updated").unwrap_or_default()));
+                let is_stale = row.is_some() && !fresh;
+                let hash = row
+                    .filter(|_| fresh)
+                    .and_then(|row| row.values.get("password"))
+                    .and_then(Value::as_str)
+                    .filter(|h| bcrypt(h));
                 let mut body = json!({"userId": uid});
-                if let Some(e) = text("email") {
+                if let Some(e) = email {
                     body["email"] = json!(e);
                 }
-                if let Some(n) = text("name").filter(|_| named) {
+                if let Some(n) = text(r, "name").filter(|_| named) {
                     body["name"] = json!(n.chars().take(128).collect::<String>());
                 }
-                let hash = found.get(raw).filter(|h| bcrypt(h));
-                let route = match hash {
+                // The hash route needs an email; without one, no password.
+                let route = match hash.filter(|_| email.is_some()) {
                     Some(h) => {
                         body["password"] = json!(h);
                         "/users/bcrypt"
                     }
                     None => "/users",
                 };
-                let result = dst.create_at(route, &body);
-                let new = matches!(result, Ok(Created::New));
-                if !tally(state, &key, result, &format!("user {uid}"))? || !new {
-                    continue;
-                }
-                if hash.is_none() {
+                let created = match dst.create_at(route, &body) {
+                    Ok(Created::New) => {
+                        state.count(&key).imported += 1;
+                        true
+                    }
+                    Ok(Created::Existed) => match same_user(dst, &uid, email)? {
+                        Ok(true) => {
+                            state.count(&key).existed += 1;
+                            false
+                        }
+                        Ok(false) => {
+                            state.count(&key).failed += 1;
+                            state.fail(item, TAKEN);
+                            continue;
+                        }
+                        Err(reason) => {
+                            state.count(&key).failed += 1;
+                            state.fail(item, reason);
+                            continue;
+                        }
+                    },
+                    Err(e) => {
+                        let reason = target_failure(&e)?;
+                        state.count(&key).failed += 1;
+                        state.fail(item, reason);
+                        continue;
+                    }
+                };
+                if created && !route.ends_with("bcrypt") {
                     state.count(&missing).imported += 1;
+                    if is_stale {
+                        state.count(&stale).imported += 1;
+                    }
                 }
+                // Label and verification again for an existing user too
+                // (both idempotent): a run that stopped may have missed them.
                 let path = format!("/users/{}", seg(&uid)?);
                 let mut extra = dst.call(Method::PUT, &format!("{path}/labels"), &json!({"labels": [tag]})).map(drop);
                 if r.get("verified") == Some(&Value::Bool(true)) {
@@ -1119,28 +1516,85 @@ fn users(
             Ok(())
         })?;
         let n = state.counts.get(&missing).map_or(0, |c| c.imported);
+        let old = state.counts.get(&stale).map_or(0, |c| c.imported);
         let prefix = format!("auth collection {coll}: ");
-        state.checklist.retain(|l| !l.starts_with(&prefix));
+        state.checklist.retain(|l| !(l.starts_with(&prefix) && l.contains("must reset")));
         if n > 0 {
+            let why = if old > 0 {
+                format!(
+                    " ({old} because the --sqlite copy is older than the record: stale backup, reset needed; use a \
+                     fresh copy to keep them)"
+                )
+            } else {
+                String::new()
+            };
             state.checklist.push(format!(
-                "{prefix}{n} user(s) have no password on Zarpa and must reset it (account.createRecovery); run the \
-                 import with --sqlite pb_data/data.db (or PocketBase 0.39+) to keep passwords"
+                "{prefix}{n} user(s) have no password on Zarpa and must reset it (account.createRecovery){why}; \
+                 PocketBase 0.39+ or --sqlite with a current copy of pb_data/data.db keeps passwords"
             ));
         }
     }
     Ok(())
 }
 
-fn data(src: &Source, dst: &ProjectApi, dir: &Path, state: &mut State, plans: &[Plan]) -> anyhow::Result<()> {
+fn data(
+    src: &Source,
+    dst: &ProjectApi,
+    dir: &Path,
+    state: &mut State,
+    plans: &[Plan],
+    direct: &Direct,
+) -> anyhow::Result<()> {
     for p in plans.iter().filter(|p| p.has_documents()) {
         let key = format!("documents/{}", p.name());
+        let hidden = p.hidden_fields();
+        let columns: Vec<&str> = hidden.iter().map(|f| f.name.as_str()).collect();
+        let mut not_arrived: BTreeSet<String> = BTreeSet::new();
         paged(src, dir, state, &key, p.name(), |state, page| {
+            let rows = if columns.is_empty() {
+                BTreeMap::new()
+            } else {
+                direct.rows(src, &p.source, &columns, &ids_of(page))?
+            };
             for r in page {
                 let raw = r.get("id").and_then(Value::as_str).unwrap_or_default();
+                let uid = map_id(raw);
                 state.count(&key).read += 1;
                 add_checksum(state.count(&key), r.to_string().as_bytes());
-                let item = format!("record {}/{}", p.name(), map_id(raw));
-                match to_document(p, r) {
+                let item = format!("record {}/{uid}", p.name());
+                let mut record = r.clone();
+                match rows.get(raw) {
+                    Some(row) if direct.fresh(row, text(r, "updated").unwrap_or_default()) => {
+                        for f in &hidden {
+                            let v = row.values.get(&f.name).cloned().unwrap_or(Value::Null);
+                            record[f.name.as_str()] = f.api_value(v);
+                        }
+                    }
+                    Some(_) => state.fail(
+                        format!("{item} (hidden fields)"),
+                        "the --sqlite copy is older than the record: its hidden fields were not imported",
+                    ),
+                    None => {
+                        not_arrived.extend(hidden.iter().filter(|f| r.get(&f.name).is_none()).map(|f| f.name.clone()))
+                    }
+                }
+                // A profile document only for a user Zarpa has.
+                if p.source.is_auth() {
+                    match same_user(dst, &uid, text(r, "email"))? {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            state.count(&key).failed += 1;
+                            state.fail(item, "no Zarpa user with this id and email (see the users part)");
+                            continue;
+                        }
+                        Err(reason) => {
+                            state.count(&key).failed += 1;
+                            state.fail(item, reason);
+                            continue;
+                        }
+                    }
+                }
+                match to_document(p, &record) {
                     Ok(doc) => {
                         tally(state, &key, dst.create_document(DATABASE_ID, p.name(), &doc), &item)?;
                     }
@@ -1152,6 +1606,17 @@ fn data(src: &Source, dst: &ProjectApi, dir: &Path, state: &mut State, plans: &[
             }
             Ok(())
         })?;
+        if !not_arrived.is_empty() {
+            let line = format!(
+                "collection {}: hidden field(s) {} were not in PocketBase's answers, so their values were not \
+                 imported: run the data part again with PocketBase 0.39+ or --sqlite",
+                p.name(),
+                not_arrived.into_iter().collect::<Vec<_>>().join(", ")
+            );
+            if !state.checklist.contains(&line) {
+                state.checklist.push(line);
+            }
+        }
     }
     Ok(())
 }
@@ -1257,55 +1722,92 @@ mod tests {
     fn indexes_parse_unique_and_skip_what_zarpa_keeps() {
         let attrs =
             [attr_of(json!({"name": "slug", "type": "text"})), attr_of(json!({"name": "title", "type": "text"}))];
-        let ix = index("CREATE UNIQUE INDEX `idx_slug` ON `posts` (`slug`)", &attrs, false).unwrap().unwrap();
+        let ix = |sql: &str, auth: bool| index(sql, &attrs, auth);
+        let (u, note) = ix("CREATE UNIQUE INDEX `idx_slug` ON `posts` (`slug`)", false).unwrap().unwrap();
         assert_eq!(
-            (ix.key.as_str(), ix.kind, ix.attributes.clone()),
+            (u.key.as_str(), u.kind, u.attributes.clone()),
             ("idx_slug", IndexType::Unique, vec!["slug".into()])
         );
-        let ix = index("CREATE INDEX idx_t ON posts (title DESC, created)", &attrs, false).unwrap().unwrap();
-        assert_eq!((ix.kind, ix.attributes.clone()), (IndexType::Key, vec!["title".into(), "$createdAt".into()]));
-        assert_eq!(ix.orders, vec![Order::Desc, Order::Asc]);
-        assert!(index("CREATE UNIQUE INDEX `idx_tokenKey_x` ON `users` (`tokenKey`)", &attrs, true).unwrap().is_none());
-        assert!(index("CREATE INDEX i ON posts (slug) WHERE slug != ''", &attrs, false).unwrap_err().contains("WHERE"));
-        assert!(index("CREATE INDEX i ON posts (lower(slug))", &attrs, false).is_err());
-        let long = index(&format!("CREATE INDEX {} ON posts (slug)", "i".repeat(50)), &attrs, false).unwrap().unwrap();
+        assert!(note.is_none());
+        let (k, _) = ix("CREATE INDEX idx_t ON posts (title DESC, created)", false).unwrap().unwrap();
+        assert_eq!((k.kind, k.attributes.clone()), (IndexType::Key, vec!["title".into(), "$createdAt".into()]));
+        assert_eq!(k.orders, vec![Order::Desc, Order::Asc]);
+        // Account fields: one alone is Zarpa's; in a composite index it is reported.
+        assert!(ix("CREATE UNIQUE INDEX `idx_tokenKey_x` ON `users` (`tokenKey`)", true).unwrap().is_none());
+        assert!(
+            ix("CREATE UNIQUE INDEX `idx_email` ON `users` (`email`) WHERE `email` != ''", true).unwrap().is_none()
+        );
+        assert!(ix("CREATE UNIQUE INDEX i ON users (email, slug)", true).unwrap_err().contains("account field email"));
+        // `WHERE col != ''` on its own column is a plain index on Zarpa; other WHEREs are partial.
+        let (w, _) = ix("CREATE UNIQUE INDEX i ON posts (slug) WHERE slug != ''", false).unwrap().unwrap();
+        assert_eq!((w.kind, w.attributes.clone()), (IndexType::Unique, vec!["slug".into()]));
+        assert!(ix("CREATE INDEX i ON posts (slug) WHERE title != ''", false).unwrap_err().contains("WHERE"));
+        assert!(ix("CREATE INDEX i ON posts (slug) WHERE slug > 'a'", false).unwrap_err().contains("WHERE"));
+        assert!(ix("CREATE INDEX i ON posts (lower(slug))", false).is_err());
+        let (_, nocase) = ix("CREATE UNIQUE INDEX n ON posts (slug COLLATE NOCASE)", false).unwrap().unwrap();
+        assert!(nocase.unwrap().contains("case-sensitive"));
+        let (long, _) = ix(&format!("CREATE INDEX {} ON posts (slug)", "i".repeat(50)), false).unwrap().unwrap();
         assert!(long.key.starts_with("ix_") && long.key.len() <= 36);
     }
 
     #[test]
-    fn rules_become_suggested_permissions() {
-        assert!(suggest("read", None).contains("only server keys"));
-        assert_eq!(suggest("read", Some("")), "read(\"any\") (everyone, signed in or not)");
+    fn rules_become_suggested_permissions_never_broader() {
+        assert!(suggest("update", None).contains("only server keys"));
+        assert_eq!(suggest("delete", Some("")), "delete(\"any\") (everyone, signed in or not)");
         assert!(suggest("create", Some("@request.auth.id != \"\"")).starts_with("create(\"users\")"));
         let own = suggest("update", Some("@request.auth.id != '' && author = @request.auth.id"));
         assert!(
             own.contains("document security") && own.contains("update(\"user:<id>\")") && own.contains("author"),
             "{own}"
         );
-        let many = suggest("read", Some("members.id ?= @request.auth.id"));
-        assert!(many.contains("each user in members"), "{many}");
-        assert!(suggest("create", Some("author = @request.auth.id")).contains("code sets author"));
-        assert!(suggest("read", Some("@request.auth.collectionName = \"staff_users\"")).contains("label:staffusers"));
+        // An owner-scoped create never becomes a bare create("users").
+        let create = suggest("create", Some("author = @request.auth.id"));
+        assert!(create.starts_with("no bare create(\"users\")") && create.contains("function"), "{create}");
+        assert!(create.contains("read(\"user:<id>\")"), "{create}");
+        assert!(suggest("delete", Some("@request.auth.collectionName = \"staff_users\"")).contains("label:staffusers"));
         assert!(suggest("delete", Some("@request.auth.role = \"admin\"")).starts_with("no direct equivalent"));
+        // read comes from both rules.
+        assert_eq!(suggest_read(Some(""), Some("")), "read(\"any\") (everyone, signed in or not)");
+        let narrower = suggest_read(None, Some(""));
+        assert!(narrower.starts_with("grant no read permission") && narrower.contains("narrower"), "{narrower}");
+        let owner = suggest_read(Some("author = @request.auth.id"), Some(""));
+        assert!(owner.contains("user:<id>") && owner.contains("narrower"), "{owner}");
+        let many = suggest_read(Some("members.id ?= @request.auth.id"), Some("members.id ?= @request.auth.id"));
+        assert!(many.contains("each user in members"), "{many}");
+        assert!(
+            suggest_read(Some("author = @request.auth.id"), Some("@request.auth.role = 'x'"))
+                .starts_with("no direct equivalent")
+        );
+        assert!(suggest_read(Some("@request.auth.role = 'x'"), Some("")).starts_with("no direct equivalent"));
     }
 
     #[test]
-    fn plan_lists_every_rule_and_skips_views_and_system() {
+    fn plan_lists_rules_auth_rules_and_labels_and_skips_views_and_system() {
         let cols = [
             PbCollection::from_json(&json!({"id": "c1", "name": "posts", "type": "base",
                 "fields": [{"name": "id", "type": "text"}, {"name": "title", "type": "text"}],
-                "listRule": "", "viewRule": "", "createRule": "@request.auth.id != \"\"", "updateRule": null, "deleteRule": null}))
+                "listRule": "", "viewRule": "", "createRule": "@request.auth.email = \"boss@x.com\"", "updateRule": null, "deleteRule": null}))
             .unwrap(),
             PbCollection::from_json(&json!({"id": "c2", "name": "stats", "type": "view", "fields": []})).unwrap(),
             PbCollection::from_json(&json!({"id": "c3", "name": "_superusers", "type": "auth", "system": true, "fields": []})).unwrap(),
+            PbCollection::from_json(&json!({"id": "c4", "name": "staff_a", "type": "auth", "fields": [],
+                "authRule": "verified = true", "manageRule": null, "passwordAuth": {"identityFields": ["email", "username"]}}))
+            .unwrap(),
+            PbCollection::from_json(&json!({"id": "c5", "name": "staffa", "type": "auth", "fields": [], "authRule": ""})).unwrap(),
         ];
         let plans = plan(&cols);
-        assert_eq!(plans.len(), 2);
+        assert_eq!(plans.len(), 4);
         let rules: Vec<&String> = plans[0].notes.iter().filter(|n| n.contains("Rule")).collect();
-        assert_eq!(rules.len(), 5);
-        assert!(rules[0].contains("listRule \"\" → read(\"any\")"), "{}", rules[0]);
-        assert!(rules[3].contains("updateRule null (locked)"), "{}", rules[3]);
+        assert_eq!(rules.len(), 4, "{rules:?}");
+        assert!(rules[0].contains("listRule \"\" and viewRule \"\" → read(\"any\")"), "{}", rules[0]);
+        assert!(rules[1].contains("\"<redacted>\"") && !rules[1].contains("boss@x.com"), "{}", rules[1]);
+        assert!(rules[2].contains("updateRule null (locked)"), "{}", rules[2]);
         assert!(plans[1].skipped.as_deref().unwrap().contains("view"));
+        let staff = &plans[2].notes;
+        assert!(staff.iter().any(|n| n.contains("authRule \"verified = true\" → no direct equivalent")), "{staff:?}");
+        assert!(staff.iter().any(|n| n.contains("manageRule null (locked) → nothing to set")), "{staff:?}");
+        assert!(staff.iter().any(|n| n.contains("label staffa (shared with staffa")), "{staff:?}");
+        assert!(staff.iter().any(|n| n.contains("sign in with username")), "{staff:?}");
         assert!(PbCollection::from_json(&json!({"name": "old", "schema": []})).is_err());
     }
 
@@ -1336,5 +1838,33 @@ mod tests {
         assert_eq!(d["pics"].as_array().unwrap().len(), 2);
         assert_ne!(file_id("posts", "abc123", "a.png"), file_id("posts", "abc123", "b.png"));
         assert!(file_id("posts", "x", "y").len() <= 36);
+    }
+
+    #[test]
+    fn bcrypt_costs_the_engine_takes() {
+        let h = |cost: &str| format!("$2a${cost}${}", "a".repeat(53));
+        assert!(bcrypt(&h("10")) && bcrypt(&h("04")) && bcrypt(&h("15")));
+        assert!(!bcrypt(&h("16")) && !bcrypt(&h("03")) && !bcrypt("$argon2id$x") && !bcrypt(""));
+    }
+
+    #[test]
+    fn direct_values_take_the_api_shape() {
+        let f = |v: Value| PbField::from_json(&v);
+        assert_eq!(f(json!({"type": "bool"})).api_value(json!(1)), json!(true));
+        assert_eq!(f(json!({"type": "bool"})).api_value(json!(0)), json!(false));
+        assert_eq!(f(json!({"type": "json"})).api_value(json!("{\"a\":1}")), json!({"a": 1}));
+        assert_eq!(f(json!({"type": "select", "maxSelect": 3})).api_value(json!("[\"a\",\"b\"]")), json!(["a", "b"]));
+        assert_eq!(f(json!({"type": "text"})).api_value(json!("x")), json!("x"));
+        assert_eq!(f(json!({"type": "number"})).api_value(json!("2.5")), json!(2.5));
+    }
+
+    #[test]
+    fn network_errors_never_show_a_file_token() {
+        let e = ApiError::local(
+            "network_error",
+            "request failed: error for url (http://h/api/files/a/b/c.png?token=abc.def)",
+        );
+        let s = short(&e);
+        assert!(!s.contains("abc.def") && s.contains("token=<redacted>"), "{s}");
     }
 }

@@ -390,7 +390,7 @@ fn pocketbase_import(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<i32, Failure> {
-    use crate::import::pocketbase::{self, Hashes, URL_ENV};
+    use crate::import::pocketbase::{self, Direct, URL_ENV};
     let io = |e: std::io::Error| runtime(e);
     let phases = pocketbase::phases(args.only.as_deref()).map_err(usage)?;
     let url = args.pb_url.as_deref().map(str::trim).filter(|u| !u.is_empty()).ok_or_else(|| {
@@ -399,7 +399,7 @@ fn pocketbase_import(
     let base = Endpoint::parse(url).map_err(|e| usage(format!("--url: {e}")))?;
     // A wrong file fails before anything else is asked.
     let sqlite = match &args.sqlite {
-        Some(p) => Some(Hashes::open_sqlite(p).map_err(|e| usage(format!("--sqlite: {e:#}")))?),
+        Some(p) => Some(Direct::open_sqlite(p).map_err(|e| usage(format!("--sqlite: {e:#}")))?),
         None => None,
     };
     let tag = format!("pocketbase:{}", base.base());
