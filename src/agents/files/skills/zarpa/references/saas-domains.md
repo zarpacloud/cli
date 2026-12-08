@@ -1,6 +1,6 @@
 # Domains for multi-tenant apps
 
-For an app that gives each customer (a store, a workspace) its own address: the backend connects the names by API, Zarpa proves and serves them and says when each one works.
+For an app that gives each customer its own address: the backend connects the names, Zarpa proves and serves them and says when each works.
 
 ## Pick the shape
 
@@ -15,7 +15,7 @@ A wildcard takes two CNAMEs, `*.<parent>` and `_acme-challenge.<parent>` (one ce
 
 ## Connect
 
-Server code with a project API key holding `sites.read` and `sites.write` (an app's server key cannot hold them):
+Server code with a project API key holding only `domains.write` (it reads them too, and cannot deploy or delete the site; an app's server key cannot hold it):
 
 ```ts
 import { createServerClient, domains, readServerConfig } from '@zarpa/sdk/server';
@@ -35,8 +35,12 @@ Show the customer `records`, and `alternativeRecords` when their DNS flattens or
 ## Know when it works
 
 - A function with `"events": ["sites.*.domains.*"]` receives the domain plus `event` (`domain.created`, `.verified`, `.failing`, `.failed`, `.removed`) and `eventId`. One event may arrive twice: keep the last `eventId` and skip any at or below it.
-- No functions: `GET /v1/domains/events?after=<id>` (`sites.read`) or `npx zarpa domains events --after <id>`; keep the last `$id`. Events are kept 30 days.
-- Live screens: the function writes the status on the customer's own document and the dashboard subscribes to it (no realtime channel lists domains).
+- No functions: `GET /v1/domains/events?after=<id>` (`domains.read`) or `npx zarpa domains events --after <id>`; keep the last `$id`. Events are kept 30 days.
+- Live screens: the function writes the status on the customer's document; the dashboard subscribes to it.
+
+## Tenants under a wildcard
+
+A name new to Zarpa spends half the day's `wildcard_hosts_day` (then `429`); a known one always passes. Register each tenant on creation: `POST /v1/domains/<wildcard $id>/hosts` `{"names": [...]}` (100 a call, the whole budget, never evicted; `409 domain_not_verified` until the wildcard verifies); `DELETE …/hosts/<host>` on deletion. Otherwise a live 2xx/3xx with the header `Zarpa-Host-Known: 1` teaches it, but a store served only from the SSR cache is forgotten after 30 days.
 
 ## Which customer is this request for
 
@@ -47,7 +51,7 @@ const resolver = tenants.createResolver({ appHosts: ['app.miapp.com'], baseDomai
 const r = await resolver.resolve(request); // null: answer 404
 ```
 
-`byDomain` returns the customer only when the domain is theirs and verified (status from the events), never on the name alone. The resolver reads only `Host`, which the engine sets (never `X-Forwarded-Host`), and caches answers a minute. Under a wildcard every name keeps its own cookies: the engine drops cookies set for the parent.
+`byDomain` returns the customer only when the domain is theirs and verified (from the events), never on the name alone. The resolver reads only `Host` (never `X-Forwarded-Host`) and caches answers a minute. Under a wildcard every name keeps its own cookies: the engine drops cookies set for the parent.
 
 ## From Cloudflare for SaaS
 
