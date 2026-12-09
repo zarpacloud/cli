@@ -39,10 +39,6 @@
   },
   "routes501": [
     {
-      "method": "DELETE",
-      "path": "/v1/account"
-    },
-    {
       "method": "PATCH",
       "path": "/v1/account/sessions/{sessionId}"
     },
@@ -88,10 +84,6 @@
     },
     {
       "method": "*",
-      "path": "/v1/functions/{functionId}/deployments/vcs"
-    },
-    {
-      "method": "*",
       "path": "/v1/functions/{functionId}/{*rest}"
     },
     {
@@ -133,10 +125,6 @@
     {
       "method": "*",
       "path": "/v1/sites/{siteId}/deployments/template"
-    },
-    {
-      "method": "*",
-      "path": "/v1/sites/{siteId}/deployments/vcs"
     },
     {
       "method": "*",
