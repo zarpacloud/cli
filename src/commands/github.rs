@@ -84,7 +84,7 @@ pub struct GithubArgs {
 pub struct Options {
     /// How often and how long `deploy` waits for its run.
     pub wait: Wait,
-    /// `ZARPA_CONSOLE_URL` (`https://zarpa.run/console`): where console
+    /// `ZARPA_CONSOLE_URL` (`https://zarpa.sh/console`): where console
     /// pages are, when not next to the engine.
     pub console_url: Option<String>,
 }
@@ -604,9 +604,10 @@ fn id_text(v: &Value, k: &str) -> String {
 }
 
 /// `<console>/<org>/settings`: where an owner or admin connects GitHub.
-/// The console is `ZARPA_CONSOLE_URL` when set, else the engine's own
-/// domain (`https://api.zarpa.run` → `https://zarpa.run/console`); an
-/// engine on this machine keeps its address.
+/// The console is `ZARPA_CONSOLE_URL` when set, else the console domain of
+/// the engine (`https://api.zarpa.run` → `https://zarpa.sh/console`, Zarpa's
+/// own split; any other engine → its own registrable domain); an engine on
+/// this machine keeps its address.
 pub fn settings_url(endpoint: &crate::endpoint::Endpoint, configured: Option<&str>, org: &str) -> String {
     let org = seg(org).unwrap_or_default();
     let configured = configured
@@ -615,9 +616,8 @@ pub fn settings_url(endpoint: &crate::endpoint::Endpoint, configured: Option<&st
         .map(|c| c.trim_end_matches('/').to_string());
     let base = configured.unwrap_or_else(|| match url::Url::parse(endpoint.base()) {
         Ok(u) if !endpoint.is_loopback() => {
-            let host = u.host_str().unwrap_or_default();
-            let labels: Vec<&str> = host.split('.').collect();
-            format!("https://{}/console", labels[labels.len().saturating_sub(2)..].join("."))
+            let domain = crate::auth::device::registrable(u.host_str().unwrap_or_default());
+            format!("https://{}/console", crate::auth::device::console_domain(&domain))
         }
         _ => format!("{}/console", endpoint.base()),
     });
@@ -1374,7 +1374,9 @@ mod tests {
     #[test]
     fn console_settings_address() {
         let api = crate::endpoint::Endpoint::parse("https://api.zarpa.run").unwrap();
-        assert_eq!(settings_url(&api, None, "o1"), "https://zarpa.run/console/o1/settings");
+        assert_eq!(settings_url(&api, None, "o1"), "https://zarpa.sh/console/o1/settings");
+        let own = crate::endpoint::Endpoint::parse("https://api.example.com").unwrap();
+        assert_eq!(settings_url(&own, None, "o1"), "https://example.com/console/o1/settings");
         assert_eq!(
             settings_url(&api, Some("https://console.example.com/console/"), "o1"),
             "https://console.example.com/console/o1/settings"

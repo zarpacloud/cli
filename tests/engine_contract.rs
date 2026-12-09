@@ -278,16 +278,22 @@ fn rate_limited_polls_back_off_instead_of_failing() {
 fn approval_address_must_be_on_the_engines_own_domain() {
     use zarpa_cli::auth::device::check_verification;
     let prod = Endpoint::parse("https://api.zarpa.run").unwrap();
-    let ok = "https://console.zarpa.run/console/device";
-    check_verification(&prod, ok, Some("https://console.zarpa.run/console/device?code=BCDF-GHJK")).unwrap();
+    let ok = "https://zarpa.sh/console/device";
+    check_verification(&prod, ok, Some("https://zarpa.sh/console/device?code=BCDF-GHJK")).unwrap();
+    // The API's own domain still counts (a console next to the engine).
+    check_verification(&prod, "https://app.zarpa.run/device", None).unwrap();
     for (uri, complete) in [
         ("https://console.evil.example/device", None),
-        ("http://console.zarpa.run/device", None),
+        ("http://zarpa.sh/console/device", None),
+        ("https://zarpa.sh.evil.example/console/device", None),
         (ok, Some("https://console.evil.example/device?code=X")),
         ("javascript:alert(1)", None),
     ] {
         assert!(check_verification(&prod, uri, complete).is_err(), "{uri} {complete:?}");
     }
+    // The zarpa.run → zarpa.sh pair is Zarpa's own: another engine cannot use it.
+    let other = Endpoint::parse("https://api.evil.example").unwrap();
+    assert!(check_verification(&other, ok, None).is_err());
     // An engine on this machine (development) may use any http(s) console,
     // but the two addresses still share one origin.
     let local = Endpoint::parse("http://127.0.0.1:8790").unwrap();

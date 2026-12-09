@@ -101,15 +101,11 @@ fn json_error_shape() {
     assert_eq!(Fix::of("project_create_forbidden", None).kind, FixKind::Console);
     assert_eq!(Fix::of("variables_missing", None).json()["kind"], "set_variable");
     // A console fix carries its page: in the JSON and on the human line.
-    let fix = Fix::localized("github_app_not_installed", true, None).with_url("https://zarpa.run/console/o/settings");
-    assert_eq!(fix.json()["url"], "https://zarpa.run/console/o/settings");
+    let fix = Fix::localized("github_app_not_installed", true, None).with_url("https://zarpa.sh/console/o/settings");
+    assert_eq!(fix.json()["url"], "https://zarpa.sh/console/o/settings");
     assert_eq!(fix.json()["kind"], "console");
     assert!(fix.summary.starts_with("Instala la app de Zarpa"), "{}", fix.summary);
-    assert!(fix.human().ends_with(" https://zarpa.run/console/o/settings"), "{}", fix.human());
-    assert!(
-        fix.line().contains("https://zarpa.run/console/o/settings (id github_app_not_installed)"),
-        "{}",
-        fix.line()
-    );
+    assert!(fix.human().ends_with(" https://zarpa.sh/console/o/settings"), "{}", fix.human());
+    assert!(fix.line().contains("https://zarpa.sh/console/o/settings (id github_app_not_installed)"), "{}", fix.line());
     assert!(Fix::of("project_not_linked", None).json().get("url").is_none());
 }
