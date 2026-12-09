@@ -82,7 +82,7 @@ fn engine(server: &MockServer) {
 }
 
 fn domain(host: &str, site: &str, status: &str, reason: &str, apex: bool) -> Value {
-    let target = format!("{site}-k3j2ab.sites.onzarpa.com");
+    let target = format!("{site}-k3j2ab.onzarpa.com");
     let mut records =
         vec![json!({"type": "TXT", "name": format!("_zarpa-challenge.{host}"), "value": "zarpa-verify=9f8e"})];
     if apex {
@@ -222,7 +222,7 @@ fn add_with_site_prints_the_records_and_the_next_step() {
     assert_eq!(code, exit::OK, "{out}\n{err}");
     assert!(out.contains("app.mitienda.com is connected to site blog"), "{out}");
     assert!(out.contains("_zarpa-challenge.app.mitienda.com") && out.contains("zarpa-verify=9f8e"), "{out}");
-    assert!(out.contains("CNAME") && out.contains("blog-k3j2ab.sites.onzarpa.com"), "{out}");
+    assert!(out.contains("CNAME") && out.contains("blog-k3j2ab.onzarpa.com"), "{out}");
     assert!(out.contains("This is a subdomain"), "{out}");
     assert!(out.contains("Next: zarpa domains verify app.mitienda.com"), "{out}");
     args.json = true;
@@ -250,7 +250,7 @@ fn add_with_site_prints_the_records_and_the_next_step() {
     let server = MockServer::start();
     engine(&server);
     let mut d = domain("otra.com", "blog", "pending", "", true);
-    d["records"][1] = json!({"type": "ALIAS", "name": "otra.com", "value": "blog-k3j2ab.sites.onzarpa.com"});
+    d["records"][1] = json!({"type": "ALIAS", "name": "otra.com", "value": "blog-k3j2ab.onzarpa.com"});
     d["records"].as_array_mut().unwrap().truncate(2);
     server.mock(move |when, then| {
         when.method(POST).path("/v1/sites/blog/domains");
@@ -665,7 +665,7 @@ fn add_file_posts_bulk_in_chunks_of_100() {
     let lines: Vec<&str> = out.lines().collect();
     assert!(lines[0].starts_with("DOMAIN") && lines[0].contains("RESULT"), "{out}");
     assert!(lines[1].starts_with("s000.tiendas.com") && lines[1].contains("created"), "{out}");
-    assert!(lines[1].contains("CNAME s000.tiendas.com -> blog-k3j2ab.sites.onzarpa.com"), "{out}");
+    assert!(lines[1].contains("CNAME s000.tiendas.com -> blog-k3j2ab.onzarpa.com"), "{out}");
     assert!(lines[230].starts_with("s229.tiendas.com"), "{out}");
     assert!(out.contains("230 connected, 0 already there, 0 not connected"), "{out}");
     assert!(out.contains("zarpa domains list --status pending"), "{out}");
@@ -1114,7 +1114,7 @@ fn explain_one_record() {
         json!([{"type": "CNAME", "name": "tienda.cliente.com", "value": "9f8e.edge.zarpa.run", "purpose": "both"}]);
     d["alternativeRecords"] = json!([
         {"type": "TXT", "name": "_zarpa-challenge.tienda.cliente.com", "value": "zarpa-verify=9f8e", "purpose": "ownership"},
-        {"type": "CNAME", "name": "tienda.cliente.com", "value": "blog-k3j2ab.sites.onzarpa.com", "purpose": "routing"}
+        {"type": "CNAME", "name": "tienda.cliente.com", "value": "blog-k3j2ab.onzarpa.com", "purpose": "routing"}
     ]);
     let mut missing = d.clone();
     missing["reason"] = json!("target_missing");
@@ -1134,9 +1134,6 @@ fn explain_one_record() {
     assert_eq!(code, exit::OK, "{out}");
     assert!(out.contains("its one CNAME record to 9f8e.edge.zarpa.run proves the domain is yours"), "{out}");
     assert!(out.contains("If your DNS provider cannot publish that record"), "{out}");
-    assert!(
-        out.contains("_zarpa-challenge.tienda.cliente.com") && out.contains("blog-k3j2ab.sites.onzarpa.com"),
-        "{out}"
-    );
+    assert!(out.contains("_zarpa-challenge.tienda.cliente.com") && out.contains("blog-k3j2ab.onzarpa.com"), "{out}");
     assert!(out.contains("HTTPS is set up for you on the first visit"), "{out}");
 }

@@ -169,7 +169,7 @@ fn run_json(id: &str, state: &str, reason: Value, deployment: &str) -> Value {
            "commitMessage": format!("Commit of {id}\n\nbody"), "commitAuthor": "Ana",
            "commitUrl": format!("https://github.com/acme/mono/commit/{sha}"), "branch": "release",
            "pullRequest": null, "pullRequestUrl": "", "deploymentId": deployment,
-           "previewUrl": if deployment.is_empty() { String::new() } else { format!("https://{deployment}.sites.onzarpa.com") },
+           "previewUrl": if deployment.is_empty() { String::new() } else { format!("https://{deployment}.onzarpa.com") },
            "reported": "pending", "$createdAt": "2026-12-08T10:00:00.000+00:00",
            "$updatedAt": "2026-12-08T10:00:00.000+00:00"})
 }
@@ -440,7 +440,7 @@ fn deploy_waits_and_prints_url() {
     });
     server.mock(|when, then| {
         when.method(GET).path("/v1/sites/web");
-        then.status(200).json_body(json!({"$id": "web", "url": "https://web-k3j2ab.sites.onzarpa.com"}));
+        then.status(200).json_body(json!({"$id": "web", "url": "https://web-k3j2ab.onzarpa.com"}));
     });
     let mut deploying = runs(&server, vec![run_json("run9", "deploying", Value::Null, "d9")]);
     let w = world(&server);
@@ -458,8 +458,8 @@ fn deploy_waits_and_prints_url() {
     });
     assert_eq!(code, exit::OK, "{out}\n{err}");
     assert!(out.contains("deploying") && out.contains("ready"), "{out}");
-    assert!(out.contains("https://web-k3j2ab.sites.onzarpa.com"), "{out}");
-    assert!(out.contains("https://d9.sites.onzarpa.com"), "{out}");
+    assert!(out.contains("https://web-k3j2ab.onzarpa.com"), "{out}");
+    assert!(out.contains("https://d9.onzarpa.com"), "{out}");
     post.assert_calls(1);
 
     // --branch names the branch; --no-wait returns once it is queued.
@@ -703,7 +703,7 @@ fn deploy_wait_rides_out_transient_errors() {
     });
     server.mock(|when, then| {
         when.method(GET).path("/v1/sites/web");
-        then.status(200).json_body(json!({"$id": "web", "url": "https://web-k3j2ab.sites.onzarpa.com"}));
+        then.status(200).json_body(json!({"$id": "web", "url": "https://web-k3j2ab.onzarpa.com"}));
     });
     let mut down = server.mock(|when, then| {
         when.method(GET).path("/v1/sites/web/vcs/runs");
@@ -723,7 +723,7 @@ fn deploy_wait_rides_out_transient_errors() {
         job.join().unwrap()
     });
     assert_eq!(code, exit::OK, "{out}\n{err}");
-    assert!(out.contains("https://web-k3j2ab.sites.onzarpa.com"), "{out}");
+    assert!(out.contains("https://web-k3j2ab.onzarpa.com"), "{out}");
 
     // Down for good: three retries with backoff, then exit 1.
     let server = MockServer::start();
@@ -863,7 +863,7 @@ fn no_request_carries_a_token_in_its_address_or_body() {
     });
     server.mock(|when, then| {
         when.method(GET).path("/v1/sites/web");
-        then.status(200).json_body(json!({"$id": "web", "url": "https://web.sites.onzarpa.com"}));
+        then.status(200).json_body(json!({"$id": "web", "url": "https://web.onzarpa.com"}));
     });
     runs(&server, vec![run_json("run7", "ready", Value::Null, "d7")]);
     server.mock(|when, then| {

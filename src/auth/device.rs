@@ -228,9 +228,22 @@ pub fn start(http: &Http, endpoint: &Endpoint, req: &Request, host: &str) -> Res
     })
 }
 
+/// Zarpa's own split: the engine's API lives on `zarpa.run` (`api.zarpa.run`)
+/// while its website and console live on `zarpa.sh` (`zarpa.sh/console`).
+/// A fixed pair, so a hostile engine elsewhere gains nothing from it.
+const ZARPA_API_DOMAIN: &str = "zarpa.run";
+const ZARPA_CONSOLE_DOMAIN: &str = "zarpa.sh";
+
+/// The registrable domain of the console that belongs to an engine on
+/// `engine_domain`: `zarpa.sh` for Zarpa's own API on `zarpa.run`, the same
+/// domain for any other engine (self-hosted consoles sit next to their API).
+pub fn console_domain(engine_domain: &str) -> &str {
+    if engine_domain == ZARPA_API_DOMAIN { ZARPA_CONSOLE_DOMAIN } else { engine_domain }
+}
+
 /// The registrable part of a host, as the last two labels (`zarpa.run`
-/// for `console.zarpa.run`); an IP address is itself.
-fn registrable(host: &str) -> String {
+/// for `api.zarpa.run`); an IP address is itself.
+pub fn registrable(host: &str) -> String {
     let h = host.trim_end_matches('.').to_ascii_lowercase();
     if h.parse::<std::net::IpAddr>().is_ok() || h.starts_with('[') {
         return h;
@@ -241,8 +254,8 @@ fn registrable(host: &str) -> String {
 
 /// Checks the approval addresses the engine sent before they are printed
 /// or opened: https (plain http only for an engine on this machine), the
-/// same registrable domain as the engine (the console of this engine, not
-/// a page elsewhere), and `verification_uri_complete` on the same origin as
+/// same registrable domain as the engine or its console ([`console_domain`]:
+/// the console of this engine, not a page elsewhere), and `verification_uri_complete` on the same origin as
 /// `verification_uri`. A hostile engine could otherwise relay a real code of
 /// someone else's login and have the person approve it.
 pub fn check_verification(endpoint: &Endpoint, uri: &str, complete: Option<&str>) -> Result<(), String> {
@@ -254,7 +267,8 @@ pub fn check_verification(endpoint: &Endpoint, uri: &str, complete: Option<&str>
         if u.scheme() != "https" {
             return Err(format!("the approval address on {} is not https; refusing it", crate::term::line(host)));
         }
-        if registrable(host) != registrable(engine_host) {
+        let (approval, engine_domain) = (registrable(host), registrable(engine_host));
+        if approval != engine_domain && approval != console_domain(&engine_domain) {
             return Err(format!(
                 "the approval address on {} is not on the domain of the engine {} you log in to; refusing it \
                  (only approve logins on your engine's own console)",
