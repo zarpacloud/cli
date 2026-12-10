@@ -50,7 +50,7 @@ PocketBase 0.23+, reachable (`--url` or `POCKETBASE_URL`). Superuser sign-in fro
 
 ## Code changes to expect
 
-- Supabase or Firebase or PocketBase client calls become Appwrite SDK calls (`Databases`, `Account`, `Storage`, `Functions`). A PocketBase filter becomes a `Query` array; `expand` becomes reading the related documents by id.
+- Supabase or Firebase or PocketBase client calls become `@zarpa/sdk` calls (`Databases`, `Account`, `Storage`, `Functions`). A PocketBase filter becomes a `Query` array; `expand` becomes reading the related documents by id.
 - Row-level security policies and PocketBase API rules become collection and document permissions.
 - Server code that used a service-role key uses a `zk_` key with only the scopes it needs, on the server only.
-- Realtime listeners move to Appwrite realtime channels or [rooms](rooms.md).
+- Realtime listeners move to Zarpa realtime channels or [rooms](rooms.md).

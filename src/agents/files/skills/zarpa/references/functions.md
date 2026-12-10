@@ -1,12 +1,12 @@
 # Functions
 
-Appwrite-compatible functions on runtimes `node-22` and `bun-1.3`, in isolated containers. Each run gets its own short-lived key with the function's `scopes`.
+Functions on runtimes `node-22` and `bun-1.3`, in isolated containers. Each run gets its own short-lived key with the function's `scopes`.
 
 ## Code
 
 ```js
 // functions/digest/index.js
-import { Client, Databases } from 'node-appwrite';
+import { Client, Databases } from '@zarpa/sdk/server';
 export default async ({ req, res, log, error }) => {
   const client = new Client()
     .setEndpoint(process.env.APPWRITE_FUNCTION_API_ENDPOINT)
@@ -19,7 +19,7 @@ export default async ({ req, res, log, error }) => {
 ```
 
 - `req`: `method`, `path`, `headers`, `bodyText`, `bodyJson`. Return `res.json`, `res.text`, `res.send`, `res.binary`, `res.redirect` or `res.empty()`.
-- Headers: `x-appwrite-key` (run key), `x-appwrite-trigger` (`http`, `schedule`, `event`), `x-appwrite-user-id`/`x-appwrite-user-jwt` (a user ran it), `x-appwrite-event`.
+- Headers (the runtime keeps the Appwrite names, so functions written for Appwrite run unchanged): `x-appwrite-key` (run key), `x-appwrite-trigger` (`http`, `schedule`, `event`), `x-appwrite-user-id`/`x-appwrite-user-jwt` (a user ran it), `x-appwrite-event`.
 - Always use `APPWRITE_FUNCTION_API_ENDPOINT`: in production it is the function's only way to the API.
 
 ## Declare and deploy

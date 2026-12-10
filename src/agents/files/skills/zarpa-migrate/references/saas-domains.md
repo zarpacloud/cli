@@ -25,10 +25,12 @@ const results = await api.addMany(siteId, names); // 100 per request, one result
 ```
 
 ```sh
-curl -X POST https://api.zarpa.run/v1/sites/$SITE/domains/bulk -H "X-Appwrite-Project: $PROJECT" \
-  -H "X-Appwrite-Key: $KEY" -H 'content-type: application/json' -d '{"domains":["a.com",{"domain":"b.com","strict":true}]}'
+curl -X POST https://api.zarpa.run/v1/sites/$SITE/domains/bulk -H "X-Zarpa-Project: $PROJECT" \
+  -H "X-Zarpa-Key: $KEY" -H 'content-type: application/json' -d '{"domains":["a.com",{"domain":"b.com","strict":true}]}'
 npx @zarpa/cli domains add --file dominios.txt --site web
 ```
+
+The `X-Appwrite-Project` and `X-Appwrite-Key` header names also work.
 
 Show the customer `records`, and `alternativeRecords` when their DNS flattens or proxies CNAMEs. Each result is `created`, `exists`, `invalid`, `limit` or `error`; the CLI exits 1 on the last three. `GET /v1/domains?siteId=&status=&search=&wildcard=&limit=&cursor=` pages (`{total, domains, nextCursor}`, 500 at most).
 

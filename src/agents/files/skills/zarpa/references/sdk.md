@@ -1,17 +1,17 @@
 # SDKs
 
-Apps talk to Zarpa with the official Appwrite SDKs: `appwrite` 29.x in the browser and `node-appwrite` 32.x on servers. Set the endpoint to the Zarpa API root (`https://<host>/v1`) and the project id; plain `http` only for localhost.
+JavaScript and TypeScript apps use `@zarpa/sdk`: `@zarpa/sdk` in the browser and `@zarpa/sdk/server` on servers. Set the endpoint to the Zarpa API (`https://api.zarpa.run/v1`, or `https://<host>/v1` on your own server) and the project id; plain `http` only for localhost.
 
 ```ts
-import { Client } from 'appwrite';
+import { Client } from '@zarpa/sdk';
 const client = new Client().setEndpoint('https://api.zarpa.run/v1').setProject(projectId);
 ```
 
-Send the publishable key from browsers when the project uses one: `client.headers['X-Zarpa-Client-Key'] = 'zpk_...'`, or `applyClientKey(client, cfg)` from `@zarpa/sdk`.
+Send the publishable key from browsers when the project uses one: `createBrowserClient(cfg)` does it, or `applyClientKey(client, cfg)` on a client you built.
 
 ## @zarpa/sdk
 
-Thin helpers over those SDKs (peer dependencies `appwrite` `>=29.3.1 <30`, optional `node-appwrite` `>=32.1.0 <33`).
+Exports `Client`, `Account`, `Databases`, `Storage`, `Query`, `ID`, `Permission`, `Role` and these helpers:
 
 | Import | Use |
 | --- | --- |
@@ -23,11 +23,11 @@ Thin helpers over those SDKs (peer dependencies `appwrite` `>=29.3.1 <30`, optio
 | `rooms.join(client, roomId, opts)` | [rooms](rooms.md) |
 | `files.tokenUrl(cfg, {...})` | a link from a file token |
 
-`@zarpa/sdk/server` (Node runtime only; importing it from client code fails the build):
+`@zarpa/sdk/server` (Node runtime only; importing it from client code fails the build) also exports the server classes (`Client`, `Databases`, `Users`...) and:
 
 | Import | Use |
 | --- | --- |
-| `readServerConfig(process.env)` | adds `ZARPA_API_KEY`; refuses a `zpk_` there and refuses to run when `NEXT_PUBLIC_ZARPA_API_KEY` is set |
+| `readServerConfig(process.env)` | adds the server key `SERVER_API_KEY`; refuses a `zpk_` there and refuses to run when a `NEXT_PUBLIC_` key variable is set |
 | `createServerClient(cfg)` | key client: `{client, databases, users, teams...}`; throws in a browser |
 | `createGuestClient(publicCfg)` | reads only, as an anonymous visitor: public pages never use the key |
 | `createSessionClient(publicCfg, {session} or {jwt})` | SSR as the signed-in user |
@@ -41,8 +41,8 @@ Never pass the server config to client components or logs. Public pages read thr
 
 ## Errors
 
-Appwrite SDKs throw `AppwriteException` with `code` (HTTP status), `type` (for example `user_unauthorized`) and `message`. Zarpa error bodies may add a `fix` object: `JSON.parse(error.response).fix` (`response` is the raw body text; guard the parse) ([errors](errors.md)).
+SDK calls throw an exception with `code` (HTTP status), `type` (for example `user_unauthorized`) and `message`. Zarpa error bodies may add a `fix` object: `JSON.parse(error.response).fix` (`response` is the raw body text; guard the parse) ([errors](errors.md)).
 
-## Other languages
+## Other languages (compatible with Appwrite)
 
-Any Appwrite server SDK that speaks the same REST API works for the served services; only the TypeScript SDKs are tested.
+Flutter, Python, Kotlin, Swift and other languages use the official Appwrite SDKs pointed at `https://api.zarpa.run/v1`; they work for the served services ([compat](compat.md)). Only the TypeScript SDKs are tested.

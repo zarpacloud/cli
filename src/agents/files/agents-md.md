@@ -1,7 +1,7 @@
 <!-- zarpa:start -->
 ## Zarpa
 
-This project runs on Zarpa, an Appwrite-compatible backend and hosting platform. The manifest is `zarpa.json`; apps use `appwrite` 29.x in browsers and `node-appwrite` 32.x on servers (or `@zarpa/sdk`).
+This project runs on Zarpa, a backend and hosting platform (the Zarpa API at `https://api.zarpa.run/v1`). The manifest is `zarpa.json`; JavaScript and TypeScript code uses `@zarpa/sdk` (browsers) and `@zarpa/sdk/server` (servers).
 
 Commands:
 

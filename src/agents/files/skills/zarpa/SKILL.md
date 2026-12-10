@@ -1,11 +1,11 @@
 ---
 name: zarpa
-description: Build apps on Zarpa, the Appwrite-compatible backend and hosting platform. Use when the user mentions Zarpa, zarpa.json, api.zarpa.run, zk_/zpk_/zat_ keys, or builds data, auth, permissions, files, functions, realtime, rooms, mail or video for a Zarpa project. Covers collections and permissions, keys, sign-in, server code and the SDKs.
+description: Build apps on Zarpa, the backend and hosting platform. Use when the user mentions Zarpa, zarpa.json, api.zarpa.run, zk_/zpk_/zat_ keys, or builds data, auth, permissions, files, functions, realtime, rooms, mail or video for a Zarpa project. Covers collections and permissions, keys, sign-in, server code and the SDKs.
 license: MIT
 ---
 # Zarpa: building an app
 
-Zarpa serves the Appwrite REST API (use `appwrite` 29.x in browsers and `node-appwrite` 32.x on servers, or `@zarpa/sdk`) plus Zarpa additions: column rules, sub-teams, rooms, publishable keys and approvals for agents. The project manifest is `zarpa.json`. For login, deploy, variables, errors and restore use the `zarpa-deploy` skill; for moving from Appwrite, Supabase or Firebase use `zarpa-migrate`.
+The Zarpa API (`https://api.zarpa.run/v1`) serves databases, auth, files, functions, realtime and sites; JavaScript and TypeScript code uses `@zarpa/sdk` (browsers) and `@zarpa/sdk/server` (servers). Zarpa adds column rules, sub-teams, rooms, publishable keys and approvals for agents. The project manifest is `zarpa.json`. For login, deploy, variables, errors and restore use the `zarpa-deploy` skill; for moving from Appwrite, Supabase or Firebase use `zarpa-migrate`.
 
 ## Non-negotiable rules
 
@@ -38,10 +38,10 @@ Zarpa serves the Appwrite REST API (use `appwrite` 29.x in browsers and `node-ap
 - `references/rooms.md`: rules, joining, messages, presence, shared state, server authority
 - `references/mail.md`: the project's own provider, sending, system templates
 - `references/video.md`: videos, renditions, captions, playback
-- `references/sdk.md`: Appwrite SDKs and `@zarpa/sdk`
+- `references/sdk.md`: `@zarpa/sdk`, and the Appwrite SDKs for other languages
 - `references/saas-domains.md`: multi-tenant apps: customers' own domains, domain events, host to tenant
 - `references/limits-and-plans.md`: plan limits and fixed limits
 - `references/traffic.md`: keeping traffic low, usage, what stops at a limit
-- `references/compat.md`: what is served, what answers 501
+- `references/compat.md`: compatibility with Appwrite: what is served, what answers 501
 - `references/agents.md`: the MCP server and its tools
 - `references/errors.md`: every fix id and the common error types

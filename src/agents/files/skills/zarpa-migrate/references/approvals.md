@@ -6,7 +6,7 @@ Destructive or sensitive operations requested with an agent token (CLI, MCP, or 
 {"message": "...", "code": 202, "type": "approval_required", "version": "...", "approvalId": "..."}
 ```
 
-An owner or admin of the organization (a person, never a token) approves or rejects it in the console (Approvals). Approved requests run then, through the same checks, with the agent's scopes. People's own keys and project API keys are never gated: they behave like Appwrite's.
+An owner or admin of the organization (a person, never a token) approves or rejects it in the console (Approvals). Approved requests run then, through the same checks, with the agent's scopes. People's own keys and project API keys are never gated.
 
 ## What waits
 

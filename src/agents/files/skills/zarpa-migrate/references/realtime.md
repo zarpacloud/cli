@@ -1,9 +1,9 @@
 # Realtime
 
-`GET /v1/realtime?project=<id>` is Appwrite's realtime WebSocket; the official SDKs connect unchanged. For chat, presence, cursors and games use [rooms](rooms.md).
+`GET /v1/realtime?project=<id>` is the realtime WebSocket; `client.subscribe` in `@zarpa/sdk` connects to it. For chat, presence, cursors and games use [rooms](rooms.md).
 
 ```ts
-import { Client } from 'appwrite';
+import { Client } from '@zarpa/sdk';
 const client = new Client().setEndpoint(endpoint).setProject(projectId);
 const unsubscribe = client.subscribe(
   'databases.main.collections.messages.documents',

@@ -5,7 +5,7 @@ license: MIT
 ---
 # Zarpa: migrating an app
 
-Zarpa answers the Appwrite REST API, so Appwrite apps move by changing the endpoint, project id and keys and importing the data. Supabase, Firebase and PocketBase apps move their users and data, and their client code is rewritten to the Appwrite SDKs.
+Zarpa answers the Appwrite REST API, so Appwrite apps move by changing the endpoint, project id and keys and importing the data. Supabase, Firebase and PocketBase apps move their users and data, and their client code is rewritten to `@zarpa/sdk` (or, outside JavaScript, the Appwrite SDKs pointed at `https://api.zarpa.run/v1`).
 
 ## Steps
 

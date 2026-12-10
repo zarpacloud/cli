@@ -1,6 +1,6 @@
 # Database
 
-The Appwrite `Databases` API (and its `TablesDB` spelling: tables, columns, rows) on Postgres. Each project has its own database; every request runs under the caller's permissions ([permissions](permissions.md)).
+The `Databases` API (and its `TablesDB` spelling: tables, columns, rows) on Postgres. Each project has its own database; every request runs under the caller's permissions ([permissions](permissions.md)).
 
 ## Schema
 
@@ -13,7 +13,7 @@ Declare it in [zarpa.json](zarpa-json.md) and run `npx @zarpa/cli deploy --schem
 ## Documents
 
 ```ts
-import { Databases, ID, Permission, Query, Role } from 'appwrite';
+import { Databases, ID, Permission, Query, Role } from '@zarpa/sdk';
 const db = new Databases(client);
 const doc = await db.createDocument({
   databaseId: 'main', collectionId: 'notes', documentId: ID.unique(),

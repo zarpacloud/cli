@@ -1,6 +1,6 @@
 # Permissions
 
-Zarpa keeps Appwrite's permission model and adds column rules and sub-teams. API keys bypass all of it, so the rules matter for browser and user requests.
+Zarpa permissions are roles on collections, documents, buckets and files, plus column rules and sub-teams. API keys bypass all of it, so the rules matter for browser and user requests.
 
 ## Layers
 
@@ -18,7 +18,7 @@ Actions: `read`, `create`, `update`, `delete`, and `write` (= create + update + 
 `any` (everyone), `guests` (not signed in), `users` (signed in), `users/verified`, `user:<id>`, `user:<id>/verified`, `team:<id>` (every member), `team:<id>/<role>` (members with that team role), `member:<membershipId>`, `label:<name>`.
 
 - Labels are set only with a server key (console, seed, a server route), never by the user, so `label:admin` is safe for admin checks.
-- Build strings with `Permission.read(Role.team(id))` (Appwrite SDK) or `perm` from `@zarpa/sdk` (see [sdk](sdk.md)); never concatenate user input.
+- Build strings with `Permission.read(Role.team(id))` (`@zarpa/sdk`) or `perm` from `@zarpa/sdk` (see [sdk](sdk.md)); never concatenate user input.
 
 ## Safe defaults
 
@@ -36,14 +36,17 @@ Sub-team rules: members of a child team also hold the plain parent role `team:ac
 
 ## Column rules
 
-A rule per attribute: `{"read": [...], "write": [...]}`. `null` = inherit (plain Appwrite behaviour), `[]` = server keys only. Entries are roles or `$update` / `$delete` (whoever may update / delete that document).
+A rule per attribute: `{"read": [...], "write": [...]}`. `null` = inherit (collection and document permissions only), `[]` = server keys only. Entries are roles or `$update` / `$delete` (whoever may update / delete that document).
 
 ```http
 PUT /v1/zarpa/databases/shop/collections/customers/attributes/phone/access
-X-Appwrite-Key: <server key with attributes.write>
+X-Zarpa-Project: <project id>
+X-Zarpa-Key: <server key with attributes.write>
 
 {"read": ["team:acme/support", "$update"], "write": ["team:acme/support"]}
 ```
+
+`X-Appwrite-Project` and `X-Appwrite-Key` also work.
 
 - A reader without access gets the document without that attribute (absent, never `null`); filtering, sorting or searching on it fails like an unknown attribute; writing it answers `401 user_unauthorized`.
 - Keys bypass rules; function event payloads carry the full document.
