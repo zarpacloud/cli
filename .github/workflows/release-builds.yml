@@ -1,0 +1,93 @@
+# Builds the CLI for the five npm platforms on GitHub's hosted runners (free for
+# public repositories) and packs the npm packages with scripts/npm-pack.sh.
+# It never publishes: the owner downloads the `npm-packages` artifact, checks
+# SHA256SUMS and runs `npm publish` from a laptop with the account's security key.
+#
+# Run it from the Actions tab (workflow_dispatch) or by pushing a tag v*.
+name: release-builds
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, platform: linux-x64, exe: zarpa }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, platform: linux-arm64, exe: zarpa }
+          - { os: macos-14, target: x86_64-apple-darwin, platform: darwin-x64, exe: zarpa }
+          - { os: macos-14, target: aarch64-apple-darwin, platform: darwin-arm64, exe: zarpa }
+          - { os: windows-2022, target: x86_64-pc-windows-msvc, platform: win32-x64, exe: zarpa.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Musl toolchain
+        if: contains(matrix.target, 'linux-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Rust target
+        shell: bash
+        # rust-toolchain.toml pins the channel; rustup installs it on first use.
+        run: rustup target add ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Static check (musl)
+        if: contains(matrix.target, 'linux-musl')
+        run: |
+          out=$(ldd target/${{ matrix.target }}/release/zarpa 2>&1 || true)
+          case "$out" in *"not a dynamic executable"*|*"statically linked"*) echo "static: ok" ;; *) echo "$out"; exit 1 ;; esac
+      - name: Smoke
+        if: matrix.platform != 'darwin-x64' && matrix.platform != 'linux-arm64'
+        shell: bash
+        run: target/${{ matrix.target }}/release/${{ matrix.exe }} --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.platform }}
+          path: target/${{ matrix.target }}/release/${{ matrix.exe }}
+          if-no-files-found: error
+          retention-days: 14
+
+  pack:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: bins
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Pack npm packages
+        run: |
+          chmod +x bins/bin-*/zarpa || true
+          scripts/npm-pack.sh dist/npm \
+            linux-x64=bins/bin-linux-x64/zarpa \
+            linux-arm64=bins/bin-linux-arm64/zarpa \
+            darwin-x64=bins/bin-darwin-x64/zarpa \
+            darwin-arm64=bins/bin-darwin-arm64/zarpa \
+            win32-x64=bins/bin-win32-x64/zarpa.exe
+          (cd dist/npm && sha256sum *.tgz > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages
+          path: dist/npm/
+          if-no-files-found: error
+          retention-days: 30
