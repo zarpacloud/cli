@@ -34,5 +34,5 @@ Agent tokens can never decide approvals, manage members, invitations or agent to
 3. Check the result later: the MCP `approvals` tool, or the console. A pending approval ends `failed` if the project is deleted, the token revoked, or the requesting member loses the role or project.
 4. An agent's upload to a function with sensitive scopes is built but not activated until a person approves the activation.
 
-`npx zarpa deploy` prints each waiting approval (a new web platform, a sensitive function scope) and goes on with the rest.
+`npx @zarpa/cli deploy` prints each waiting approval (a new web platform, a sensitive function scope) and goes on with the rest.
 The error's `fix` has `kind: "wait_approval"` and the `approvalId` ([errors](errors.md#approval_required)).

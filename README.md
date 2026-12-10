@@ -14,8 +14,8 @@ requests, and checks a project for common security mistakes.
 The first release is coming soon: the npm package `zarpa` and the release archives are not published yet. Until then, build it from this repository (below). Once it is published:
 
 ```sh
-npx zarpa --help            # npm: the binary for linux x64/arm64, macOS x64/arm64 or windows x64
-npm install -g zarpa        # or keep it installed
+npx @zarpa/cli --help            # npm: the binary for linux x64/arm64, macOS x64/arm64 or windows x64
+npm install -g @zarpa/cli        # or keep it installed
 ```
 
 The npm package `zarpa` is a small launcher. Its optional dependencies
@@ -81,7 +81,7 @@ previous login there: one token per engine. A saved login is only ever sent
 to the engine it was made for. Fewer than 7 days left prints one warning;
 after it expires, run `zarpa login` again. `zarpa mcp` uses the same login,
 so agent configurations carry no token:
-`claude mcp add zarpa -- npx -y zarpa mcp`.
+`claude mcp add zarpa -- npx -y @zarpa/cli mcp`.
 
 Besides the engine's tools, `zarpa mcp` adds four that read the disk, only
 below the folder it started in: `deploy_dir` (deploy a function folder,
@@ -615,7 +615,7 @@ folder (`--dir`, default `.`):
 | Client | Flag | What it writes |
 |---|---|---|
 | Claude Code | `--claude` | `.claude/skills/zarpa*/`, the `zarpa` server in `.mcp.json` |
-| Codex | `--codex` | `.agents/skills/zarpa*/`, the `AGENTS.md` block; prints `codex mcp add zarpa -- npx -y zarpa mcp` |
+| Codex | `--codex` | `.agents/skills/zarpa*/`, the `AGENTS.md` block; prints `codex mcp add zarpa -- npx -y @zarpa/cli mcp` |
 | Cursor | `--cursor` | `.agents/skills/zarpa*/`, `.cursor/rules/zarpa.mdc`, `.cursor/mcp.json`, the `AGENTS.md` block |
 | VS Code | `--vscode` | `.vscode/mcp.json`, the `AGENTS.md` block |
 | Zed | `--zed` | `.zed/settings.json` (`context_servers`), the `AGENTS.md` block |
@@ -626,7 +626,7 @@ Zed and Gemini CLI when their folder exists; `--all` writes for all six.
 
 - It prints the plan and asks first. Without a terminal it needs `--yes`
   (exit 2 otherwise); `--dry-run` (with `--json`) only prints the plan.
-- No file gets a token: every MCP entry runs `npx -y zarpa mcp`, which uses
+- No file gets a token: every MCP entry runs `npx -y @zarpa/cli mcp`, which uses
   your `zarpa login`.
 - Nothing outside the folder is written, and nothing through a symbolic
   link (one anywhere on a target's path stops the whole install).

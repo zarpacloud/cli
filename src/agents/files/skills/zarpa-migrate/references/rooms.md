@@ -11,7 +11,7 @@ Nobody can join a room until a rule covers it. A rule has an exact `id` or a pre
   "permissions": ["read(\"users\")", "update(\"users\")"], "graceSeconds": 30 }]
 ```
 
-`npx zarpa deploy --schema` creates or updates rules (never deletes).
+`npx @zarpa/cli deploy --schema` creates or updates rules (never deletes).
 With a key holding `rooms.write`: `POST /v1/zarpa/rooms` `{roomId, name?, permissions, maxMembers?, stateWriters?, graceSeconds?}`; `GET`, `PUT`, `DELETE /v1/zarpa/rooms/<id>`. At most 100 rules per project. A private match: a function creates the rule `match-123` with `read("user:A")`, `update("user:A")`, `read("user:B")`, `update("user:B")`.
 
 ## Join from the browser

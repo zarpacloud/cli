@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `npx zarpa`: runs the zarpa binary of this platform's package (one of the
+// `npx @zarpa/cli`: runs the zarpa binary of this platform's package (one of the
 // optionalDependencies; npm installs only the one matching os and cpu).
 // No install script, no download at run time: the binary ships in the
 // platform package and its checksum is in the npm lockfile.

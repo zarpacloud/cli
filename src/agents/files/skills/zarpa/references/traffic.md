@@ -4,7 +4,7 @@ Traffic (egress) is every byte the project sends: API answers, files, previews, 
 
 ## Read the usage
 
-- `npx zarpa usage` shows each monthly limit (traffic, requests, active users, file and database storage, function executions, realtime messages), the percent used and the renewal date; `--json` gives the engine's answer.
+- `npx @zarpa/cli usage` shows each monthly limit (traffic, requests, active users, file and database storage, function executions, realtime messages), the percent used and the renewal date; `--json` gives the engine's answer.
 - Other `zarpa` commands print one line when something reaches 80 %.
 - MCP: `usage op=now` (compact), `usage op=tips project=<id>` (the doctor's traffic findings); `projects op=list` carries `warn` at 80 %.
 - Check it before a launch, a campaign or a big import, and after a sudden spike.
@@ -17,7 +17,7 @@ Traffic (egress) is every byte the project sends: API answers, files, previews, 
 - **Database:** read only the fields you show (`Query.select([...])`), page with cursors (`Query.cursorAfter`), cache lists in the app instead of polling.
 - **Realtime:** subscribe to narrow channels (one document or collection, not everything) and close subscriptions you no longer need.
 - **Private media:** share with signed links that expire ([files](files.md)), never a public bucket for private files.
-- `npx zarpa deploy --site` prints what the site weighs, its five largest files, and images over 500 KB, video files and source maps to fix; `npx zarpa doctor` reports the same, plus `traffic_near_limit` and unhashed assets on the deployed site.
+- `npx @zarpa/cli deploy --site` prints what the site weighs, its five largest files, and images over 500 KB, video files and source maps to fix; `npx @zarpa/cli doctor` reports the same, plus `traffic_near_limit` and unhashed assets on the deployed site.
 
 ## At the limit
 
@@ -34,8 +34,8 @@ Video players: a `403` on a manifest or segment means stop and do not retry; a `
 
 ## How to fix
 
-1. `npx zarpa usage` (or `usage op=now`): which resource, how much, when it renews.
-2. Fix what wastes it (`npx zarpa doctor`, the list above), redeploy.
+1. `npx @zarpa/cli usage` (or `usage op=now`): which resource, how much, when it renews.
+2. Fix what wastes it (`npx @zarpa/cli doctor`, the list above), redeploy.
 3. To continue now: the owner upgrades the plan, or raises the spending limit in Billing (`spend_cap_reached`). It resumes within seconds; otherwise it resumes at the renewal.
 
 Fix ids: [traffic_limit_reached](errors.md#traffic_limit_reached), [requests_limit_reached](errors.md#requests_limit_reached), [users_limit_reached](errors.md#users_limit_reached), [storage_limit_reached](errors.md#storage_limit_reached), [spend_cap_reached](errors.md#spend_cap_reached), [client_traffic_share](errors.md#client_traffic_share), [signed_link_required](errors.md#signed_link_required).

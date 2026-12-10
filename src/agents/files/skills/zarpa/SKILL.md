@@ -20,10 +20,10 @@ Zarpa serves the Appwrite REST API (use `appwrite` 29.x in browsers and `node-ap
 ## Workflow
 
 1. Read `zarpa.json` if it exists; otherwise see `references/zarpa-json.md`.
-2. Schema: add collections, attributes and indexes to `zarpa.json` with explicit `permissions` and `documentSecurity`; apply with `npx zarpa deploy --schema` (additive only).
+2. Schema: add collections, attributes and indexes to `zarpa.json` with explicit `permissions` and `documentSecurity`; apply with `npx @zarpa/cli deploy --schema` (additive only).
 3. Code: browser reads and writes as the signed-in user; anything that needs a key runs in a server route or a function.
-4. Check: `npx zarpa doctor --json`; fix critical and high findings before shipping.
-5. Before launching, check `npx zarpa usage` and keep traffic low: hashed assets, WebP previews, video through the video API, `Query.select` and cursors (`references/traffic.md`).
+4. Check: `npx @zarpa/cli doctor --json`; fix critical and high findings before shipping.
+5. Before launching, check `npx @zarpa/cli usage` and keep traffic low: hashed assets, WebP previews, video through the video API, `Query.select` and cursors (`references/traffic.md`).
 
 ## Reference (read only what the task needs)
 

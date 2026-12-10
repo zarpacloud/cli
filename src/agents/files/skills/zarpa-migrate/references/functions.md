@@ -27,11 +27,11 @@ export default async ({ req, res, log, error }) => {
 In [zarpa.json](zarpa-json.md) `functions[]`: `id`, `name`, `path` (folder), `runtime`, `entrypoint`, `execute`, optional `schedule`, `events`, `timeout`, `commands` (build, e.g. `npm install`), `scopes`, `variables`. Then:
 
 ```sh
-npx zarpa deploy --functions     # create or update, upload, wait for the build, activate, print the URL
+npx @zarpa/cli deploy --functions     # create or update, upload, wait for the build, activate, print the URL
 ```
 
 The token needs the `deploy` scope. Uploads are `.tar.gz`, at most 30 000 000 bytes (sent in 5 MiB chunks), at most 256 MiB and 20 000 files unpacked; `.git`, `node_modules`, `.env*` and other secret files are never uploaded. Builds get no variables or keys and stop after 900 s.
-`npx zarpa fn download <id>` unpacks a deployment's code (default: the active one) into a new folder.
+`npx @zarpa/cli fn download <id>` unpacks a deployment's code (default: the active one) into a new folder.
 
 ## Who may run it
 
@@ -45,7 +45,7 @@ The token needs the `deploy` scope. Uploads are `.tar.gz`, at most 30 000 000 by
 
 ## Variables
 
-Set with `npx zarpa env set NAME --function <id>` or in the console. Secret values are write-only. Names: letters, digits, `_`; not `APPWRITE_*`, `ZARPA_*`, `OPEN_RUNTIMES_*`, `NODE_OPTIONS` or proxy names. See [variables](variables-and-secrets.md).
+Set with `npx @zarpa/cli env set NAME --function <id>` or in the console. Secret values are write-only. Names: letters, digits, `_`; not `APPWRITE_*`, `ZARPA_*`, `OPEN_RUNTIMES_*`, `NODE_OPTIONS` or proxy names. See [variables](variables-and-secrets.md).
 
 ## Schedules and events
 

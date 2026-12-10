@@ -226,7 +226,7 @@ fn loopback(host: &str) -> bool {
 ///   person named);
 /// - `file` only a relative path inside the project (no `..`, no root, no
 ///   drive, no `~`);
-/// - `command` only a plain `zarpa` / `npx zarpa` command, never shell syntax;
+/// - `command` only a plain `zarpa` / `npx @zarpa/cli` command, never shell syntax;
 /// - `names` only variable or scope names; `approvalId` an id; `retryAfter`
 ///   at most a day.
 ///

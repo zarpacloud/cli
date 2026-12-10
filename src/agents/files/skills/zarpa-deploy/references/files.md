@@ -4,7 +4,7 @@ The Appwrite `Storage` API: buckets, chunked uploads, downloads, views, image pr
 
 ## Buckets
 
-Declare them in [zarpa.json](zarpa-json.md) (`buckets[]`) and run `npx zarpa deploy --schema`.
+Declare them in [zarpa.json](zarpa-json.md) (`buckets[]`) and run `npx @zarpa/cli deploy --schema`.
 
 - `fileSecurity: true` lets each file carry its own `$permissions`; otherwise only bucket permissions apply.
 - `maximumFileSize` in bytes (at most 5 GB) and `allowedFileExtensions` are enforced on upload.

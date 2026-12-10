@@ -30,16 +30,16 @@ The agent never sees or types the value.
 Ask the person to run, in their own terminal:
 
 ```sh
-npx zarpa env set STRIPE_KEY                 # hidden prompt
-npx zarpa env set WEBHOOK_SECRET --function hooks
+npx @zarpa/cli env set STRIPE_KEY                 # hidden prompt
+npx @zarpa/cli env set WEBHOOK_SECRET --function hooks
 ```
 
-or to paste it in the console (site or function → Variables). A piped value also works for scripts (`printf %s "$VALUE" | npx zarpa env set NAME`); a value on the command line is refused. Then deploy again.
+or to paste it in the console (site or function → Variables). A piped value also works for scripts (`printf %s "$VALUE" | npx @zarpa/cli env set NAME`); a value on the command line is refused. Then deploy again.
 
 ```sh
-npx zarpa env list [--json]     # names, set or missing, secret or public, source; never values
-npx zarpa env pull              # public (non-secret) values into .env.local
-npx zarpa env unset NAME
+npx @zarpa/cli env list [--json]     # names, set or missing, secret or public, source; never values
+npx @zarpa/cli env pull              # public (non-secret) values into .env.local
+npx @zarpa/cli env unset NAME
 ```
 
 ## Rules
