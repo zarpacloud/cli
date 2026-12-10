@@ -9,8 +9,8 @@
 
 ## Secret keys (zk_)
 
-- Sent as `X-Appwrite-Key` (`node-appwrite`: `client.setKey`). Scopes such as `documents.read`, `documents.write`, `files.write`, `users.read`, `functions.write`.
-- Context (console → Keys): `server` (default: refused from browsers), `browser` (servers plus browsers on exact allowed origins) or `any` (Appwrite behaviour). A browser request with a `server` key answers `403 general_key_browser_forbidden`.
+- Sent as `X-Zarpa-Key` (`client.setKey` in `@zarpa/sdk/server`; `X-Appwrite-Key` also works). Scopes such as `documents.read`, `documents.write`, `files.write`, `users.read`, `functions.write`.
+- Context (console → Keys): `server` (default: refused from browsers), `browser` (servers plus browsers on exact allowed origins) or `any` (servers and any browser). A browser request with a `server` key answers `403 general_key_browser_forbidden`.
 - Rotate with a grace period (0–168 hours, default 24): the old key keeps working until it ends.
 - A site deployment whose public files contain a live `zk_` key or `zat_` token is refused (`deployment_blocked_secret`); the CLI scans function and site uploads before sending them.
 - Keep the name `ZARPA_API_KEY` (or your own) out of `NEXT_PUBLIC_*`, `VITE_*` and `PUBLIC_*` variables.
@@ -20,8 +20,8 @@
 - Sent as `X-Zarpa-Client-Key`, or `?key=` on WebSocket handshakes and OAuth2 starts. A request with it is still a guest or the signed-in user.
 - Optional `platformIds`: then an `Origin` outside those platforms is `403 general_unknown_origin`.
 - `requireClientKey` on the project (console, or `clientKey.required` in `zarpa.json`): guest and user requests without a valid key answer `401 general_client_key_required`. Exempt: secret-key requests, file view/download/preview, OAuth2 callbacks, function HTTP triggers.
-- With `requireClientKey` on, SSR pages that read as a visitor or user must send the key too (`createSessionClient`, `createGuestClient` or `applyClientKey` in `@zarpa/sdk`). The Appwrite web SDK's `client.subscribe` cannot send it, so its realtime handshake is refused; rooms are not affected.
-- A `zpk_` sent as `X-Appwrite-Key` answers `401 general_client_key_invalid` naming the right header.
+- With `requireClientKey` on, SSR pages that read as a visitor or user must send the key too (`createSessionClient`, `createGuestClient` or `applyClientKey` in `@zarpa/sdk`). `client.subscribe` cannot send it, so its realtime handshake is refused; rooms are not affected.
+- A `zpk_` sent as a secret key (`X-Zarpa-Key`) answers `401 general_client_key_invalid` naming the right header.
 
 ## Agent tokens (zat_)
 
@@ -37,6 +37,6 @@ For app servers that re-check a signed-in user (blocked, deleted, password chang
 
 ## Which key where
 
-- Browser: `appwrite` SDK + user session + `zpk_`. Never a `zk_`.
-- Next.js / SvelteKit server code: `node-appwrite` + `zk_` from a secret site variable, or the user's session/JWT for user-scoped reads.
-- Function: its `zfx_` key arrives in the `x-appwrite-key` request header; give the function only the `scopes` it needs.
+- Browser: `@zarpa/sdk` + user session + `zpk_`. Never a `zk_`.
+- Next.js / SvelteKit server code: `@zarpa/sdk/server` + `zk_` from a secret site variable, or the user's session/JWT for user-scoped reads.
+- Function: its `zfx_` key arrives in the `x-appwrite-key` request header (the function runtime's header name); give the function only the `scopes` it needs.

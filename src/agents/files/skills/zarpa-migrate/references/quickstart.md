@@ -1,6 +1,6 @@
 # Quickstart
 
-Zarpa is a backend and hosting platform that speaks the Appwrite API: databases, auth, files, functions, realtime, rooms, mail and sites (static or Node apps with a server). Apps use the official `appwrite` / `node-appwrite` SDKs or `@zarpa/sdk`.
+Zarpa is a backend and hosting platform: databases, auth, files, functions, realtime, rooms, mail and sites (static or Node apps with a server), served by the Zarpa API at `https://api.zarpa.run/v1`. JavaScript and TypeScript apps use `@zarpa/sdk`; other languages use the Appwrite SDKs pointed at the same endpoint ([compat](compat.md)).
 
 ## Install
 

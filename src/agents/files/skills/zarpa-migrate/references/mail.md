@@ -1,10 +1,10 @@
 # Mail
 
-Mail leaves only through the project's **own** provider: an SMTP server or a Resend account. Without a provider, verification, recovery and invitation mails are not sent. Served through the Appwrite `Messaging` API (email only; SMS, push, topics and subscribers are not served).
+Mail leaves only through the project's **own** provider: an SMTP server or a Resend account. Without a provider, verification, recovery and invitation mails are not sent. Served through the `Messaging` API (email only; SMS, push, topics and subscribers are not served).
 
 ## Provider
 
-- Console → Mail, or `POST /v1/messaging/providers/smtp` / `.../resend` with a key holding `providers.write` (`messaging.createSmtpProvider` / `createResendProvider` in `node-appwrite`).
+- Console → Mail, or `POST /v1/messaging/providers/smtp` / `.../resend` with a key holding `providers.write` (`messaging.createSmtpProvider` / `createResendProvider` from `@zarpa/sdk/server`).
 - Secrets (SMTP password, Resend `apiKey`, webhook secret) are write-only: reads show only a hint.
 - `POST /v1/zarpa/messaging/providers/<id>/test` dials and authenticates without sending (6 per minute).
 - With Resend, set the webhook secret (`whsec_…`) and point Resend's webhook at `<endpoint>/zarpa/messaging/webhooks/resend/<projectId>/<providerId>`, so bounces and complaints are recorded.
@@ -12,7 +12,7 @@ Mail leaves only through the project's **own** provider: an SMTP server or a Res
 ## Sending
 
 ```ts
-import { ID, Messaging } from 'node-appwrite';
+import { ID, Messaging } from '@zarpa/sdk/server';
 await new Messaging(serverClient).createEmail({
   messageId: ID.unique(), subject: 'Welcome', content: '<p>Hi</p>', html: true, users: [userId],
 });

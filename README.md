@@ -7,18 +7,40 @@ projects from templates, applies a template's schema, deploys sites and
 functions, manages domains, videos and messages, answers your users' privacy
 requests, and checks a project for common security mistakes.
 
+Apps talk to the Zarpa API at `https://api.zarpa.run/v1`. JavaScript and
+TypeScript code uses [`@zarpa/sdk`](https://github.com/zarpacloud/sdk)
+(`@zarpa/sdk` in browsers, `@zarpa/sdk/server` on servers). Plain HTTP
+calls send `X-Zarpa-Project`, `X-Zarpa-Key` (a server key) or `X-Zarpa-JWT`
+(a signed-in user):
+
+```sh
+curl https://api.zarpa.run/v1/databases/main/collections/notes/documents \
+  -H "X-Zarpa-Project: $PROJECT" -H "X-Zarpa-Key: $SERVER_API_KEY"
+```
+
+The `X-Appwrite-*` header names also work.
+
+### Compatible with Appwrite
+
+Zarpa answers the Appwrite REST API. Apps that use the official Appwrite
+SDKs keep working once pointed at `https://api.zarpa.run/v1` with a Zarpa
+project id and keys; Flutter, Python, Kotlin and Swift apps use those SDKs.
+`zarpa doctor --compat` lists what is served file by file, and
+`zarpa import appwrite` copies a project's schema, users, teams, data, files
+and code.
+
 ## Install and use
 
 ### Install
 
-The first release is coming soon: the npm package `zarpa` and the release archives are not published yet. Until then, build it from this repository (below). Once it is published:
+The first release is coming soon: the npm package `@zarpa/cli` and the release archives are not published yet. Until then, build it from this repository (below). Once it is published:
 
 ```sh
 npx @zarpa/cli --help            # npm: the binary for linux x64/arm64, macOS x64/arm64 or windows x64
 npm install -g @zarpa/cli        # or keep it installed
 ```
 
-The npm package `zarpa` is a small launcher. Its optional dependencies
+The npm package `@zarpa/cli` is a small launcher (the command it installs is `zarpa`). Its optional dependencies
 are one package per platform (`@zarpa/cli-<os>-<cpu>`), and npm installs
 only the one that matches the machine. The binary ships inside that
 package: nothing runs at install time and nothing is downloaded when the

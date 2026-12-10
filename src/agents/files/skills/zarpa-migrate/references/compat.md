@@ -1,6 +1,6 @@
 # Compatibility
 
-Zarpa answers the Appwrite REST API, so the official SDKs work by changing the endpoint, project id and keys. Supported SDK ranges: `appwrite` (web) `>=29.3.1 <30` and `node-appwrite` `>=32.1.0 <33`. Anything not served answers `501 general_not_implemented`.
+Compatible with Appwrite: Zarpa answers the Appwrite REST API, so apps built with the official Appwrite SDKs keep working once pointed at `https://api.zarpa.run/v1` with a Zarpa project id and keys. New JavaScript and TypeScript code uses `@zarpa/sdk`. Supported SDK ranges: `appwrite` (web) `>=29.3.1 <30` and `node-appwrite` `>=32.1.0 <33`. Anything not served answers `501 general_not_implemented`.
 
 ## Services
 

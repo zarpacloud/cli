@@ -1,6 +1,6 @@
 # Errors and fixes
 
-Engine errors keep Appwrite's body `{message, code, type, version}` and may add `fix`: `{id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter?}`. Failed deployments carry `errorClass` and `fix`; CLI errors print a `Fix:` line and, with `--json`, `{"error": {"type", "message", "fix"}}`. `kind` says what to do: `run` (a command), `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after`, `relogin`.
+Engine errors have the body `{message, code, type, version}` and may add `fix`: `{id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter?}`. Failed deployments carry `errorClass` and `fix`; CLI errors print a `Fix:` line and, with `--json`, `{"error": {"type", "message", "fix"}}`. `kind` says what to do: `run` (a command), `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after`, `relogin`.
 
 ## Common error types
 
@@ -16,7 +16,7 @@ Engine errors keep Appwrite's body `{message, code, type, version}` and may add 
 | `general_rate_limit_exceeded` | 429 | too many requests; honour `Retry-After` |
 | `general_service_disabled` | 403 | the feature is off for this plan or server |
 | `general_resource_blocked` | 403 | the project is suspended |
-| `general_not_implemented` | 501 | an Appwrite route Zarpa does not serve ([compat](compat.md)) |
+| `general_not_implemented` | 501 | a route Zarpa does not serve ([compat](compat.md)) |
 | `deployment_blocked_secret` | 400 | a live key or agent token inside a site's public files |
 
 ## next_standalone
