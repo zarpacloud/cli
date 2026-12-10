@@ -1,14 +1,14 @@
 # Migrate
 
-Start with the [compatibility](compat.md) table and `npx zarpa doctor --compat`, then link the folder to a Zarpa project ([deploy](deploy.md)).
+Start with the [compatibility](compat.md) table and `npx @zarpa/cli doctor --compat`, then link the folder to a Zarpa project ([deploy](deploy.md)).
 
 ## From Appwrite
 
 The code keeps its SDK calls. Change `APPWRITE_ENDPOINT` (or wherever the endpoint is set) to the Zarpa endpoint, the project id, and the server key (a new `zk_` key; browsers get a `zpk_` key, see [keys](keys.md)).
 
 ```sh
-npx zarpa import appwrite --endpoint https://cloud.appwrite.io/v1 --project <appwriteProjectId> --dry-run
-npx zarpa import appwrite --endpoint https://cloud.appwrite.io/v1 --project <appwriteProjectId> [--only schema,users,teams,data,files,code] [--yes] [--resume]
+npx @zarpa/cli import appwrite --endpoint https://cloud.appwrite.io/v1 --project <appwriteProjectId> --dry-run
+npx @zarpa/cli import appwrite --endpoint https://cloud.appwrite.io/v1 --project <appwriteProjectId> [--only schema,users,teams,data,files,code] [--yes] [--resume]
 ```
 
 - The Appwrite key comes from `APPWRITE_API_KEY`, a hidden prompt or stdin, never an argument. Give it read scopes for what you import; `users.read` is needed to carry password hashes.
@@ -19,8 +19,8 @@ npx zarpa import appwrite --endpoint https://cloud.appwrite.io/v1 --project <app
 ## From Supabase
 
 ```sh
-npx zarpa import supabase --dry-run
-npx zarpa import supabase [--only users,tables] [--ca supabase-ca.pem] [--yes]
+npx @zarpa/cli import supabase --dry-run
+npx @zarpa/cli import supabase [--only users,tables] [--ca supabase-ca.pem] [--yes]
 ```
 
 Through a database URL (from `SUPABASE_DB_URL`, a hidden prompt or stdin; used read-only): users with their bcrypt hashes, and the tables of `public` as collections with their rows. RLS policies become a checklist of permissions to set ([permissions](permissions.md)); they are not translated automatically. Edge functions, SQL functions and realtime channels are rewritten by hand.
@@ -29,7 +29,7 @@ Through a database URL (from `SUPABASE_DB_URL`, a hidden prompt or stdin; used r
 
 ```sh
 firebase auth:export users.json --format=json
-npx zarpa import firebase --users users.json [--rules firestore.rules] [--yes]
+npx @zarpa/cli import firebase --users users.json [--rules firestore.rules] [--yes]
 ```
 
 Users with their password hashes (the hash signer key from `FIREBASE_HASH_KEY`, a hidden prompt or stdin; `--salt-separator`, `--rounds`, `--mem-cost` when the project's hash parameters differ). Firestore rules become a checklist. Firestore data, Storage and Cloud Functions are moved by hand.
@@ -37,8 +37,8 @@ Users with their password hashes (the hash signer key from `FIREBASE_HASH_KEY`, 
 ## From PocketBase
 
 ```sh
-npx zarpa import pocketbase --url https://pb.example.com --dry-run
-npx zarpa import pocketbase --url https://pb.example.com [--only schema,users,data,files] [--sqlite copy.db] [--yes] [--resume]
+npx @zarpa/cli import pocketbase --url https://pb.example.com --dry-run
+npx @zarpa/cli import pocketbase --url https://pb.example.com [--only schema,users,data,files] [--sqlite copy.db] [--yes] [--resume]
 ```
 
 PocketBase 0.23+, reachable (`--url` or `POCKETBASE_URL`). Superuser sign-in from `POCKETBASE_TOKEN`, or `POCKETBASE_ADMIN_EMAIL` plus `POCKETBASE_ADMIN_PASSWORD` (or the hidden prompt), never as arguments.

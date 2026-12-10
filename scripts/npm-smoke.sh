@@ -45,7 +45,7 @@ else
   scripts/npm-pack.sh "$tmp/pkgs" "$platform=$tmp/zarpa" >/dev/null
   pkgs=$tmp/pkgs
 fi
-main_tgz="$pkgs/zarpa-$version.tgz"
+main_tgz="$pkgs/zarpa-cli-$version.tgz"
 platform_tgz=$(ls "$pkgs/"*"-cli-$platform-$version.tgz")
 [ -f "$main_tgz" ] || { echo "npm-smoke: $main_tgz is missing" >&2; exit 1; }
 
@@ -63,7 +63,7 @@ z() {
 fail() { echo "npm-smoke: $*" >&2; exit 1; }
 
 got=$(z --version)
-[ "$got" = "zarpa $version" ] || fail "npx zarpa --version printed \"$got\", expected \"zarpa $version\""
+[ "$got" = "zarpa $version" ] || fail "npx @zarpa/cli --version printed \"$got\", expected \"zarpa $version\""
 
 # Exit codes pass through the launcher.
 set +e
@@ -99,4 +99,4 @@ if grep -rqE 'zat_[a-z0-9]{20,}|zk_[A-Za-z0-9]{20,}' "$agents"; then fail "zarpa
 second=$(z agents install --all --yes --dir "$agents")
 echo "$second" | grep -q "nothing to change" || fail "a second zarpa agents install changed files"
 
-echo "npm-smoke: npx zarpa --version -> $got; login --help, link --dry-run --json, agents install ok"
+echo "npm-smoke: npx @zarpa/cli --version -> $got; login --help, link --dry-run --json, agents install ok"

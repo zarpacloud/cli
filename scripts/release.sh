@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a CLI release on this machine (no hosted CI) and never publishes:
 # per-platform archives, their SHA-256 checksums, and the npm packages of
-# `npx zarpa`. Publishing is left to the owner (the commands are printed).
+# `npx @zarpa/cli`. Publishing is left to the owner (the commands are printed).
 #
 #   scripts/release.sh [--builder cargo|zigbuild|cross] [--out DIR]
 #                      [--targets "TRIPLE ..."] [--allow-dirty]
@@ -176,6 +176,6 @@ for f in "$out"/npm/*.tgz; do
   case "$(basename "$f")" in zarpa-"$version".tgz) ;; *) echo "       npm publish --access public $f" ;; esac
 done
 echo "  3. the launcher last (it names the platform packages):"
-echo "       npm publish --access public $out/npm/zarpa-$version.tgz"
+echo "       npm publish --access public $out/npm/zarpa-cli-$version.tgz"
 echo "  4. GitHub release: SHA256SUMS, SHA256SUMS.minisig and ${archives[*]} from $out"
 echo "  5. git tag -s v$version, then push the tag once the owner approves"

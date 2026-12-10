@@ -206,7 +206,7 @@ const FIX_KINDS: [&str; 8] =
 static FIX_ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z][a-z0-9_]{0,63}$").expect("fix id regex"));
 /// A plain `zarpa` command: no shell syntax at all.
 static FIX_COMMAND_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:npx (?:-y )?)?zarpa(?: [A-Za-z0-9_./:=,@+-]+)*$").expect("fix command regex"));
+    LazyLock::new(|| Regex::new(r"^(?:(?:npx (?:-y )?)?zarpa|npx (?:-y )?@zarpa/cli)(?: [A-Za-z0-9_./:=,@+-]+)*$").expect("fix command regex"));
 static FIX_FILE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*$").expect("fix file regex"));
 static FIX_NAME_RE: LazyLock<Regex> =
@@ -226,7 +226,7 @@ fn loopback(host: &str) -> bool {
 ///   person named);
 /// - `file` only a relative path inside the project (no `..`, no root, no
 ///   drive, no `~`);
-/// - `command` only a plain `zarpa` / `npx zarpa` command, never shell syntax;
+/// - `command` only a plain `zarpa` / `npx @zarpa/cli` command, never shell syntax;
 /// - `names` only variable or scope names; `approvalId` an id; `retryAfter`
 ///   at most a day.
 ///

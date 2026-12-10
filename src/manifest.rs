@@ -1271,7 +1271,7 @@ fn version_issues(raw: &Value) -> Vec<Issue> {
             "/schemaVersion",
             format!(
                 "schemaVersion {version} is newer than this zarpa understands (up to {SCHEMA_VERSION_MAX}); \
-                 update zarpa (npx zarpa@latest)"
+                 update zarpa (npx @zarpa/cli@latest)"
             ),
         )];
     }

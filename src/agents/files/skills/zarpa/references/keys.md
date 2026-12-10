@@ -29,7 +29,7 @@
 - A token acts with at most its member's current role, in its organization only.
 - With `write` it can mint runtime keys for an app: scopes only from `documents.*`, `rows.*`, `files.*`, `teams.*`, `users.status.read`; 1–365 days (default 90); at most 20 live per token. They are deleted when the token is revoked or its member leaves or loses the project.
 - It mints 15-minute session keys for API calls (what the CLI and MCP use). Deletes and other sensitive operations made through them become [approvals](approvals.md).
-- `npx zarpa login --scopes read,deploy --project <id> --days 7` asks for less; the person can lower it further when approving. `npx zarpa whoami` shows what the CLI holds; `npx zarpa logout` revokes it and the keys it minted.
+- `npx @zarpa/cli login --scopes read,deploy --project <id> --days 7` asks for less; the person can lower it further when approving. `npx @zarpa/cli whoami` shows what the CLI holds; `npx @zarpa/cli logout` revokes it and the keys it minted.
 
 ## users.status.read
 

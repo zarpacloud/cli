@@ -75,7 +75,7 @@ for pair in "$@"; do
   (cd "$dir" && npm pack --silent --pack-destination "$out" >/dev/null)
 done
 
-# The `zarpa` package: the launcher, and every platform as optional.
+# The launcher package (`@zarpa/cli`), with every platform as optional.
 main="$work/zarpa"
 mkdir -p "$main/bin"
 cp npm/bin/zarpa.js "$main/bin/zarpa.js"
@@ -92,6 +92,8 @@ SCOPE="$scope" VERSION="$version" PLATFORMS="$all_platforms" node -e '
   // npm/package.json holds the metadata; the version and the platform
   // packages are filled in here.
   const pkg = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  // npm refused the bare name `zarpa`: the launcher is `<scope>/cli`; its command stays `zarpa`.
+  pkg.name = `${e.SCOPE}/cli`;
   pkg.version = e.VERSION;
   pkg.optionalDependencies = optional;
   fs.writeFileSync(process.argv[1] + "/package.json", JSON.stringify(pkg, null, 2) + "\n");

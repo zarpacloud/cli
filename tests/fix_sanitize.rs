@@ -54,7 +54,7 @@ fn commands_are_shown_only_when_they_are_plain_zarpa_commands() {
             .is_some()
     };
     assert!(ok("zarpa env set STRIPE_KEY"));
-    assert!(ok("npx zarpa login --scopes read,deploy"));
+    assert!(ok("npx @zarpa/cli login --scopes read,deploy"));
     assert!(ok("zarpa link --yes"));
     for bad in [
         "rm -rf ~",

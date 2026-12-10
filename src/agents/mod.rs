@@ -7,7 +7,7 @@
 //! SHA-256 sums, so the installed skills match the CLI that writes them.
 //!
 //! Rules, in order of importance:
-//! - Nothing holds a token or key: MCP entries run `npx -y zarpa mcp`,
+//! - Nothing holds a token or key: MCP entries run `npx -y @zarpa/cli mcp`,
 //!   which reads the CLI's own login.
 //! - Nothing outside the folder is touched, and nothing is written through
 //!   a symbolic link: a link anywhere on a target's path refuses the whole
@@ -50,9 +50,9 @@ pub const BACKUP_DIR: &str = ".zarpa/backups";
 pub const SKILLS_PIN: &str = ".zarpa-pin";
 /// The MCP server every client runs: the CLI's local bridge, no token.
 pub const MCP_COMMAND: &str = "npx";
-pub const MCP_ARGS: [&str; 3] = ["-y", "zarpa", "mcp"];
+pub const MCP_ARGS: [&str; 3] = ["-y", "@zarpa/cli", "mcp"];
 /// Printed for Codex, whose MCP servers live in the user's own config.
-pub const CODEX_MCP_ADD: &str = "codex mcp add zarpa -- npx -y zarpa mcp";
+pub const CODEX_MCP_ADD: &str = "codex mcp add zarpa -- npx -y @zarpa/cli mcp";
 
 /// A coding agent the install writes for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
