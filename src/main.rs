@@ -60,6 +60,64 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Set up in one step: log in, give your coding agents the Zarpa skills and MCP server, and
+    /// (optionally) link this folder to a project.
+    ///
+    /// Shows the login it finds (or starts the browser login of zarpa login, same scopes), the
+    /// agents found on this computer (their command on PATH or their folder in your home) and the
+    /// plan, then asks once. For each agent it writes what zarpa agents install writes in this
+    /// folder; for Claude Code and Codex it also runs `claude mcp add --scope user zarpa -- npx -y
+    /// @zarpa/cli mcp` and `codex mcp add zarpa -- npx -y @zarpa/cli mcp` when they are installed
+    /// (else prints the command). No token goes into any file or command: the server reads your
+    /// login. Running it again changes nothing.
+    Setup {
+        /// Claude Code (skills, .mcp.json, and `claude mcp add` for every folder).
+        #[arg(long)]
+        claude: bool,
+        /// Codex (skills, AGENTS.md block, and `codex mcp add`).
+        #[arg(long)]
+        codex: bool,
+        /// Cursor (skills, rule, .cursor/mcp.json).
+        #[arg(long)]
+        cursor: bool,
+        /// VS Code (.vscode/mcp.json, AGENTS.md block).
+        #[arg(long)]
+        vscode: bool,
+        /// Zed (.zed/settings.json, AGENTS.md block).
+        #[arg(long)]
+        zed: bool,
+        /// Gemini CLI (.gemini/settings.json, GEMINI.md block).
+        #[arg(long)]
+        gemini: bool,
+        /// Every agent above, found or not.
+        #[arg(long)]
+        all: bool,
+        /// Do it all without asking (CI and agents); does not link unless --link.
+        #[arg(long)]
+        yes: bool,
+        /// Print the plan; write nothing, run nothing (with --json: one JSON object).
+        #[arg(long)]
+        dry_run: bool,
+        /// Log in again even when a saved login is valid.
+        #[arg(long)]
+        relogin: bool,
+        /// Run zarpa link for this folder afterwards.
+        #[arg(long, conflicts_with = "no_link")]
+        link: bool,
+        /// Never offer zarpa link.
+        #[arg(long)]
+        no_link: bool,
+        /// Run even as root (the files it writes would belong to root).
+        #[arg(long)]
+        allow_root: bool,
+        /// Do not open a browser for a login.
+        #[arg(long)]
+        no_browser: bool,
+        #[arg(long, help = ENDPOINT_HELP)]
+        endpoint: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Make any app folder a Zarpa project folder: detect the app, fix its config (with your
     /// consent), pick or create the project, write zarpa.json and start a git repository.
     ///
@@ -1150,6 +1208,73 @@ fn main() -> ExitCode {
             &mut out,
             &mut err,
         ),
+        Command::Setup {
+            claude,
+            codex,
+            cursor,
+            vscode,
+            zed,
+            gemini,
+            all,
+            yes,
+            dry_run,
+            relogin,
+            link,
+            no_link,
+            allow_root,
+            no_browser,
+            endpoint,
+            json,
+        } => {
+            use std::io::IsTerminal;
+            use zarpa_cli::agents::Client;
+            use zarpa_cli::commands::setup::{self, SetupArgs, UserDirs};
+            let named = [
+                (claude, Client::Claude),
+                (codex, Client::Codex),
+                (cursor, Client::Cursor),
+                (vscode, Client::Vscode),
+                (zed, Client::Zed),
+                (gemini, Client::Gemini),
+            ];
+            let clients =
+                if all { Client::ALL.to_vec() } else { named.iter().filter(|(on, _)| *on).map(|(_, c)| *c).collect() };
+            let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+            let stdin = std::io::stdin();
+            let args = SetupArgs {
+                dir: PathBuf::from("."),
+                clients,
+                yes,
+                dry_run,
+                json,
+                relogin,
+                link: if link {
+                    Some(true)
+                } else if no_link {
+                    Some(false)
+                } else {
+                    None
+                },
+                allow_root,
+                as_root: setup::running_as_root(),
+                endpoint,
+                interactive: stdin.is_terminal() && !json,
+                user: UserDirs {
+                    home: var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }),
+                    claude_config: var("CLAUDE_CONFIG_DIR"),
+                    codex_home: var("CODEX_HOME"),
+                    path: std::env::var_os("PATH"),
+                },
+                timeout: setup::REGISTER_TIMEOUT,
+                login: login::LoginArgs {
+                    no_browser,
+                    store: std::env::var(zarpa_cli::auth::STORE_ENV).ok(),
+                    ..login::LoginArgs::default()
+                },
+                git: zarpa_cli::git::Git::system(),
+            };
+            setup::run(&args, CliEnv::from_process(), &mut stdin.lock(), &mut out, &mut err)
+        }
         Command::Link { dir, project, new, root, yes, dry_run, allow_dirty, no_browser, endpoint, json } => {
             use std::io::IsTerminal;
             let args = zarpa_cli::commands::link::LinkArgs {
@@ -1685,6 +1810,7 @@ fn warns_after(c: &Command) -> Option<Option<String>> {
         Command::Deploy { endpoint, .. }
         | Command::Doctor { endpoint, compat: false, .. }
         | Command::Link { endpoint, .. }
+        | Command::Setup { endpoint, dry_run: false, .. }
         | Command::Init { endpoint, .. }
         | Command::Whoami { endpoint, offline: false, .. }
         | Command::Fn { action: FnCommand::Download { endpoint, .. } } => e(endpoint),

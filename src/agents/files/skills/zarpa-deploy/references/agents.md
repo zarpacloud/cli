@@ -4,7 +4,9 @@ Zarpa has an MCP server for agents. Its tools act through an agent token with th
 
 ## Connect
 
-The local bridge `npx @zarpa/cli mcp` (stdio) forwards to the engine with the CLI's login (`npx @zarpa/cli login` once) or `ZARPA_TOKEN`, so no token goes into an agent's config.
+One step: `npx @zarpa/cli setup` logs in (browser approval, default scopes), finds the coding agents on the computer, writes the skills and each project MCP entry, registers the server with `claude mcp add --scope user` and `codex mcp add` when those CLIs are installed, and offers `zarpa link`. Agents: run `npx @zarpa/cli setup --dry-run --json`, show the person the plan, and run `npx @zarpa/cli setup --yes` only once they agree (it does not link unless `--link`).
+
+The local bridge `npx @zarpa/cli mcp` (stdio) forwards to the engine with the CLI's login or `ZARPA_TOKEN`, so no token goes into an agent's config. By hand:
 
 ```sh
 claude mcp add zarpa -- npx -y @zarpa/cli mcp          # Claude Code

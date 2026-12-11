@@ -8,6 +8,8 @@ The CLI is a single binary named `zarpa`, from a release archive (check it again
 
 ## Any app folder
 
+`npx @zarpa/cli setup` does the login, the agents' skills and MCP server, and the link in one step (`--dry-run --json` shows the plan first). Or step by step:
+
 ```sh
 npx @zarpa/cli login              # prints a code, opens the console: the person checks the code and approves
 npx @zarpa/cli link               # detect the app, fix its config (asks first), pick or create the project

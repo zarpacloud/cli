@@ -62,6 +62,46 @@ Then put `zarpa` on your `PATH`. You can also build from this repository:
 cargo install --path .
 ```
 
+### Set up in one step
+
+```sh
+npx @zarpa/cli setup        # or: zarpa setup
+```
+
+It leaves you signed in, your coding agents configured with the Zarpa
+skills and MCP server, and (if you want) this folder linked to a project:
+
+1. **Login.** A valid saved login is shown (organization, scopes, expiry)
+   and kept; otherwise the browser login of `zarpa login` runs, with the
+   same default scopes (`read, write, doctor, deploy`) and the same console
+   approval. Setup never asks for more. `--relogin` forces a new login.
+2. **Agents.** Claude Code, Codex, Cursor, VS Code, Zed and Gemini CLI are
+   found by their command on `PATH` or their folder in your home. Pick them
+   yourself with `--claude --codex --cursor --vscode --zed --gemini`, or
+   `--all`.
+3. **Configure.** It shows the plan and asks once (Enter means yes). Each
+   agent gets what `zarpa agents install` writes in this folder (below).
+   Claude Code and Codex also get the server in your user config with their
+   own CLI, when it is installed: `claude mcp add --scope user zarpa -- npx -y
+   @zarpa/cli mcp` and `codex mcp add zarpa -- npx -y @zarpa/cli mcp` (no
+   shell, fixed arguments, a 60 s limit, their output not shown). When the
+   CLI is not installed the command is printed for you.
+4. **Link.** In an app folder that is not linked yet it offers `zarpa link`
+   (`--link` runs it, `--no-link` never asks).
+5. A summary and a first thing to ask your agent.
+
+Flags for scripts and agents: `--yes` (no questions; it does not link
+unless `--link`), `--dry-run` (prints the plan, writes nothing, runs
+nothing; `--json` for one JSON object). Without a terminal it needs
+`--yes`. It refuses to run as root (the configs would belong to root)
+unless `--allow-root`, and it never edits a file owned by another user.
+No token goes into any file or command line: every MCP entry runs `npx -y
+@zarpa/cli mcp`, which uses your stored login. Running it again changes
+nothing.
+
+The separate steps still work: `zarpa login`, `zarpa agents install` and
+the `mcp add` commands above.
+
 ### Authentication
 
 Log in once from a browser:
@@ -140,6 +180,7 @@ for `localhost`, `127.0.0.0/8` and `::1`.
 ### Commands
 
 ```sh
+zarpa setup [--yes] [--dry-run --json] [--link | --no-link]   # login + agents + MCP + link in one step
 zarpa login | logout | whoami     # see Authentication
 zarpa env set NAME [--site <id> | --function <id>]   # value typed hidden or piped; never an argument
 zarpa env list | pull | unset NAME                  # names only; pull writes public values to .env.local
@@ -662,6 +703,9 @@ Zed and Gemini CLI when their folder exists; `--all` writes for all six.
   runs something else is reported, with both commands.
 - Running it again changes nothing. The skills are the ones built into this
   CLI, so they match the commands it has.
+- A file owned by another user is never edited.
+- `zarpa setup` runs it for the agents it finds, together with the login
+  and each agent's own `mcp add`.
 
 ### The app's server key
 

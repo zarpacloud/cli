@@ -21,6 +21,7 @@ pub mod mcp;
 pub mod messages;
 pub mod privacy;
 pub mod schema;
+pub mod setup;
 pub mod site;
 pub mod templates;
 pub mod usage;
