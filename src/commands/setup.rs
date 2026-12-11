@@ -460,7 +460,7 @@ fn setup(
         } else {
             print_login(&state, &endpoint, out).map_err(io)?;
             print_plan(&detected, &clients, &plan, &regs, dir, true, out).map_err(io)?;
-            if link_plan == "ask" || link_plan == "link" {
+            if links.linked.is_none() && (links.app || args.link == Some(true)) && args.link != Some(false) {
                 writeln!(out, "Link: this folder looks like an app; setup would offer zarpa link.").map_err(io)?;
             }
             writeln!(out, "Dry run: nothing was written, nothing was run.").map_err(io)?;
