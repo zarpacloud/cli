@@ -1308,3 +1308,73 @@ fn plain_html_folder_with_explicit_output_is_published_without_project_files() {
     assert!(err.contains("nothing to build") && err.contains("outputDirectory"), "{err}");
     assert_eq!(any.calls(), 0);
 }
+
+// ------------------------------------------------- always-on add-on
+
+fn always_on(memory_mb: Option<i32>) -> SiteAction {
+    SiteAction::AlwaysOn { memory_mb }
+}
+
+#[test]
+fn always_on_prints_size_and_price() {
+    let server = site_server(&DEPLOY_SCOPES);
+    mock_deployments(&server);
+    let put = server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web/always-on").json_body(json!({"enabled": true, "memoryMb": 1024}));
+        then.status(200).json_body(
+            json!({"siteId": "web", "alwaysOn": {"enabled": true, "memoryMb": 1024}, "monthlyPriceCents": 800}),
+        );
+    });
+    let dir = project_dir(&server, &manifest(web_site("vite")));
+    let (code, out, err) = site_run(dir.path(), Some(&server), always_on(Some(1024)));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("always-on at 1024 MB") && out.contains("$8.00 a month at most"), "{out}");
+    put.assert_calls(1);
+}
+
+#[test]
+fn always_on_waits_for_a_person() {
+    let server = site_server(&DEPLOY_SCOPES);
+    mock_deployments(&server);
+    server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web/always-on");
+        then.status(202)
+            .json_body(json!({"message": "waits", "code": 202, "type": "approval_required", "approvalId": "apr_9"}));
+    });
+    let dir = project_dir(&server, &manifest(web_site("vite")));
+    let (code, out, err) = site_run(dir.path(), Some(&server), always_on(Some(2048)));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(out.contains("waits for a person's approval") && out.contains("apr_9"), "{out}");
+}
+
+#[test]
+fn always_on_off_and_viewer_refused() {
+    let server = site_server(&DEPLOY_SCOPES);
+    mock_deployments(&server);
+    let off = server.mock(|when, then| {
+        when.method(PUT).path("/v1/sites/web/always-on").json_body(json!({"enabled": false}));
+        then.status(200).json_body(
+            json!({"siteId": "web", "alwaysOn": {"enabled": false, "memoryMb": null}, "monthlyPriceCents": null}),
+        );
+    });
+    let dir = project_dir(&server, &manifest(web_site("vite")));
+    let (code, out, err) = site_run(dir.path(), Some(&server), always_on(None));
+    assert_eq!(code, exit::OK, "{err}");
+    assert!(out.contains("wakes on visits"), "{out}");
+    off.assert_calls(1);
+    let viewer = site_server(&["sites.read"]);
+    mock_deployments(&viewer);
+    let dir = project_dir(&viewer, &manifest(web_site("vite")));
+    let (code, _, err) = site_run(dir.path(), Some(&viewer), always_on(Some(512)));
+    assert_eq!(code, exit::USAGE, "{err}");
+}
+
+#[test]
+fn always_on_sizes_parse() {
+    use zarpa_cli::commands::site::parse_always_on_size;
+    for (s, mb) in [("512mb", 512), ("1gb", 1024), ("2GB", 2048), ("4096", 4096), ("1 GB", 1024)] {
+        assert_eq!(parse_always_on_size(s), Ok(mb), "{s}");
+    }
+    assert!(parse_always_on_size("3gb").is_err());
+    assert!(parse_always_on_size("big").is_err());
+}

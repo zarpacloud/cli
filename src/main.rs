@@ -1170,6 +1170,17 @@ enum SiteCommand {
         #[command(flatten)]
         target: SiteTarget,
     },
+    /// Keep the app always-on (a paid add-on: 512mb $5, 1gb $8, 2gb $15, 4gb $28 a month), or --off.
+    AlwaysOn {
+        /// Size to keep on: 512mb, 1gb, 2gb or 4gb.
+        #[arg(long, value_parser = zarpa_cli::commands::site::parse_always_on_size, conflicts_with = "off", required_unless_present = "off")]
+        size: Option<i32>,
+        /// Let it sleep between visits again (stops the charge).
+        #[arg(long)]
+        off: bool,
+        #[command(flatten)]
+        target: SiteTarget,
+    },
     /// Print and open the site's address (or a deployment's preview address).
     Open {
         /// Open this deployment's preview host instead.
@@ -1585,6 +1596,9 @@ fn main() -> ExitCode {
             let (action, t) = match action {
                 SiteCommand::List { target } => (SiteAction::List, target),
                 SiteCommand::Rollback { to, target } => (SiteAction::Rollback { to }, target),
+                SiteCommand::AlwaysOn { size, off, target } => {
+                    (SiteAction::AlwaysOn { memory_mb: if off { None } else { size } }, target)
+                }
                 SiteCommand::Open { deployment, no_browser, target } => {
                     (SiteAction::Open { deployment, browser: !no_browser }, target)
                 }
@@ -1818,6 +1832,7 @@ fn warns_after(c: &Command) -> Option<Option<String>> {
             SiteCommand::List { target }
             | SiteCommand::Rollback { target, .. }
             | SiteCommand::Download { target, .. }
+            | SiteCommand::AlwaysOn { target, .. }
             | SiteCommand::Open { target, .. } => e(&target.endpoint),
         },
         Command::Env { action } => match action {

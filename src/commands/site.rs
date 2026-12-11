@@ -304,6 +304,24 @@ pub enum SiteAction {
     Rollback { to: Option<String> },
     /// Prints (and opens) the default host, or a deployment's preview host.
     Open { deployment: Option<String>, browser: bool },
+    /// Keeps the app always-on at `memory_mb` (a paid add-on), or (`None`)
+    /// lets it wake on visits again. An agent's request waits for a person.
+    AlwaysOn { memory_mb: Option<i32> },
+}
+
+/// The always-on sizes sold (MB).
+pub const ALWAYS_ON_SIZES: [i32; 4] = [512, 1024, 2048, 4096];
+
+/// `512mb`, `1gb`, `2 GB`, `4096` → MB; anything else is refused.
+pub fn parse_always_on_size(s: &str) -> Result<i32, String> {
+    let t: String = s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    let mb = if let Some(n) = t.strip_suffix("gb") {
+        n.parse::<i32>().ok().and_then(|g| g.checked_mul(1024))
+    } else {
+        t.strip_suffix("mb").unwrap_or(&t).parse::<i32>().ok()
+    };
+    mb.filter(|mb| ALWAYS_ON_SIZES.contains(mb))
+        .ok_or_else(|| format!("always-on size must be 512mb, 1gb, 2gb or 4gb (got {s:?})"))
 }
 
 /// Parsed `zarpa site` flags.
@@ -342,7 +360,7 @@ fn site_cmd(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
         ));
     }
     let console = ConsoleApi::new(target.endpoint.clone(), token);
-    let writes = matches!(args.action, SiteAction::Rollback { .. });
+    let writes = matches!(args.action, SiteAction::Rollback { .. } | SiteAction::AlwaysOn { .. });
     if writes {
         vouch_explicit(&console, &target, &args.dir, env.config_dir.as_deref(), out, err)?;
     }
@@ -404,6 +422,36 @@ fn site_cmd(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
             writeln!(out, "{what}: active deployment {from} -> {}", term::line(&target_id)).map_err(io)?;
             writeln!(out, "  url: {}", term::line(&hosting::with_engine_port(s(&site, "url"), &target.endpoint)))
                 .map_err(io)?;
+        }
+        SiteAction::AlwaysOn { memory_mb } => {
+            let body = match memory_mb {
+                Some(mb) => json!({"enabled": true, "memoryMb": mb}),
+                None => json!({"enabled": false}),
+            };
+            let answer = api
+                .call_answer(Method::PUT, &format!("{path}/always-on"), &body)
+                .map_err(|e| hosting::engine(&format!("{what}: always-on"), &e))?
+                .unwrap_or_default();
+            if s(&answer, "type") == "approval_required" {
+                writeln!(
+                    out,
+                    "{what}: always-on waits for a person's approval (approval {}); an owner or admin decides it in the console (Approvals)",
+                    term::line(s(&answer, "approvalId"))
+                )
+                .map_err(io)?;
+            } else if let Some(mb) = answer["alwaysOn"]["memoryMb"].as_i64() {
+                let price = answer["monthlyPriceCents"]
+                    .as_i64()
+                    .map(|c| format!(", ${}.{:02} a month at most", c / 100, c % 100));
+                writeln!(
+                    out,
+                    "{what}: always-on at {mb} MB{}; billed per hour while it runs",
+                    price.unwrap_or_default()
+                )
+                .map_err(io)?;
+            } else {
+                writeln!(out, "{what}: wakes on visits (always-on off)").map_err(io)?;
+            }
         }
         SiteAction::Open { deployment, browser } => {
             let url = match deployment {

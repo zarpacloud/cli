@@ -19,6 +19,7 @@ pub mod interrupt;
 pub mod locale;
 pub mod localscan;
 pub mod manifest;
+pub mod mode;
 pub mod pack;
 pub mod project;
 pub mod proof;

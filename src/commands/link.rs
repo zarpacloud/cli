@@ -311,8 +311,12 @@ fn link(args: &LinkArgs, env: &CliEnv, out: &mut dyn Write, err: &mut dyn Write)
         .flatten()
         .chain(recommended.iter().map(|p| p.file.clone()))
         .collect();
+        // How it should run (design 2026-12-11): a proposal with its reason, never applied.
+        let (mode, why) = crate::mode::suggest(dir, plan.adapter == manifest::SiteAdapter::Ssr);
         let v = json!({
             "dryRun": true,
+            "mode": mode,
+            "why": why,
             "detection": d,
             "patches": patches,
             "zarpaJson": mw.what,
