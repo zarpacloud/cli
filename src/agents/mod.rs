@@ -23,6 +23,8 @@
 //!   config only gains the `zarpa` entry; one that already has a `zarpa`
 //!   entry is kept as it is, and one that is not plain JSON (comments) is
 //!   left alone with the snippet to add by hand.
+//! - Only the current user's own files are edited: a file owned by
+//!   another account refuses the whole install before any write.
 //! - Running it again changes nothing (each file is compared first). A
 //!   skill file the CLI wrote before and nobody edited (its sum is in the
 //!   folder's `.zarpa-pin`) is replaced without a backup.
@@ -53,6 +55,13 @@ pub const MCP_COMMAND: &str = "npx";
 pub const MCP_ARGS: [&str; 3] = ["-y", "@zarpa/cli", "mcp"];
 /// Printed for Codex, whose MCP servers live in the user's own config.
 pub const CODEX_MCP_ADD: &str = "codex mcp add zarpa -- npx -y @zarpa/cli mcp";
+/// `zarpa setup`'s fixed arguments for Codex's own CLI (no token, no
+/// string from anywhere else): the same server as [`CODEX_MCP_ADD`].
+pub const CODEX_MCP_ARGS: [&str; 8] = ["mcp", "add", "zarpa", "--", MCP_COMMAND, MCP_ARGS[0], MCP_ARGS[1], MCP_ARGS[2]];
+/// `zarpa setup`'s fixed arguments for Claude Code's own CLI: the server
+/// for every folder (user scope), next to the project's `.mcp.json`.
+pub const CLAUDE_MCP_ARGS: [&str; 10] =
+    ["mcp", "add", "--scope", "user", "zarpa", "--", MCP_COMMAND, MCP_ARGS[0], MCP_ARGS[1], MCP_ARGS[2]];
 
 /// A coding agent the install writes for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -424,6 +433,37 @@ pub fn check_links(dir: &Path, plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// The current user's id: the owner every file zarpa edits must have.
+#[cfg(unix)]
+pub fn current_uid() -> u32 {
+    crate::auth::store::current_uid()
+}
+
+/// Refuses the plan when a file it would change (or back up over) exists
+/// and is not owned by `uid`: a file someone else put in the folder (root,
+/// another account) is never edited on their behalf. Nothing has been
+/// written yet. Off Unix there is no owner to compare.
+#[cfg_attr(not(unix), allow(unused_variables))]
+pub fn check_owners(dir: &Path, plan: &Plan, uid: u32) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        for c in plan.writes() {
+            let path = dir.join(&c.path);
+            if let Ok(m) = std::fs::symlink_metadata(&path)
+                && m.uid() != uid
+            {
+                return Err(format!(
+                    "{} belongs to another user (uid {}): zarpa only edits your own files, so nothing was installed",
+                    c.path.display(),
+                    m.uid()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn backup_of(c: &Change) -> Option<&PathBuf> {
     match &c.action {
         Action::Update { backup: Some(b) } => Some(b),
@@ -467,6 +507,8 @@ fn prepare_backup_dir(dir: &Path, write: &WriteFn<'_>) -> Result<(), String> {
 /// before its write. Returns the backups made.
 pub fn apply(dir: &Path, plan: &Plan) -> Result<Vec<PathBuf>, String> {
     check_links(dir, plan)?;
+    #[cfg(unix)]
+    check_owners(dir, plan, current_uid())?;
     let write = |rel: &Path, bytes: &[u8], mode: u32| -> Result<(), String> {
         if let Some(link) = symlink_on_path(dir, rel) {
             return Err(format!("{} is a symbolic link: zarpa never writes through links", link.display()));

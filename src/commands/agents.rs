@@ -28,7 +28,7 @@ pub fn run(args: &AgentsArgs, input: &mut dyn BufRead, out: &mut dyn Write, err:
     finish("agents install", result, err)
 }
 
-fn label(a: &Action) -> String {
+pub(crate) fn label(a: &Action) -> String {
     match a {
         Action::Create => "create".into(),
         Action::Update { backup: Some(b) } => format!("update (backup {})", b.display()),
@@ -70,26 +70,7 @@ fn install(
         let names: Vec<_> = clients.iter().map(|c| c.as_str()).collect();
         writeln!(out, "zarpa agents install for {} in {}", names.join(", "), term::line(&dir.display().to_string()))
             .map_err(io)?;
-        // One line per folder of skill files, one per other file.
-        let mut skills: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
-        for c in &plan.changes {
-            let p = c.path.display().to_string();
-            if let Some(root) = [".claude/skills/", ".agents/skills/"].iter().find(|r| p.starts_with(**r)) {
-                let e = skills.entry(root.trim_end_matches('/').to_string()).or_default();
-                e.0 += 1;
-                if matches!(c.action, Action::Create | Action::Update { .. }) {
-                    e.1 += 1;
-                }
-                if let Action::Update { backup: Some(_) } = c.action {
-                    writeln!(out, "  {p}: {}", label(&c.action)).map_err(io)?;
-                }
-                continue;
-            }
-            writeln!(out, "  {}: {}", term::line(&p), term::line(&label(&c.action))).map_err(io)?;
-        }
-        for (root, (n, w)) in &skills {
-            writeln!(out, "  {root}/zarpa*: {n} skill files, {w} to write").map_err(io)?;
-        }
+        print_files(&plan, out).map_err(io)?;
     }
     if writes == 0 {
         if !args.json {
@@ -144,6 +125,30 @@ fn install(
 fn print_commands(commands: &[String], out: &mut dyn Write) -> Result<(), Failure> {
     for c in commands {
         writeln!(out, "run this to give Codex the Zarpa MCP server: {c}").map_err(runtime)?;
+    }
+    Ok(())
+}
+
+/// The plan, one line per file and one per folder of skill files.
+pub(crate) fn print_files(plan: &agents::Plan, out: &mut dyn Write) -> std::io::Result<()> {
+    let mut skills: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+    for c in &plan.changes {
+        let p = c.path.display().to_string();
+        if let Some(root) = [".claude/skills/", ".agents/skills/"].iter().find(|r| p.starts_with(**r)) {
+            let e = skills.entry(root.trim_end_matches('/').to_string()).or_default();
+            e.0 += 1;
+            if matches!(c.action, Action::Create | Action::Update { .. }) {
+                e.1 += 1;
+            }
+            if let Action::Update { backup: Some(_) } = c.action {
+                writeln!(out, "  {}: {}", term::line(&p), term::line(&label(&c.action)))?;
+            }
+            continue;
+        }
+        writeln!(out, "  {}: {}", term::line(&p), term::line(&label(&c.action)))?;
+    }
+    for (root, (n, w)) in &skills {
+        writeln!(out, "  {root}/zarpa*: {n} skill files, {w} to write")?;
     }
     Ok(())
 }
