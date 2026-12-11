@@ -1,6 +1,6 @@
 # Auth
 
-Users sign in with the `Account` API. Served: email and password, anonymous sessions, JWTs, email verification, password recovery, preferences, OAuth2 (Google, GitHub, Microsoft). Not served (`501 general_not_implemented`): magic URL, email or phone OTP, MFA, passkeys, phone sign-in, account deletion.
+Users sign in with the `Account` API. Served: email and password, anonymous sessions, JWTs, email verification, password recovery, preferences, passwordless sign-in (email OTP `createEmailToken`, magic URL `createMagicURLToken`, phone OTP `createPhoneToken` through the project's own SMS provider, then `createSession`), phone and its verification, MFA (TOTP authenticator, email challenge, recovery codes; a session that owes a second factor gets `401 user_more_factors_required` until `createMfaChallenge` + `updateMfaChallenge`), and OAuth2 with Google, GitHub, Microsoft, Apple, Facebook, LinkedIn, X, Discord, GitLab, Slack, Twitch, Spotify, Bitbucket, Notion, Zoom, Dropbox, Yahoo, Amazon, Auth0, Okta, authentik and any OpenID Connect provider (`oidc`). Not served (`501 general_not_implemented`): phone MFA, passkeys, account deletion.
 
 ## Browser sign-in
 

@@ -7,7 +7,7 @@ Compatible with Appwrite: Zarpa answers the Appwrite REST API, so apps built wit
 | Service | Status | Not served |
 | --- | --- | --- |
 | Databases / TablesDB | partial | relationship and spatial attributes, attribute updates, bulk writes, reads inside a transaction |
-| Account | partial | magic URL, email or phone OTP, MFA, passkeys, phone sign-in, account deletion; OAuth2 only Google, GitHub, Microsoft |
+| Account | partial | phone MFA, passkeys, account deletion |
 | Users | partial | identities, targets, MFA, JWTs, impersonation |
 | Teams | partial | team logs |
 | Storage | full | |
