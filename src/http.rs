@@ -205,8 +205,10 @@ const FIX_KINDS: [&str; 8] =
     ["run", "edit_file", "set_variable", "wait_approval", "console", "upgrade_plan", "retry_after", "relogin"];
 static FIX_ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z][a-z0-9_]{0,63}$").expect("fix id regex"));
 /// A plain `zarpa` command: no shell syntax at all.
-static FIX_COMMAND_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:(?:npx (?:-y )?)?zarpa|npx (?:-y )?@zarpa/cli)(?: [A-Za-z0-9_./:=,@+-]+)*$").expect("fix command regex"));
+static FIX_COMMAND_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:(?:npx (?:-y )?)?zarpa|npx (?:-y )?@zarpa/cli)(?: [A-Za-z0-9_./:=,@+-]+)*$")
+        .expect("fix command regex")
+});
 static FIX_FILE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*$").expect("fix file regex"));
 static FIX_NAME_RE: LazyLock<Regex> =

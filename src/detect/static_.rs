@@ -73,9 +73,10 @@ pub fn refusal(ctx: &Ctx) -> Refusal {
         };
     }
     // A plain HTML site kept in a usual subfolder: name it instead of a dead end.
-    if let Some(sub) = ["public", "site", "www", "web", "dist", "build", "docs"].iter().find(|d| {
-        ctx.is_file(&format!("{d}/index.html")) || ctx.is_file(&format!("{d}/package.json"))
-    }) {
+    if let Some(sub) = ["public", "site", "www", "web", "dist", "build", "docs"]
+        .iter()
+        .find(|d| ctx.is_file(&format!("{d}/index.html")) || ctx.is_file(&format!("{d}/package.json")))
+    {
         return Refusal {
             id: "nothing_to_deploy".into(),
             message: format!(

@@ -182,7 +182,8 @@ fn packed(what: &str, root: &Path, collected: pack::Collected) -> Result<Packed,
 pub(crate) fn print_skipped(what: &str, packed: &Packed, out: &mut dyn Write) -> Result<(), Failure> {
     if !packed.functions_out.is_empty() {
         let shown: Vec<String> = packed.functions_out.iter().map(|p| term::line(p)).collect();
-        writeln!(out, "{what}: left out function code (it runs on the server): {}", shown.join(", ")).map_err(runtime)?;
+        writeln!(out, "{what}: left out function code (it runs on the server): {}", shown.join(", "))
+            .map_err(runtime)?;
     }
     if packed.skipped.is_empty() {
         return Ok(());
@@ -302,7 +303,8 @@ mod tests {
         std::fs::create_dir_all(root.join("functions/hola")).unwrap();
         std::fs::write(root.join("functions/hola/index.js"), "export default () => {}").unwrap();
         std::fs::write(root.join("functions-guide.html"), "<p>not a function folder</p>").unwrap();
-        let Ok(p) = pack_served_folder_without("site web", root, true, &["functions/hola".into(), "./elsewhere/".into()])
+        let Ok(p) =
+            pack_served_folder_without("site web", root, true, &["functions/hola".into(), "./elsewhere/".into()])
         else {
             panic!("packing failed");
         };
