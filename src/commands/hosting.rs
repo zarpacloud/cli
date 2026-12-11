@@ -80,6 +80,9 @@ pub(crate) struct Packed {
     pub bytes: u64,
     /// Secret files and folders left out.
     pub skipped: Vec<String>,
+    /// Function folders (zarpa.json `functions[].path`) left out of a site
+    /// served as uploaded: their code runs on the server, never as files.
+    pub functions_out: Vec<String>,
     /// What the files weigh for traffic (sites served as uploaded).
     pub summary: Option<crate::localscan::BytesSummary>,
     /// The summary comes from the local build output, not the upload.
@@ -97,16 +100,45 @@ pub(crate) fn pack_folder(what: &str, root: &Path) -> Result<Packed, Failure> {
 /// [`pack_folder`] (or [`pack_public_folder`] when `public`) for site files
 /// served as they are uploaded, with their traffic summary.
 pub(crate) fn pack_served_folder(what: &str, root: &Path, public: bool) -> Result<Packed, Failure> {
-    let collected = if public {
+    pack_served_folder_without(what, root, public, &[])
+}
+
+/// [`pack_served_folder`] without the folders in `functions` (paths
+/// relative to `root`, as zarpa.json names them): a static site whose
+/// folder also holds the functions must not publish their source.
+pub(crate) fn pack_served_folder_without(
+    what: &str,
+    root: &Path,
+    public: bool,
+    functions: &[String],
+) -> Result<Packed, Failure> {
+    let mut collected = if public {
         pack::collect_public(root, pack::CODE_LIMITS)
     } else {
         pack::collect_report(root, pack::CODE_LIMITS)
     }
     .map_err(|m| usage(format!("{what}: {m}")))?;
+    let prefixes: Vec<String> = functions
+        .iter()
+        .map(|f| f.trim_start_matches("./").trim_end_matches('/').to_string())
+        .filter(|f| !f.is_empty() && f != ".")
+        .collect();
+    let mut functions_out = Vec::new();
+    collected.files.retain(|f| match prefixes.iter().find(|p| f.path == **p || f.path.starts_with(&format!("{p}/"))) {
+        Some(p) => {
+            let shown = format!("{p}/");
+            if !functions_out.contains(&shown) {
+                functions_out.push(shown);
+            }
+            false
+        }
+        None => true,
+    });
     let summary =
         crate::localscan::bytes_summary(collected.files.iter().map(|f| (f.path.as_str(), f.bytes.as_slice())));
     let mut p = packed(what, root, collected)?;
     p.summary = Some(summary);
+    p.functions_out = functions_out;
     Ok(p)
 }
 
@@ -140,6 +172,7 @@ fn packed(what: &str, root: &Path, collected: pack::Collected) -> Result<Packed,
         bytes,
         archive,
         skipped: collected.skipped,
+        functions_out: Vec::new(),
         summary: None,
         summary_note: false,
     })
@@ -147,6 +180,10 @@ fn packed(what: &str, root: &Path, collected: pack::Collected) -> Result<Packed,
 
 /// Prints which secret files were left out of an upload (never their contents).
 pub(crate) fn print_skipped(what: &str, packed: &Packed, out: &mut dyn Write) -> Result<(), Failure> {
+    if !packed.functions_out.is_empty() {
+        let shown: Vec<String> = packed.functions_out.iter().map(|p| term::line(p)).collect();
+        writeln!(out, "{what}: left out function code (it runs on the server): {}", shown.join(", ")).map_err(runtime)?;
+    }
     if packed.skipped.is_empty() {
         return Ok(());
     }
@@ -254,8 +291,24 @@ pub fn with_engine_port(raw: &str, endpoint: &Endpoint) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::with_engine_port;
+    use super::{pack_served_folder_without, with_engine_port};
     use crate::endpoint::Endpoint;
+
+    #[test]
+    fn a_static_site_never_publishes_its_function_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("index.html"), "<h1>hi</h1>").unwrap();
+        std::fs::create_dir_all(root.join("functions/hola")).unwrap();
+        std::fs::write(root.join("functions/hola/index.js"), "export default () => {}").unwrap();
+        std::fs::write(root.join("functions-guide.html"), "<p>not a function folder</p>").unwrap();
+        let Ok(p) = pack_served_folder_without("site web", root, true, &["functions/hola".into(), "./elsewhere/".into()])
+        else {
+            panic!("packing failed");
+        };
+        assert_eq!(p.paths, vec!["functions-guide.html".to_string(), "index.html".to_string()]);
+        assert_eq!(p.functions_out, vec!["functions/hola/".to_string()]);
+    }
 
     #[test]
     fn engine_port_keeps_the_address_shape() {
