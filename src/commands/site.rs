@@ -113,7 +113,18 @@ pub(crate) fn prepare(
                 crate::pack::inside(dir, out).map_err(|m| usage(format!("{what}: outputDirectory {m}")))?
             };
             hosting::require_scope(api, "sites.write")?;
-            let packed = hosting::pack_served_folder(&what, &root, true)?;
+            // Function folders under the served folder hold server code:
+            // never published as files (paths relative to the served folder).
+            let base = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+            let functions: Vec<String> = m
+                .functions
+                .iter()
+                .filter_map(|f| {
+                    let abs = base.join(f.path.trim_start_matches("./"));
+                    abs.strip_prefix(&root).ok().map(|r| r.to_string_lossy().replace('\\', "/"))
+                })
+                .collect();
+            let packed = hosting::pack_served_folder_without(&what, &root, true, &functions)?;
             let fields = vec![
                 ("installCommand", String::new()),
                 ("buildCommand", String::new()),

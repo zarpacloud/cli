@@ -72,6 +72,19 @@ pub fn refusal(ctx: &Ctx) -> Refusal {
                 .into(),
         };
     }
+    // A plain HTML site kept in a usual subfolder: name it instead of a dead end.
+    if let Some(sub) = ["public", "site", "www", "web", "dist", "build", "docs"]
+        .iter()
+        .find(|d| ctx.is_file(&format!("{d}/index.html")) || ctx.is_file(&format!("{d}/package.json")))
+    {
+        return Refusal {
+            id: "nothing_to_deploy".into(),
+            message: format!(
+                "no package.json and no index.html here, but {sub}/ has one: run `zarpa link --root {sub}` to deploy \
+                 that folder"
+            ),
+        };
+    }
     Refusal {
         id: "nothing_to_deploy".into(),
         message: "no package.json and no index.html: nothing here Zarpa can build or serve".into(),
