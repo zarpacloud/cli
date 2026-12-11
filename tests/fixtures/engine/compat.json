@@ -2,13 +2,10 @@
   "methods": {
     "account.createEmailToken": "none",
     "account.createMagicURLToken": "none",
-    "account.createMfaAuthenticator": "none",
-    "account.createMfaChallenge": "none",
     "account.createPhoneToken": "none",
     "account.createPhoneVerification": "none",
     "account.createPushTarget": "none",
     "account.delete": "none",
-    "account.updateMfa": "none",
     "account.updatePhone": "none",
     "account.updateSession": "none",
     "databases.createDocuments": "none",
@@ -32,7 +29,6 @@
     "tablesDB.upsertRows": "none",
     "teams.listLogs": "none",
     "users.createJWT": "none",
-    "users.createMfaRecoveryCodes": "none",
     "users.createSession": "none",
     "users.createToken": "none",
     "users.listIdentities": "none"
@@ -194,12 +190,12 @@
     },
     {
       "name": "account",
-      "notes": "Email and password, anonymous sessions, JWTs, verification, recovery, preferences and OAuth2 with Google, GitHub and Microsoft. Not served: magic URL, email or phone OTP, MFA, passkeys, phone, session updates, account deletion.",
+      "notes": "Email and password, anonymous sessions, magic URL, email and phone OTP (SMS through the project's own provider), phone and its verification, JWTs, email verification, recovery, preferences and OAuth2 with Google, GitHub, Microsoft, Apple, Facebook, LinkedIn, X, Discord, GitLab, Slack, Twitch, Spotify, Bitbucket, Notion, Zoom, Dropbox, Yahoo, Amazon, Auth0, Okta, authentik and any OpenID Connect provider. MFA with TOTP, email codes and recovery codes. Not served: phone MFA, passkeys, session updates, account deletion.",
       "status": "partial"
     },
     {
       "name": "users",
-      "notes": "Users, labels, status, passwords, preferences, sessions and imports with password hashes. Not served: identities, targets, MFA, tokens, JWTs, creating sessions.",
+      "notes": "Users, labels, status, passwords, preferences, sessions and imports with password hashes. MFA (on or off, factors, TOTP removal, recovery codes). Not served: identities, targets, tokens, JWTs, creating sessions.",
       "status": "partial"
     },
     {
