@@ -445,7 +445,7 @@ fn site_cmd(args: &SiteArgs, env: CliEnv, out: &mut dyn Write, err: &mut dyn Wri
                     .map(|c| format!(", ${}.{:02} a month at most", c / 100, c % 100));
                 writeln!(
                     out,
-                    "{what}: always-on at {mb} MB{}; billed per hour while it runs",
+                    "{what}: always-on at {mb} MB{}; the plan's app compute is used first, then it is billed per hour while it runs",
                     price.unwrap_or_default()
                 )
                 .map_err(io)?;

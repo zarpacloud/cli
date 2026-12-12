@@ -1322,13 +1322,13 @@ fn always_on_prints_size_and_price() {
     let put = server.mock(|when, then| {
         when.method(PUT).path("/v1/sites/web/always-on").json_body(json!({"enabled": true, "memoryMb": 1024}));
         then.status(200).json_body(
-            json!({"siteId": "web", "alwaysOn": {"enabled": true, "memoryMb": 1024}, "monthlyPriceCents": 800}),
+            json!({"siteId": "web", "alwaysOn": {"enabled": true, "memoryMb": 1024}, "monthlyPriceCents": 1500}),
         );
     });
     let dir = project_dir(&server, &manifest(web_site("vite")));
     let (code, out, err) = site_run(dir.path(), Some(&server), always_on(Some(1024)));
     assert_eq!(code, exit::OK, "{out}\n{err}");
-    assert!(out.contains("always-on at 1024 MB") && out.contains("$8.00 a month at most"), "{out}");
+    assert!(out.contains("always-on at 1024 MB") && out.contains("$15.00 a month at most"), "{out}");
     put.assert_calls(1);
 }
 

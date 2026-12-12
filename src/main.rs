@@ -1170,7 +1170,7 @@ enum SiteCommand {
         #[command(flatten)]
         target: SiteTarget,
     },
-    /// Keep the app always-on (a paid add-on: 512mb $5, 1gb $8, 2gb $15, 4gb $28 a month), or --off.
+    /// Keep the app always-on (Pro includes 512mb; beyond the plan: 1gb $15, 2gb $27, 4gb $48 a month), or --off.
     AlwaysOn {
         /// Size to keep on: 512mb, 1gb, 2gb or 4gb.
         #[arg(long, value_parser = zarpa_cli::commands::site::parse_always_on_size, conflicts_with = "off", required_unless_present = "off")]
