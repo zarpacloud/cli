@@ -499,3 +499,50 @@ fn first_commit_refused_when_a_file_holds_a_key() {
     assert!(!w.git(&["rev-parse", "HEAD"]).0, "nothing committed");
     assert_eq!(w.git(&["diff", "--cached", "--name-only"]).1, "", "nothing left staged");
 }
+
+// ------------------------------------------- mode and why (always-on add-on)
+
+fn dry_run_mode(w: &World) -> Value {
+    let server = MockServer::start();
+    let a = LinkArgs { dry_run: true, json: true, ..w.args() };
+    let (code, out, err) = w.run(&a, &server, false);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    last_json(&out)
+}
+
+#[test]
+fn dry_run_proposes_always_on_for_background_work() {
+    let w = world("express-port-literal");
+    let server = w.app.join("server.js");
+    let mut code = std::fs::read_to_string(&server).unwrap();
+    code.push_str("\nsetInterval(() => refreshPrices(), 60_000);\n");
+    std::fs::write(&server, code).unwrap();
+    let v = dry_run_mode(&w);
+    assert_eq!(v["mode"], "always-on", "{v}");
+    assert!(v["why"].as_str().unwrap().contains("setInterval"), "{v}");
+}
+
+#[test]
+fn dry_run_proposes_a_server_app_or_static_files() {
+    let v = dry_run_mode(&world("express-port-literal"));
+    assert_eq!(v["mode"], "server", "{v}");
+    let v = dry_run_mode(&world("vite-react-yarn"));
+    assert_eq!(v["mode"], "static", "{v}");
+}
+
+#[test]
+fn dry_run_mode_reads_the_apps_own_folder() {
+    // A monorepo: the root has a queue package, the linked app does not.
+    let w = world("express-port-literal");
+    let app = w.app.join("apps/api");
+    std::fs::create_dir_all(&app).unwrap();
+    for f in ["package.json", "server.js"] {
+        std::fs::rename(w.app.join(f), app.join(f)).unwrap();
+    }
+    std::fs::write(w.app.join("package.json"), r#"{"private":true,"dependencies":{"bullmq":"5"}}"#).unwrap();
+    let server = MockServer::start();
+    let a = LinkArgs { dry_run: true, json: true, root: Some("apps/api".into()), ..w.args() };
+    let (code, out, err) = w.run(&a, &server, false);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert_eq!(last_json(&out)["mode"], "server", "{out}");
+}
