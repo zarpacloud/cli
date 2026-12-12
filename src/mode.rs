@@ -5,10 +5,27 @@
 //! it only proposes, with the reason.
 use std::path::Path;
 
-/// Folders never read (dependencies, builds, version control).
-const SKIP: [&str; 8] = ["node_modules", ".git", "dist", "build", ".next", ".output", ".svelte-kit", "coverage"];
-/// Bounds of the scan: files read and bytes per file.
-const MAX_FILES: usize = 400;
+/// Folders never read: dependencies, builds, version control, and files the
+/// browser runs or downloads (their timers are not the server's).
+const SKIP: [&str; 15] = [
+    "node_modules",
+    ".git",
+    "dist",
+    "build",
+    ".next",
+    ".output",
+    ".svelte-kit",
+    "coverage",
+    "out",
+    "public",
+    "static",
+    "assets",
+    "vendor",
+    "uploads",
+    "tmp",
+];
+/// Bounds of the scan: entries visited and bytes per file read.
+const MAX_FILES: usize = 2000;
 const MAX_BYTES: u64 = 256 * 1024;
 
 /// Packages that only work in a process that never sleeps.
@@ -51,9 +68,11 @@ fn scan(root: &Path, dir: &Path, seen: &mut usize) -> Option<(&'static str, Stri
     let mut entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
+        // Every entry counts, so a huge folder of uploads is never walked whole.
         if *seen >= MAX_FILES {
             return None;
         }
+        *seen += 1;
         let path = e.path();
         let name = e.file_name().to_string_lossy().to_string();
         let Ok(kind) = e.file_type() else { continue };
@@ -73,7 +92,6 @@ fn scan(root: &Path, dir: &Path, seen: &mut usize) -> Option<(&'static str, Stri
         if !code || name.ends_with(".d.ts") || e.metadata().map(|m| m.len() > MAX_BYTES).unwrap_or(true) {
             continue;
         }
-        *seen += 1;
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         if let Some(needle) = ALWAYS_CODE.into_iter().find(|n| text.contains(n)) {
             let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
@@ -99,6 +117,17 @@ mod tests {
         let (mode, why) = suggest(dir.path(), true);
         assert_eq!(mode, "always-on");
         assert!(why.contains("bullmq"), "{why}");
+    }
+
+    #[test]
+    fn browser_assets_are_not_read() {
+        // A vendored script under public/ runs in the browser, not on the server.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("public/js")).unwrap();
+        std::fs::write(dir.path().join("public/js/jquery.min.js"), "setInterval(f, 1)").unwrap();
+        std::fs::create_dir_all(dir.path().join("static")).unwrap();
+        std::fs::write(dir.path().join("static/app.js"), "setInterval(f, 1)").unwrap();
+        assert_eq!(suggest(dir.path(), true).0, "server");
     }
 
     #[test]
