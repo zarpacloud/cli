@@ -75,10 +75,11 @@ skills and MCP server, and (if you want) this folder linked to a project:
    and kept; otherwise the browser login of `zarpa login` runs, with the
    same default scopes (`read, write, doctor, deploy`) and the same console
    approval. Setup never asks for more. `--relogin` forces a new login.
-2. **Agents.** Claude Code, Codex, Cursor, VS Code, Zed and Gemini CLI are
-   found by their command on `PATH` or their folder in your home. Pick them
-   yourself with `--claude --codex --cursor --vscode --zed --gemini`, or
-   `--all`.
+2. **Agents.** Claude Code, Codex, Cursor, VS Code, Zed, Gemini CLI and
+   Google Antigravity are found by their command on `PATH` (`agy` or
+   `antigravity` for Antigravity) or their folder in your home. Pick them
+   yourself with `--claude --codex --cursor --vscode --zed --gemini
+   --antigravity`, or `--all`.
 3. **Configure.** It shows the plan and asks once (Enter means yes). Each
    agent gets what `zarpa agents install` writes in this folder (below).
    Claude Code and Codex also get the server in your user config with their
@@ -221,7 +222,7 @@ zarpa videos create <bucket>/<file> [--profiles 360p,720p] [--output cmaf]
 zarpa videos captions add <id> <file.vtt|.srt> --lang spa [--default]
 zarpa videos player <id> [--jwt] [--start 1m30s] [--autoplay] [--muted]
 zarpa videos delete <id> [--yes]
-zarpa agents install [--claude] [--codex] [--cursor] [--all] [--dir .]   # see Agents
+zarpa agents install [--claude] [--codex] [--cursor] [--antigravity] [--all] [--dir .]   # see Agents
 ```
 
 Run `zarpa <command> --help` for every flag.
@@ -700,9 +701,18 @@ folder (`--dir`, default `.`):
 | VS Code | `--vscode` | `.vscode/mcp.json`, the `AGENTS.md` block |
 | Zed | `--zed` | `.zed/settings.json` (`context_servers`), the `AGENTS.md` block |
 | Gemini CLI | `--gemini` | `.gemini/settings.json`, the `GEMINI.md` block |
+| Google Antigravity | `--antigravity` | `.agents/skills/zarpa*/`, `.agents/mcp_config.json`, the `AGENTS.md` block |
 
 Without a flag it writes for Claude Code, Codex and Cursor, plus VS Code,
-Zed and Gemini CLI when their folder exists; `--all` writes for all six.
+Zed and Gemini CLI when their folder exists, and Antigravity when
+`.agents/mcp_config.json` or `.agent/` exists; `--all` writes for all seven.
+
+Antigravity (IDE, App and `agy` CLI) reads the workspace
+`.agents/mcp_config.json` next to its global `~/.gemini/config/mcp_config.json`;
+zarpa only writes the workspace one, so the server is on for this folder. To
+have it everywhere, add the same `zarpa` entry to the global file. On macOS
+the app may not see your shell's `PATH`: if the server does not start, put
+the full path of `npx` (`which npx`) in `command`.
 
 - It prints the plan and asks first. Without a terminal it needs `--yes`
   (exit 2 otherwise); `--dry-run` (with `--json`) only prints the plan.
