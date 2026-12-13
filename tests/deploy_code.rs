@@ -1228,6 +1228,96 @@ fn node_app_sends_static_directories() {
     }
 }
 
+/// A new site runs on zarpa.json's `buildRuntime`, else on the detected
+/// one (a Bun app on `bun-1.4`); `appKind` is passed through when declared.
+#[test]
+fn new_site_runtime_is_declared_or_detected() {
+    let cases = [
+        (None, None, true, "bun-1.4"),
+        (None, None, false, "node-22"),
+        (Some("bun-1.4-browser"), Some("worker"), false, "bun-1.4-browser"),
+    ];
+    for (declared, kind, bun_lock, want) in cases {
+        let server = ssr_server(&DEPLOY_SCOPES);
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/sites/web").is_true(first_call_to("/v1/sites/web"));
+            then.status(404).json_body(json!({"type": "site_not_found"}));
+        });
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/sites/web");
+            then.status(200).json_body(site_json("d1"));
+        });
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let create = server.mock(|when, then| {
+            when.method(POST).path("/v1/sites").is_true(recorder(&bodies));
+            then.status(201).json_body(site_json(""));
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/sites/web/deployments");
+            then.status(202).json_body(json!({"$id": "d1", "status": "ready", "previewUrl": PREVIEW_URL}));
+        });
+        let mut m = manifest(ssr_site("node", Some("bun app.ts")));
+        if let Some(r) = declared {
+            m["site"]["buildRuntime"] = json!(r);
+        }
+        if let Some(k) = kind {
+            m["site"]["appKind"] = json!(k);
+        }
+        let dir = project_dir(&server, &m);
+        write(dir.path(), "package.json", "{}");
+        write(dir.path(), "app.ts", "x");
+        if bun_lock {
+            write(dir.path(), "bun.lock", "{}");
+        }
+        let (code, out, err) = deploy_run(dir.path(), Some(&server), site_deploy(None, false));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        create.assert_calls(1);
+        let body: Value = serde_json::from_slice(&bodies.lock().unwrap()[0]).unwrap();
+        assert_eq!(body["buildRuntime"], json!(want), "{body}");
+        assert_eq!(body.get("appKind"), kind.map(|k| json!(k)).as_ref(), "{body}");
+    }
+}
+
+/// On update, a declared `buildRuntime` is sent; left out, the site's own
+/// is sent back as it is (never reset, never the detected one).
+#[test]
+fn update_sends_declared_runtime_or_keeps_the_sites() {
+    for (declared, want) in [(Some("bun-1.4"), "bun-1.4"), (None, "bun-1.3")] {
+        let server = ssr_server(&DEPLOY_SCOPES);
+        let mut cur = site_json("d0");
+        cur["buildRuntime"] = json!("bun-1.3");
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/sites/web");
+            then.status(200).json_body(cur.clone());
+        });
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let put = server.mock(|when, then| {
+            when.method(PUT).path("/v1/sites/web").is_true(recorder(&bodies));
+            then.status(200).json_body(cur.clone());
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/sites/web/deployments");
+            then.status(202).json_body(json!({"$id": "d1", "status": "ready", "previewUrl": PREVIEW_URL}));
+        });
+        server.mock(|when, then| {
+            when.method(PATCH).path("/v1/sites/web/deployment");
+            then.status(200).json_body(site_json("d1"));
+        });
+        let mut m = manifest(ssr_site("node", Some("bun app.ts")));
+        if let Some(r) = declared {
+            m["site"]["buildRuntime"] = json!(r);
+        }
+        let dir = project_dir(&server, &m);
+        write(dir.path(), "bun.lock", "{}");
+        write(dir.path(), "app.ts", "x");
+        let (code, out, err) = deploy_run(dir.path(), Some(&server), site_deploy(None, false));
+        assert_eq!(code, exit::OK, "{out}\n{err}");
+        put.assert_calls(1);
+        let body: Value = serde_json::from_slice(&bodies.lock().unwrap()[0]).unwrap();
+        assert_eq!(body["buildRuntime"], json!(want), "{body}");
+    }
+}
+
 /// A dev engine serves site hosts on its own port: the printed addresses
 /// carry it (a host the engine names with a port, or of another scheme,
 /// is printed as given).

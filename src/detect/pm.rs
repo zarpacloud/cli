@@ -17,6 +17,8 @@ pub enum PackageManager {
     /// Yarn 2+ (Berry: `.yarnrc.yml`, or `packageManager: yarn@2+`).
     YarnBerry,
     Bun,
+    /// A Bun app without a bun lockfile (its runtime has no npm): `bun install`.
+    BunNoLock,
 }
 
 impl PackageManager {
@@ -25,7 +27,7 @@ impl PackageManager {
             PackageManager::Npm | PackageManager::NpmCi => "npm",
             PackageManager::Pnpm => "pnpm",
             PackageManager::Yarn1 | PackageManager::YarnBerry => "yarn",
-            PackageManager::Bun => "bun",
+            PackageManager::Bun | PackageManager::BunNoLock => "bun",
         }
     }
 
@@ -37,6 +39,7 @@ impl PackageManager {
             PackageManager::Yarn1 => "corepack yarn install --frozen-lockfile",
             PackageManager::YarnBerry => "corepack yarn install --immutable",
             PackageManager::Bun => "bun install --frozen-lockfile",
+            PackageManager::BunNoLock => "bun install",
         }
         .into()
     }
@@ -47,7 +50,7 @@ impl PackageManager {
             PackageManager::Npm | PackageManager::NpmCi => format!("npm run {script}"),
             PackageManager::Pnpm => format!("corepack pnpm run {script}"),
             PackageManager::Yarn1 | PackageManager::YarnBerry => format!("corepack yarn run {script}"),
-            PackageManager::Bun => format!("bun run {script}"),
+            PackageManager::Bun | PackageManager::BunNoLock => format!("bun run {script}"),
         }
     }
 }

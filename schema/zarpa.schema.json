@@ -336,7 +336,7 @@
         "id": { "$ref": "#/$defs/customId" },
         "name": { "$ref": "#/$defs/label" },
         "path": { "$ref": "#/$defs/relativePath" },
-        "runtime": { "description": "Runtimes the engine serves (GET /v1/functions/runtimes).", "enum": ["node-22", "bun-1.3"] },
+        "runtime": { "description": "Runtimes the engine serves (GET /v1/functions/runtimes). bun-1.4-browser adds headless Chromium at $ZARPA_CHROMIUM_PATH (give it 1 GB of memory or more).", "enum": ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser"] },
         "entrypoint": { "$ref": "#/$defs/relativePath" },
         "execute": {
           "description": "Roles allowed to run the function, such as \"users\" or \"team:admins\".",
@@ -363,7 +363,7 @@
         "id": { "$ref": "#/$defs/customId" },
         "name": { "$ref": "#/$defs/label" },
         "path": { "$ref": "#/$defs/relativePath" },
-        "runtime": { "description": "Runtimes the engine serves (GET /v1/functions/runtimes).", "enum": ["node-22", "bun-1.3"] },
+        "runtime": { "description": "Runtimes the engine serves (GET /v1/functions/runtimes). bun-1.4-browser adds headless Chromium at $ZARPA_CHROMIUM_PATH (give it 1 GB of memory or more).", "enum": ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser"] },
         "entrypoint": { "$ref": "#/$defs/relativePath" },
         "execute": {
           "description": "Roles allowed to run the function, such as \"users\" or \"team:admins\".",
@@ -401,7 +401,9 @@
         "outputDirectory": { "description": "Folder that is served, relative to the uploaded files (./ = all of them); with adapter ssr, the server bundle.", "type": "string", "maxLength": 255 },
         "fallbackFile": { "description": "File served for unknown paths (single-page apps), e.g. index.html.", "type": "string", "maxLength": 255 },
         "startCommand": { "description": "adapter ssr only: the command that starts the server on $PORT, run in the server bundle. Defaults: nextjs node server.js, sveltekit node build/index.js; node needs one.", "type": "string", "minLength": 1, "maxLength": 4096 },
-        "staticDirectories": { "description": "framework node with adapter ssr only: folders of the server bundle served as files at the site's root, without the app (every file under them is public). Omitted: public for a new app. [] serves everything through the app.", "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 258 } }
+        "staticDirectories": { "description": "framework node with adapter ssr only: folders of the server bundle served as files at the site's root, without the app (every file under them is public). Omitted: public for a new app. [] serves everything through the app.", "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 258 } },
+        "buildRuntime": { "description": "Runtime that builds and runs the app. bun-* runtimes install and start with bun; bun-1.4-browser adds headless Chromium at $ZARPA_CHROMIUM_PATH. Omitted: zarpa deploy detects it for a new site (node-22 unless the app uses Bun) and keeps an existing site's.", "enum": ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser"] },
+        "appKind": { "description": "web (default): the app answers HTTP on $PORT. worker: a background process that never listens (adapter ssr with a startCommand; the site must be always-on).", "enum": ["web", "worker"] }
       }
     },
     "siteV2": {
@@ -422,6 +424,8 @@
         "fallbackFile": { "description": "File served for unknown paths (single-page apps), e.g. index.html.", "type": "string", "maxLength": 255 },
         "startCommand": { "description": "adapter ssr only: the command that starts the server on $PORT, run in the server bundle. Defaults: nextjs node server.js, sveltekit node build/index.js; node needs one.", "type": "string", "minLength": 1, "maxLength": 4096 },
         "staticDirectories": { "description": "framework node with adapter ssr only: folders of the server bundle served as files at the site's root, without the app (every file under them is public). Omitted: public for a new app. [] serves everything through the app.", "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 258 } },
+        "buildRuntime": { "description": "Runtime that builds and runs the app. bun-* runtimes install and start with bun; bun-1.4-browser adds headless Chromium at $ZARPA_CHROMIUM_PATH. Omitted: zarpa deploy detects it for a new site (node-22 unless the app uses Bun) and keeps an existing site's.", "enum": ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser"] },
+        "appKind": { "description": "web (default): the app answers HTTP on $PORT. worker: a background process that never listens (adapter ssr with a startCommand; the site must be always-on).", "enum": ["web", "worker"] },
         "root": { "description": "The app's folder inside the repository (monorepos); default \".\".", "type": "string", "minLength": 1, "maxLength": 255 },
         "variables": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/variable" } }
       }

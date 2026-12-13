@@ -226,9 +226,11 @@ fn package_manager_from_packagemanager_field_then_lockfile() {
     assert_eq!(plan.start.as_deref(), Some("corepack pnpm run start"));
     let y = run("vite-react-yarn").plan.unwrap();
     assert_eq!((y.package_manager.as_str(), y.install.as_str()), ("yarn", "corepack yarn install --frozen-lockfile"));
+    // bun.lock: a Bun app, built on the Bun runtime (which provides bun).
     let b = run("vite-vue-bun");
-    assert_eq!(b.plan.as_ref().unwrap().install, "bun install --frozen-lockfile");
-    assert!(b.warnings.iter().any(|w| w.id == "bun_install"));
+    let plan = b.plan.as_ref().unwrap();
+    assert_eq!((plan.install.as_str(), plan.build_runtime.as_str()), ("bun install --frozen-lockfile", "bun-1.4"));
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
     assert_eq!(run("next14-export-js").plan.unwrap().install, "npm ci");
     assert_eq!(run("cra").plan.unwrap().install, "npm install");
 }
@@ -349,4 +351,65 @@ fn comments_and_strings_are_told_apart() {
     let clean = detect::strip_comments(src);
     assert!(clean.contains("http://x.example.com"));
     assert_eq!(detect::string_prop(&clean, "output").as_deref(), Some("standalone"));
+}
+
+#[test]
+fn bun_apps_plan_bun_runtime_and_bun_starts() {
+    let plan = |case: &str| run(case).plan.unwrap();
+    // Elysia with bun.lock and no start script: `module` is the entry.
+    let d = run("bun-elysia");
+    assert!(d.reason.contains("a Bun server (elysia)"), "{}", d.reason);
+    let p = d.plan.unwrap();
+    assert_eq!((p.start.as_deref(), p.build_runtime.as_str()), (Some("bun src/index.ts"), "bun-1.4"));
+    assert_eq!(p.to_site("web", "Web").build_runtime.map(|r| r.as_str()), Some("bun-1.4"));
+    // SvelteKit: the engine's Bun build and start; a dev-only playwright is for tests.
+    let p = plan("bun-sveltekit");
+    assert_eq!(p.build, "bun run build && rm -rf node_modules && bun install --production");
+    assert_eq!((p.start.as_deref(), p.build_runtime.as_str()), (Some("bun build/index.js"), "bun-1.4"));
+    // Playwright in dependencies: the browser runtime, with how to launch it.
+    let d = run("bun-playwright");
+    assert_eq!(d.plan.as_ref().unwrap().build_runtime, "bun-1.4-browser");
+    assert_eq!(d.plan.as_ref().unwrap().start.as_deref(), Some("bun run start"));
+    let w = d.warnings.iter().find(|w| w.id == "browser_runtime").unwrap();
+    assert!(w.message.contains("executablePath: process.env.ZARPA_CHROMIUM_PATH"), "{}", w.message);
+    // engines.node says nothing about a Bun app; the image's browser path is no variable to set.
+    assert!(!d.warnings.iter().any(|w| w.id == "engines_node_incompatible"));
+    assert!(d.variables.is_empty(), "{:?}", d.variables);
+    // Only the Bun API in the code: no lockfile, so a plain bun install; Puppeteer finds Chromium itself.
+    let d = run("bun-serve-plain");
+    let p = d.plan.as_ref().unwrap();
+    assert_eq!((p.install.as_str(), p.start.as_deref()), ("bun install", Some("bun index.ts")));
+    assert_eq!(p.build_runtime, "bun-1.4-browser");
+    assert!(d.warnings.iter().any(|w| w.id == "browser_runtime" && w.message.contains("PUPPETEER_EXECUTABLE_PATH")));
+    // Node apps stay on node-22.
+    assert_eq!(plan("express-port-literal").build_runtime, "node-22");
+    assert_eq!(plan("sveltekit-node-env").start.as_deref(), Some("node build/index.js"));
+}
+
+#[test]
+fn node_app_with_a_browser_package_is_told_it_needs_bun() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("package.json"),
+        r#"{"scripts": {"start": "node server.js"}, "dependencies": {"express": "4", "puppeteer": "24"}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.path().join("server.js"), "app.listen(process.env.PORT);\n").unwrap();
+    let d = run_dir(app.path());
+    assert_eq!(d.plan.unwrap().build_runtime, "node-22");
+    let w = d.warnings.iter().find(|w| w.id == "browser_needs_bun").unwrap();
+    assert!(w.message.contains("bun-1.4-browser"), "{}", w.message);
+}
+
+#[test]
+fn declared_site_runtime_wins_and_new_site_runtime_is_detected() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("package.json"), r#"{"dependencies": {"elysia": "1"}}"#).unwrap();
+    std::fs::write(app.path().join("index.ts"), "new Elysia().listen(process.env.PORT);\n").unwrap();
+    assert_eq!(detect::build_runtime(app.path(), DetectOpts::default(), true).unwrap(), "bun-1.4");
+    let site = r#"{"schemaVersion": 2, "site": {"id": "web", "name": "Web", "framework": "node", "adapter": "ssr",
+        "startCommand": "bun index.ts", "buildRuntime": "bun-1.4-browser"}}"#;
+    std::fs::write(app.path().join("zarpa.json"), site).unwrap();
+    let d = run_dir(app.path());
+    assert_eq!((d.source.as_str(), d.plan.unwrap().build_runtime.as_str()), ("zarpa.json", "bun-1.4-browser"));
 }

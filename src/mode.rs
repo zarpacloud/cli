@@ -31,7 +31,7 @@ const MAX_BYTES: u64 = 256 * 1024;
 /// Packages that only work in a process that never sleeps.
 const ALWAYS_PACKAGES: [&str; 6] = ["bull", "bullmq", "bee-queue", "p-queue", "node-cron", "agenda"];
 /// Code that keeps working between requests.
-const ALWAYS_CODE: [&str; 2] = ["setInterval(", "cron.schedule("];
+const ALWAYS_CODE: [&str; 3] = ["setInterval(", "cron.schedule(", "Bun.cron("];
 
 /// `(mode, why)` for the project in `dir`; `ssr`: the site is an app with a server.
 pub fn suggest(dir: &Path, ssr: bool) -> (&'static str, String) {
@@ -117,6 +117,16 @@ mod tests {
         let (mode, why) = suggest(dir.path(), true);
         assert_eq!(mode, "always-on");
         assert!(why.contains("bullmq"), "{why}");
+    }
+
+    #[test]
+    fn bun_cron_means_always_on() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/jobs.ts"), "Bun.cron(\"0 3 * * *\", run);").unwrap();
+        let (mode, why) = suggest(dir.path(), true);
+        assert_eq!(mode, "always-on");
+        assert!(why.contains("src/jobs.ts uses Bun.cron"), "{why}");
     }
 
     #[test]

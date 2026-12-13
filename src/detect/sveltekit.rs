@@ -1,7 +1,8 @@
 //! SvelteKit: the adapter decides. `adapter-static` is a static site
 //! (`build/`, or its `pages` option), `adapter-node` a Node server, and the
 //! adapters for other hosts (`auto`, `vercel`, `netlify`, `cloudflare`)
-//! become `adapter-node` through a fix.
+//! become `adapter-node` through a fix. A Bun app builds and starts with
+//! bun (`bun build/index.js`).
 use super::{Ctx, FixProposal, Found, imports, string_prop};
 use crate::manifest::{SITE_FRAMEWORKS, SiteAdapter};
 
@@ -13,6 +14,9 @@ const OTHER_HOSTS: [&str; 5] = [
     "@sveltejs/adapter-cloudflare",
     "@sveltejs/adapter-cloudflare-workers",
 ];
+
+/// The build of a SvelteKit Bun app (the engine's `bun-*` default).
+const BUN_BUILD: &str = "bun run build && rm -rf node_modules && bun install --production";
 
 pub fn rule(ctx: &Ctx) -> Option<Found> {
     let p = ctx.pkg.as_ref()?;
@@ -42,7 +46,7 @@ pub fn rule(ctx: &Ctx) -> Option<Found> {
     if uses("@sveltejs/adapter-node") {
         return Some(Found {
             plan: ssr_plan(ctx),
-            reason: format!("{file} uses adapter-node: a Node server"),
+            reason: format!("{file} uses adapter-node: a {} server", if ctx.bun { "Bun" } else { "Node" }),
             fixes: Vec::new(),
         });
     }
@@ -68,10 +72,12 @@ fn ssr_plan(ctx: &Ctx) -> super::SitePlan {
         SITE_FRAMEWORKS.iter().find(|f| f.key == "sveltekit").and_then(|f| f.ssr).expect("sveltekit has an ssr preset");
     let build = match ctx.pm {
         super::pm::PackageManager::Npm | super::pm::PackageManager::NpmCi => preset.build_command.to_string(),
+        // The engine's default on a Bun runtime: dev deps dropped.
+        _ if ctx.bun => BUN_BUILD.to_string(),
         // Other managers prune their own way; the bundle keeps dev deps.
         _ => ctx.run("build"),
     };
     let mut plan = ctx.plan("sveltekit", SiteAdapter::Ssr, build, preset.output_directory);
-    plan.start = Some(preset.start_command.into());
+    plan.start = Some(ctx.start_file(preset.start_command));
     plan
 }

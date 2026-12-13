@@ -89,7 +89,7 @@ fn ssr_plan(ctx: &Ctx) -> super::SitePlan {
     // `npm run build`; only the first command changes with the manager.
     let build = preset.build_command.replacen("npm run build", &ctx.run("build"), 1);
     let mut plan = ctx.plan("nextjs", SiteAdapter::Ssr, build, preset.output_directory);
-    plan.start = Some(preset.start_command.into());
+    plan.start = Some(ctx.start_file(preset.start_command));
     plan
 }
 
