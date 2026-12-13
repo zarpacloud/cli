@@ -9,15 +9,15 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 
 ## Deploy a folder
 
-1. `npx zarpa whoami --json`; if there is no login, run `npx zarpa login --json`, relay the address and the code to the person, and wait while they approve in the browser. Never ask for a token.
-2. `npx zarpa link --dry-run --json`: show the person the plan (framework, static or server, config edits, variables). With consent, run `npx zarpa link` (add `--yes` only if the person agreed to the edits).
-3. Variables: `npx zarpa env list --json`. Missing secrets are set by the person with `npx zarpa env set NAME` in their own terminal (or the console). Generated and derived values (`generate`, `from`, `sameAs`) are filled by deploy.
-4. `npx zarpa deploy --schema --functions --site` (only the parts that exist). It prints the site address and the preview address.
+1. `npx @zarpa/cli whoami --json`; if there is no login, run `npx @zarpa/cli login --json`, relay the address and the code to the person, and wait while they approve in the browser. Never ask for a token.
+2. `npx @zarpa/cli link --dry-run --json`: show the person the plan (framework, static or server, config edits, variables). With consent, run `npx @zarpa/cli link` (add `--yes` only if the person agreed to the edits).
+3. Variables: `npx @zarpa/cli env list --json`. Missing secrets are set by the person with `npx @zarpa/cli env set NAME` in their own terminal (or the console). Generated and derived values (`generate`, `from`, `sameAs`) are filled by deploy.
+4. `npx @zarpa/cli deploy --schema --functions --site` (only the parts that exist). It prints the site address and the preview address.
 5. On failure, read the `Fix:` line or the `fix` object and do what its `kind` says; see `references/errors.md`. Do not guess when there is no fix: read the build log tail it printed.
-6. `npx zarpa doctor --json` and report findings.
-7. Before a launch or after a deploy that prints large images, video files or a warning line: `npx zarpa usage` and `references/traffic.md`. A `403 project_limit_exceeded` with `limit` or a paused site is a plan limit: tell the person the renewal date and that the owner can upgrade; never retry in a loop.
-8. Own domain: `npx zarpa domains add <domain> --json`, give the person the DNS records it prints, then `npx zarpa domains verify <domain>` once they are set (exit 1 until verified). See `references/sites.md`. Many names (an app's customers): `npx zarpa domains add --file <path>`; see `references/saas-domains.md`.
-9. Publish on every push: the person connects the GitHub account once in the console; then `npx zarpa github connect --json` from the app folder (with an agent token it waits for approval: report the approval id). See `references/github.md`.
+6. `npx @zarpa/cli doctor --json` and report findings.
+7. Before a launch or after a deploy that prints large images, video files or a warning line: `npx @zarpa/cli usage` and `references/traffic.md`. A `403 project_limit_exceeded` with `limit` or a paused site is a plan limit: tell the person the renewal date and that the owner can upgrade; never retry in a loop.
+8. Own domain: `npx @zarpa/cli domains add <domain> --json`, give the person the DNS records it prints, then `npx @zarpa/cli domains verify <domain>` once they are set (exit 1 until verified). See `references/sites.md`. Many names (an app's customers): `npx @zarpa/cli domains add --file <path>`; see `references/saas-domains.md`.
+9. Publish on every push: the person connects the GitHub account once in the console; then `npx @zarpa/cli github connect --json` from the app folder (with an agent token it waits for approval: report the approval id). See `references/github.md`.
 
 ## Rules
 
@@ -26,7 +26,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 - Next.js with a server needs `output: 'standalone'`; SvelteKit needs `@sveltejs/adapter-node`; any Node server must listen on `process.env.PORT`.
 - `NODE_OPTIONS` is a site variable only as a public `--max-old-space-size=<MB>` (256 to 4096); functions cannot set it.
 - Deletes (removing a verified custom domain too), new web platforms and sensitive function scopes, and restores, made with an agent token wait for an owner or admin: report the approval id and continue with other work.
-- Prefer `--preview` for risky changes; `npx zarpa site rollback` undoes a bad release instantly.
+- Prefer `--preview` for risky changes; `npx @zarpa/cli site rollback` undoes a bad release instantly.
 - Never pass `--yes` on behalf of a person for anything destructive.
 
 ## Reference

@@ -5,11 +5,11 @@ This project runs on Zarpa, an Appwrite-compatible backend and hosting platform.
 
 Commands:
 
-- `npx zarpa login`: browser approval; the person checks the code. Never ask for a token.
-- `npx zarpa link --dry-run --json`: detect the app and plan config edits; run without `--dry-run` once the person agrees.
-- `npx zarpa deploy --schema --functions --site`: apply the schema (additive), deploy functions and the site; prints the URLs.
-- `npx zarpa env list`: variable names and which are missing. The person sets secrets with `npx zarpa env set NAME`.
-- `npx zarpa doctor --json`: security findings; fix critical and high ones.
+- `npx @zarpa/cli login`: browser approval; the person checks the code. Never ask for a token.
+- `npx @zarpa/cli link --dry-run --json`: detect the app and plan config edits; run without `--dry-run` once the person agrees.
+- `npx @zarpa/cli deploy --schema --functions --site`: apply the schema (additive), deploy functions and the site; prints the URLs.
+- `npx @zarpa/cli env list`: variable names and which are missing. The person sets secrets with `npx @zarpa/cli env set NAME`.
+- `npx @zarpa/cli doctor --json`: security findings; fix critical and high ones.
 
 Rules:
 
@@ -19,5 +19,5 @@ Rules:
 4. Deletes (a live custom domain's removal too), new web platforms, sensitive function scopes and user credential changes wait for an owner's approval: report the approval id, do not retry.
 5. On an error, follow its fix (`Fix:` line or the `fix` object) before trying anything else.
 
-More: the `zarpa`, `zarpa-deploy` and `zarpa-migrate` skills, and the MCP server (`npx zarpa mcp`).
+More: the `zarpa`, `zarpa-deploy` and `zarpa-migrate` skills, and the MCP server (`npx @zarpa/cli mcp`).
 <!-- zarpa:end -->

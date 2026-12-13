@@ -1,11 +1,11 @@
 # Doctor
 
 ```sh
-npx zarpa doctor [--json] [--project <id>]
+npx @zarpa/cli doctor [--json] [--project <id>]
 ```
 
 It combines the engine's checks of the project with a local scan for keys in the folder and the built bundle. Exit 1 when a finding is critical or high. `deploy --schema` runs it after applying the schema. The MCP `doctor` tool gives the same findings. A finding is `{id, key, severity, target, message, fix}`; `key` (`<id>:<target>`) is stable across runs.
-`npx zarpa doctor --compat` is a different scan: see [compat](compat.md).
+`npx @zarpa/cli doctor --compat` is a different scan: see [compat](compat.md).
 
 ## Findings
 
@@ -25,7 +25,7 @@ It combines the engine's checks of the project with a local scan for keys in the
 | `users_read_on_app_server` | medium | a site variable holds a key with `users.read` | mint the app's key with `users.status.read` |
 | `cors_no_platforms` | medium | no web platform: browser calls will fail | add the site's domain as a platform |
 | `platform_wildcard_broad` | high | a web platform wildcard over a public suffix or shared hosting domain (`*.vercel.app`) | exact hosts, or `*.yourdomain.com` |
-| `traffic_near_limit` | medium (never blocks a deploy) | the organization is at 80 % or more of a monthly limit | `npx zarpa usage`; cut waste ([traffic](traffic.md)) or upgrade |
+| `traffic_near_limit` | medium (never blocks a deploy) | the organization is at 80 % or more of a monthly limit | `npx @zarpa/cli usage`; cut waste ([traffic](traffic.md)) or upgrade |
 | `site_assets_unhashed` | medium | JS or CSS without a content hash in the active site: cached only 5 minutes | build with hashed names |
 | `site_large_images` | medium | images over 500 KB in a site (also the local build) | resize, WebP or AVIF, or bucket previews |
 | `video_served_as_file` | medium | a video served as a plain file (in a site, or over 20 MB in a bucket without a video) | the video API and HLS |
@@ -36,6 +36,6 @@ Project keys calling the doctor see only the findings their scopes cover (collec
 
 ## Agent workflow
 
-1. Run `npx zarpa doctor --json` after schema or permission changes.
+1. Run `npx @zarpa/cli doctor --json` after schema or permission changes.
 2. Fix critical and high findings first; show the person the medium ones.
 3. Never "fix" a finding by granting broader permissions or turning a check off.

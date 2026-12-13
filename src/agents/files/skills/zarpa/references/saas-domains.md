@@ -27,7 +27,7 @@ const results = await api.addMany(siteId, names); // 100 per request, one result
 ```sh
 curl -X POST https://api.zarpa.run/v1/sites/$SITE/domains/bulk -H "X-Appwrite-Project: $PROJECT" \
   -H "X-Appwrite-Key: $KEY" -H 'content-type: application/json' -d '{"domains":["a.com",{"domain":"b.com","strict":true}]}'
-npx zarpa domains add --file dominios.txt --site web
+npx @zarpa/cli domains add --file dominios.txt --site web
 ```
 
 Show the customer `records`, and `alternativeRecords` when their DNS flattens or proxies CNAMEs. Each result is `created`, `exists`, `invalid`, `limit` or `error`; the CLI exits 1 on the last three. `GET /v1/domains?siteId=&status=&search=&wildcard=&limit=&cursor=` pages (`{total, domains, nextCursor}`, 500 at most).
@@ -35,7 +35,7 @@ Show the customer `records`, and `alternativeRecords` when their DNS flattens or
 ## Know when it works
 
 - A function with `"events": ["sites.*.domains.*"]` receives the domain plus `event` (`domain.created`, `.verified`, `.failing`, `.failed`, `.removed`) and `eventId`. One event may arrive twice: keep the last `eventId` and skip any at or below it.
-- No functions: `GET /v1/domains/events?after=<id>` (`domains.read`) or `npx zarpa domains events --after <id>`; keep the last `$id`. Events are kept 30 days.
+- No functions: `GET /v1/domains/events?after=<id>` (`domains.read`) or `npx @zarpa/cli domains events --after <id>`; keep the last `$id`. Events are kept 30 days.
 - Live screens: the function writes the status on the customer's document; the dashboard subscribes to it.
 
 ## Tenants under a wildcard
@@ -62,4 +62,4 @@ const r = await resolver.resolve(request); // null: answer 404
 | poll the hostname status | the `domain.verified` event |
 | `pending` / `active` | `pending` / `verified`; `failed` with `reason` |
 
-Cut-over: deploy the app, add the brand target (`npx zarpa domains add sites.miapp.com --target`, DNS only, not proxied), add today's names with `--file`, then delete the custom hostnames. Root domains behind the proxy need TXT plus A/AAAA.
+Cut-over: deploy the app, add the brand target (`npx @zarpa/cli domains add sites.miapp.com --target`, DNS only, not proxied), add today's names with `--file`, then delete the custom hostnames. Root domains behind the proxy need TXT plus A/AAAA.

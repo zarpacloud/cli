@@ -32,10 +32,10 @@ A deleted user's data lives in these copies until they expire, and comes back on
 ## Answering a request
 
 1. Confirm who asks: the request comes from the account's email, or they make it in your app while signed in.
-2. A copy: they download it in your app, or you run `npx zarpa privacy export <userId> -o data.json --key-env ADMIN_KEY` (a project key with `users.read` in that variable) and send the file safely.
+2. A copy: they download it in your app, or you run `npx @zarpa/cli privacy export <userId> -o data.json --key-env ADMIN_KEY` (a project key with `users.read` in that variable) and send the file safely.
 3. A deletion: they delete their account in your app, or you call `DELETE /v1/users/<id>` with your server key.
-4. Changed their mind: `npx zarpa privacy restore <userId> --yes --key-env ADMIN_KEY` (a key with `users.write`) during the grace period.
-5. Keep the proof: `npx zarpa privacy erasures --verify <userId> --key-env ADMIN_KEY` answers whether and when that id was deleted.
+4. Changed their mind: `npx @zarpa/cli privacy restore <userId> --yes --key-env ADMIN_KEY` (a key with `users.write`) during the grace period.
+5. Keep the proof: `npx @zarpa/cli privacy erasures --verify <userId> --key-env ADMIN_KEY` answers whether and when that id was deleted.
 
 ```sh
 curl -X DELETE "$ENDPOINT/account" -H "X-Appwrite-Project: $PROJECT" \

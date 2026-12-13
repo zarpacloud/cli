@@ -3,28 +3,28 @@
 ## Login
 
 ```sh
-npx zarpa login [--scopes read,write,doctor,deploy] [--project <id>] [--days 30] [--no-browser] [--json]
+npx @zarpa/cli login [--scopes read,write,doctor,deploy] [--project <id>] [--days 30] [--no-browser] [--json]
 ```
 
-It prints an address and a code `XXXX-XXXX` (and opens the browser); the person checks the console shows the same code and approves, and may lower scopes, pick projects or shorten the lifetime, never raise them. The code lasts 10 minutes. With `--json` the first line is `{"verificationUri", "userCode", "expiresIn"}`: relay address and code to the person, then wait. The token is saved in the OS credential store (else `~/.config/zarpa/credentials.json`, mode 0600) and never printed. `npx zarpa whoami` shows organization, scopes, projects and expiry; `logout` revokes it.
+It prints an address and a code `XXXX-XXXX` (and opens the browser); the person checks the console shows the same code and approves, and may lower scopes, pick projects or shorten the lifetime, never raise them. The code lasts 10 minutes. With `--json` the first line is `{"verificationUri", "userCode", "expiresIn"}`: relay address and code to the person, then wait. The token is saved in the OS credential store (else `~/.config/zarpa/credentials.json`, mode 0600) and never printed. `npx @zarpa/cli whoami` shows organization, scopes, projects and expiry; `logout` revokes it.
 
 ## Link a folder
 
 ```sh
-npx zarpa link [DIR] [--project <id> | --new <name>] [--root apps/web] [--yes] [--dry-run --json]
+npx @zarpa/cli link [DIR] [--project <id> | --new <name>] [--root apps/web] [--yes] [--dry-run --json]
 ```
 
 It reads the folder (never runs it): framework, static or server, commands, start command, variables the code reads. Config edits (Next.js `output: 'standalone'`, the SvelteKit or Astro Node adapter, listening on `PORT`) are shown as a diff and written only with consent or `--yes`, never into uncommitted files unless `--allow-dirty`. Then it picks or creates the project (creating needs owner or admin), writes `zarpa.json`, `.zarpa/project.json` and `.gitignore` lines for `.zarpa/` and `.env`, adds `localhost` as a web platform, and makes a first git commit under the person's identity.
 
-Agents: `npx zarpa link --dry-run --json` first, show the plan, then run it with consent.
+Agents: `npx @zarpa/cli link --dry-run --json` first, show the plan, then run it with consent.
 
 ## Deploy
 
 ```sh
-npx zarpa deploy --schema            # collections, attributes, indexes, buckets (additive), then the doctor
-npx zarpa deploy --functions         # needs the token's deploy scope
-npx zarpa deploy --site [--preview]  # builds on Zarpa; prints the site and preview addresses
-npx zarpa deploy --schema --functions --site
+npx @zarpa/cli deploy --schema            # collections, attributes, indexes, buckets (additive), then the doctor
+npx @zarpa/cli deploy --functions         # needs the token's deploy scope
+npx @zarpa/cli deploy --site [--preview]  # builds on Zarpa; prints the site and preview addresses
+npx @zarpa/cli deploy --schema --functions --site
 ```
 
 At least one flag; together, in that order. Every check (deploy scope, runtimes, paths, key scan, sizes, required variables) runs before the first write. Never uploaded: `.git`, `node_modules`, `.zarpa/`, `.env*`, `.npmrc`, `*.pem`, `*.key` and other secret files; a symbolic link stops the upload; a secret in any uploaded file blocks it, naming file and line.
@@ -38,16 +38,16 @@ Small apps: `site op=deploy id=<site> files={"index.html":"..."}` (max 256 KiB; 
 ## Previews and rollback
 
 - `--preview`: builds, keeps the active deployment; open the printed preview host.
-- `npx zarpa site rollback [--to <deploymentId>]`: activates the previous ready deployment, no rebuild.
-- `npx zarpa site list`: address and deployments, newest first.
+- `npx @zarpa/cli site rollback [--to <deploymentId>]`: activates the previous ready deployment, no rebuild.
+- `npx @zarpa/cli site list`: address and deployments, newest first.
 - On every push and pull request: [GitHub](github.md).
-- `npx zarpa site download [--deployment <id>] [--out dir] [--archive]` and `npx zarpa fn download <id>`: a deployment's uploaded code into a new folder (secret files were never uploaded).
+- `npx @zarpa/cli site download [--deployment <id>] [--out dir] [--archive]` and `npx @zarpa/cli fn download <id>`: a deployment's uploaded code into a new folder (secret files were never uploaded).
 
 ## Schema changes
 
 `deploy --schema` never removes or alters; a change that would exits 4.
-- `npx zarpa schema diff [--json]`: what `zarpa.json` adds, what differs, what only the project has (exit 1 when they differ).
-- `npx zarpa schema prune [--yes]`: deletes indexes, attributes, collections and buckets `zarpa.json` lacks, with their data; with an agent token each deletion is an approval. Kinds `zarpa.json` declares none of stay unless `--all-undeclared`.
+- `npx @zarpa/cli schema diff [--json]`: what `zarpa.json` adds, what differs, what only the project has (exit 1 when they differ).
+- `npx @zarpa/cli schema prune [--yes]`: deletes indexes, attributes, collections and buckets `zarpa.json` lacks, with their data; with an agent token each deletion is an approval. Kinds `zarpa.json` declares none of stay unless `--all-undeclared`.
 - Type changes: add a new attribute, backfill, switch the code, then remove the old one.
 
 ## CI and scripts

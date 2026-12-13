@@ -11,7 +11,7 @@ Text messages leave through the project's **own** provider account: you pay the 
 | Telnyx | SMS | you already use Telnyx; created in the console or with `POST /v1/zarpa/messaging/providers/telnyx` |
 | WhatsApp Cloud API | WhatsApp | your own Meta business number; created in the console or with `POST /v1/zarpa/messaging/providers/whatsapp` |
 
-Secrets (auth tokens, API secrets, access tokens) are write-only: reads show only a hint. An agent token that sets a secret or turns a provider on waits for a person's approval. `POST /v1/zarpa/messaging/providers/<id>/test-send {"to": "+593…"}` sends one real message and says what the provider answered (6 per minute, counts toward the daily cap); from a terminal: `npx zarpa messages test <providerId> --to +593991234567`.
+Secrets (auth tokens, API secrets, access tokens) are write-only: reads show only a hint. An agent token that sets a secret or turns a provider on waits for a person's approval. `POST /v1/zarpa/messaging/providers/<id>/test-send {"to": "+593…"}` sends one real message and says what the provider answered (6 per minute, counts toward the daily cap); from a terminal: `npx @zarpa/cli messages test <providerId> --to +593991234567`.
 
 ## Webhook
 
@@ -47,4 +47,4 @@ Meta allows free text only to a number that wrote to you in the last 24 hours; a
 
 ## Opt-outs
 
-`STOP` (and the usual equivalents) arriving through the webhook suppresses the number; `START` lifts it. Numbers the provider already blocks are suppressed too. A suppressed number is skipped and listed; `npx zarpa messages why +593991234567` explains it.
+`STOP` (and the usual equivalents) arriving through the webhook suppresses the number; `START` lifts it. Numbers the provider already blocks are suppressed too. A suppressed number is skipped and listed; `npx @zarpa/cli messages why +593991234567` explains it.

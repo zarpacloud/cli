@@ -29,7 +29,7 @@ A message keeps its body for the project's resend window (7 days by default, 0â€
 - `GET /v1/zarpa/messaging/suppressions/<address>` says why an address is suppressed, since when and which message caused it.
 - Verification, recovery and team invitation mails are never copied: `POST /v1/zarpa/users/<id>/mail/verification` or `â€¦/mail/recovery` (`users.write`) and `POST /v1/zarpa/teams/<teamId>/memberships/<membershipId>/resend` (`teams.write`) issue a fresh one.
 
-All need `messages.write` unless stated. In the SDK: `messaging(client).resend`, `.retryFailed`, `.explainSuppression` from `@zarpa/sdk/server`; in a terminal: `npx zarpa messages resend <id>`, `npx zarpa messages retry --ids a,b --yes`, `npx zarpa messages why <address>`. Message bodies never show in the CLI.
+All need `messages.write` unless stated. In the SDK: `messaging(client).resend`, `.retryFailed`, `.explainSuppression` from `@zarpa/sdk/server`; in a terminal: `npx @zarpa/cli messages resend <id>`, `npx @zarpa/cli messages retry --ids a,b --yes`, `npx @zarpa/cli messages why <address>`. Message bodies never show in the CLI.
 
 ## System mails
 

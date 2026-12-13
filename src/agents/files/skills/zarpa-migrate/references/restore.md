@@ -6,20 +6,20 @@ Zarpa keeps snapshots of each project's database and can put one back, per proje
 
 - **Nightly**: every night, for projects that changed.
 - **Before a change**: when a person approves a destructive operation (a collection, attribute, database or bucket delete, a schema prune, a restore), or deletes a bucket from the console, the project is dumped first and the snapshot is linked to that change. This is the one to use after a bad delete.
-- How long snapshots are kept depends on the plan ([limits and plans](limits-and-plans.md), the pricing page); `npx zarpa db snapshots` shows each one's expiry.
+- How long snapshots are kept depends on the plan ([limits and plans](limits-and-plans.md), the pricing page); `npx @zarpa/cli db snapshots` shows each one's expiry.
 - Restoring to an arbitrary moment is not available: the engine refuses it (`403 general_service_disabled`) and says to restore a snapshot instead.
 
 ```sh
-npx zarpa db snapshots [--json]
+npx @zarpa/cli db snapshots [--json]
 ```
 
 ## Restoring
 
 ```sh
-npx zarpa db restore --snapshot <id>          # a snapshot
-npx zarpa db restore status [<restoreId>]     # state, pause, report
-npx zarpa db restore undo <restoreId>         # swap back, within 7 days
-npx zarpa db restore cancel <restoreId>       # a restore still queued; refused once it started
+npx @zarpa/cli db restore --snapshot <id>          # a snapshot
+npx @zarpa/cli db restore status [<restoreId>]     # state, pause, report
+npx @zarpa/cli db restore undo <restoreId>         # swap back, within 7 days
+npx @zarpa/cli db restore cancel <restoreId>       # a restore still queued; refused once it started
 ```
 
 The person confirms by typing the project id (`--yes` only for scripts). An owner or admin restores at once. With an agent token, a restore, an undo and a cancel each become an [approval](approvals.md): the CLI prints the approval id and waits for the decision, then for the restore. Developers and viewers cannot restore. Agents: never pass `--yes` for a person; explain what will be lost (everything written after the snapshot) and let them decide.
@@ -39,6 +39,6 @@ A restore never runs in place: a new database is built from the snapshot, brough
 ## After a bad delete
 
 1. Stop writes that would make it worse.
-2. `npx zarpa db snapshots`: find the `pre_change` snapshot of that delete's approval (or the last nightly one before it).
-3. `npx zarpa db restore --snapshot <id>` (the person confirms; an agent gets an approval and reports its id).
-4. Check `npx zarpa db restore status`; if it went wrong, `npx zarpa db restore undo <id>` within 7 days.
+2. `npx @zarpa/cli db snapshots`: find the `pre_change` snapshot of that delete's approval (or the last nightly one before it).
+3. `npx @zarpa/cli db restore --snapshot <id>` (the person confirms; an agent gets an approval and reports its id).
+4. Check `npx @zarpa/cli db restore status`; if it went wrong, `npx @zarpa/cli db restore undo <id>` within 7 days.
