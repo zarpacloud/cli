@@ -266,10 +266,11 @@ enum Command {
     /// Deploy to the project: the schema (additive only, then the doctor), the functions
     /// and/or the site (static or with a server) of zarpa.json. Needs a token with the deploy scope for code.
     Deploy {
-        /// Apply the collections, attributes, indexes and buckets of zarpa.json.
+        /// Apply the collections, attributes, indexes and buckets of zarpa.json, then its room rules,
+        /// leaderboards, matchmaking queues and platforms (additive).
         #[arg(long)]
         schema: bool,
-        /// Create or update the functions of zarpa.json, upload each `path`, wait for the build.
+        /// Create or update the functions and room workers of zarpa.json, upload each folder, wait for the build.
         #[arg(long)]
         functions: bool,
         /// Publish the site of zarpa.json: the source, built by the engine, or --prebuilt.

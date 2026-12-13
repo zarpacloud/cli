@@ -28,6 +28,7 @@ pub mod usage;
 pub mod validate;
 pub mod videos;
 pub mod whoami;
+pub mod workers;
 
 use crate::console::ConsoleApi;
 use crate::endpoint::{Endpoint, TrustedEndpoint};

@@ -25,6 +25,15 @@ use std::fmt;
 use std::path::{Component, Path};
 use std::sync::LazyLock;
 
+mod game;
+mod game_checks;
+pub mod input_schema;
+pub use game::{
+    BoardOperator, BoardReset, BoardSort, DEFAULT_TICK_HZ, DEFAULT_WORKER_RUNTIME, LeaderboardDecl, QueueDecl,
+    RoomRule, RoomWorker, StateWriters, WORKER_EXTENSIONS, WORKER_MEMORY_SPECS, default_function_id, enum_str,
+    memory_specification, room_workers, worker_of,
+};
+
 /// The manifest JSON Schema, also published for editors.
 pub const SCHEMA: &str = include_str!("../schema/zarpa.schema.json");
 
@@ -983,32 +992,6 @@ pub enum VarSource {
     SameAs(VarRef),
 }
 
-/// Who writes a room's shared state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StateWriters {
-    Members,
-    Server,
-}
-
-/// A room rule (version 2, `rooms[]`), the body of `/v1/zarpa/rooms`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RoomRule {
-    /// A room id, or a prefix pattern ending in `*`.
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// Only `read("<role>")` and `update("<role>")`.
-    pub permissions: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_members: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grace_seconds: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state_writers: Option<StateWriters>,
-}
-
 /// A client platform kind, as the engine names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1163,6 +1146,12 @@ pub struct Manifest {
     /// Version 2: room rules.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rooms: Vec<RoomRule>,
+    /// Version 2: matchmaking queues.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matchmaking: Vec<QueueDecl>,
+    /// Version 2: leaderboards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leaderboards: Vec<LeaderboardDecl>,
     /// Version 2: platforms besides the site hosts and localhost.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<PlatformDecl>,
@@ -1216,9 +1205,9 @@ impl Manifest {
             (!self.collections.is_empty(), Capability::Db),
             (seed.is_some_and(|s| !s.users.is_empty() || !s.teams.is_empty()), Capability::Auth),
             (!self.buckets.is_empty(), Capability::Storage),
-            (!self.functions.is_empty(), Capability::Functions),
+            (!self.functions.is_empty() || self.has_room_workers(), Capability::Functions),
             (self.functions.iter().any(|f| f.schedule.is_some()), Capability::Cron),
-            (!self.rooms.is_empty(), Capability::Rooms),
+            (self.has_multiplayer(), Capability::Rooms),
             (self.site.is_some(), Capability::Sites),
         ];
         implied.into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect()
@@ -1237,6 +1226,21 @@ impl Manifest {
     /// Room rules (version 2).
     pub fn rooms(&self) -> &[RoomRule] {
         &self.rooms
+    }
+
+    /// Whether a room rule names a worker (deployed as a function).
+    pub fn has_room_workers(&self) -> bool {
+        self.rooms.iter().any(|r| r.worker.is_some())
+    }
+
+    /// Whether rooms, queues or leaderboards are declared.
+    pub fn has_multiplayer(&self) -> bool {
+        !(self.rooms.is_empty() && self.matchmaking.is_empty() && self.leaderboards.is_empty())
+    }
+
+    /// The room workers to deploy, one per function id.
+    pub fn room_workers(&self) -> Vec<RoomWorker> {
+        room_workers(&self.rooms)
     }
 
     /// Platforms besides the site hosts and localhost (version 2).
@@ -1261,8 +1265,10 @@ pub const TEMPLATE_FIELDS: [&str; 7] = ["id", "name", "description", "category",
 
 /// Keys only version 2 knows, as JSON Pointers relative to the manifest
 /// (`*` is any array index).
-const V2_ONLY: [&str; 7] = [
+const V2_ONLY: [&str; 9] = [
     "/rooms",
+    "/matchmaking",
+    "/leaderboards",
     "/platforms",
     "/traffic",
     "/site/variables",
@@ -1382,7 +1388,7 @@ fn semantic_issues(m: &Manifest) -> Vec<Issue> {
     check_seed(m, &mut out);
     check_variables(m, &mut out);
     check_function_scopes(m, &mut out);
-    check_rooms(m, &mut out);
+    game_checks::check(m, &mut out);
     check_platforms(m, &mut out);
     check_traffic(m, &mut out);
     out
@@ -1795,6 +1801,9 @@ fn check_requires(m: &Manifest, out: &mut Vec<Issue>) {
             "the server key asks for users.status.read",
         ),
         (!m.rooms.is_empty(), Capability::Rooms, "room rules are declared"),
+        (!m.matchmaking.is_empty(), Capability::Rooms, "matchmaking queues are declared"),
+        (!m.leaderboards.is_empty(), Capability::Rooms, "leaderboards are declared"),
+        (m.has_room_workers(), Capability::Functions, "a room has a worker (deployed as a function)"),
     ];
     for (declared, cap, why) in needs {
         if declared && !m.requires(cap) {
@@ -2081,34 +2090,6 @@ fn check_function_scopes(m: &Manifest, out: &mut Vec<Issue>) {
                 out.push(Issue::new(
                     format!("/functions/{fi}/scopes/{si}"),
                     format!("\"{scope}\" is not a project key scope Zarpa supports"),
-                ));
-            }
-        }
-    }
-}
-
-static ROOM_PERMISSION_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r#"^(read|update)\("{}"\)$"#, *ROLE)).expect("room permission regex"));
-
-fn check_rooms(m: &Manifest, out: &mut Vec<Issue>) {
-    let mut ids = HashSet::new();
-    for (ri, r) in m.rooms.iter().enumerate() {
-        let at = format!("/rooms/{ri}");
-        // Room ids are case-sensitive in the engine.
-        if !ids.insert(r.id.as_str()) {
-            out.push(Issue::new(format!("{at}/id"), format!("duplicate room rule \"{}\"", r.id)));
-        }
-        if r.id == "ws" {
-            out.push(Issue::new(format!("{at}/id"), "\"ws\" is reserved (the rooms WebSocket)"));
-        }
-        for (pi, p) in r.permissions.iter().enumerate() {
-            if !ROOM_PERMISSION_RE.is_match(p) {
-                out.push(Issue::new(
-                    format!("{at}/permissions/{pi}"),
-                    format!(
-                        "invalid room permission {p}; a room rule takes only read(\"role\") (join, receive) and \
-                         update(\"role\") (send, shared state)"
-                    ),
                 ));
             }
         }

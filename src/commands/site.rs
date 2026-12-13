@@ -120,11 +120,14 @@ pub(crate) fn prepare(
             // Function folders under the served folder hold server code:
             // never published as files (paths relative to the served folder).
             let base = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+            let workers: Vec<String> = m.room_workers().into_iter().map(|w| w.root).collect();
             let functions: Vec<String> = m
                 .functions
                 .iter()
-                .filter_map(|f| {
-                    let abs = base.join(f.path.trim_start_matches("./"));
+                .map(|f| &f.path)
+                .chain(&workers)
+                .filter_map(|p| {
+                    let abs = base.join(p.trim_start_matches("./"));
                     abs.strip_prefix(&root).ok().map(|r| r.to_string_lossy().replace('\\', "/"))
                 })
                 .collect();

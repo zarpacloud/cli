@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/zarpacloud/cli/raw/main/schema/zarpa.schema.json",
   "title": "Zarpa manifest (zarpa.json)",
-  "description": "What a Zarpa project or template needs: database schema, buckets, functions, the site and its variables, room rules, platforms, environment and seed data. schemaVersion 1 is the frozen template format; 2 adds variables, function scopes, rooms and platforms and makes template metadata optional. Cross-field rules are checked by `zarpa validate`.",
+  "description": "What a Zarpa project or template needs: database schema, buckets, functions, the site and its variables, room rules, matchmaking queues, leaderboards, platforms, environment and seed data. schemaVersion 1 is the frozen template format; 2 adds variables, function scopes, rooms, matchmaking, leaderboards and platforms and makes template metadata optional. Cross-field rules are checked by `zarpa validate`.",
   "type": "object",
   "required": ["schemaVersion"],
   "properties": { "schemaVersion": { "enum": [1, 2] } },
@@ -171,10 +171,22 @@
           }
         },
         "rooms": {
-          "description": "Room rules the deploy applies. Additive: a rule removed here is not deleted.",
+          "description": "Room rules the deploy applies; a rule with a worker is authoritative and its worker is deployed as a function. Additive: a rule removed here is not deleted.",
           "type": "array",
           "maxItems": 100,
           "items": { "$ref": "#/$defs/roomRule" }
+        },
+        "matchmaking": {
+          "description": "Matchmaking queues the deploy applies. Additive: a queue removed here is not deleted.",
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/matchQueue" }
+        },
+        "leaderboards": {
+          "description": "Leaderboards the deploy applies; only servers and room workers write scores. Additive: a leaderboard removed here is not deleted.",
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/leaderboard" }
         },
         "platforms": {
           "description": "Client platforms besides the project's own site hosts and localhost: custom domains and mobile apps. An agent's addition waits for a person's approval.",
@@ -546,7 +558,75 @@
         },
         "maxMembers": { "type": "integer", "minimum": 1 },
         "graceSeconds": { "type": "integer", "minimum": 0, "maximum": 120 },
-        "stateWriters": { "enum": ["members", "server"] }
+        "stateWriters": { "enum": ["members", "server"] },
+        "worker": {
+          "description": "Makes the room authoritative: the game module (relative to the project folder; .ts, .mts, .js, .mjs or .cjs) whose default export holds the handlers. zarpa deploy --functions deploys it as a function.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "path": { "description": "With worker: the folder uploaded as its code (default: the folder holding worker); its package.json is installed by the build.", "$ref": "#/$defs/relativePath" },
+        "function": { "description": "With worker: the function id it is deployed as (default room-<id>: room-match for match-*).", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$" },
+        "runtime": { "description": "With worker: bun-1.3 (default) or node-22 (erasable TypeScript only).", "enum": ["node-22", "bun-1.3"] },
+        "memory": { "description": "With worker: worker memory in MB.", "enum": [512, 1024, 2048] },
+        "tickHz": { "description": "With worker: simulation ticks per second (default 20).", "type": "integer", "minimum": 1, "maximum": 60 },
+        "sendHz": { "description": "With worker: world updates per second, at most tickHz.", "type": "integer", "minimum": 1, "maximum": 60 },
+        "aoiRadius": { "description": "With worker: area of interest radius.", "type": "number", "exclusiveMinimum": 0, "maximum": 1000000 },
+        "inputSchema": {
+          "description": "With worker: inputs a member may send, { kind: { fields: { name: { type: number|int|string|bool } }, cooldownMs?, move? } }; the engine checks every input before the worker sees it.",
+          "type": "object"
+        },
+        "ticketRequired": { "description": "Joins need a signed room ticket from a server or matchmaking (default false).", "type": "boolean" },
+        "listed": { "description": "Live rooms of this rule are listed as lobbies (default false).", "type": "boolean" }
+      }
+    },
+    "matchQueue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "roomPrefix", "permissions"],
+      "properties": {
+        "id": { "description": "The queue id.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$" },
+        "roomPrefix": {
+          "description": "Matched rooms are <roomPrefix><12 hex>; a rooms[] pattern such as match-* must cover them.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,20}$"
+        },
+        "minPlayers": { "description": "Default maxPlayers; at most maxPlayers.", "type": "integer", "minimum": 1, "maximum": 100 },
+        "maxPlayers": { "description": "Default 2.", "type": "integer", "minimum": 1, "maximum": 100 },
+        "teams": { "description": "Teams per match (0: none), at least 2 and dividing maxPlayers; balanced by size and skill.", "type": "integer", "minimum": 0, "maximum": 100 },
+        "maxParty": { "description": "Largest party that queues together; it must fit in one team.", "type": "integer", "minimum": 1, "maximum": 100 },
+        "skillWindow": { "description": "Skill difference allowed at first.", "type": "number", "minimum": 0, "maximum": 1000000000 },
+        "skillWidenPerSecond": { "description": "Growth of the skill window per second of waiting.", "type": "number", "minimum": 0, "maximum": 1000000000 },
+        "maxWaitSeconds": { "description": "After this wait a match starts from minPlayers.", "type": "integer", "minimum": 0, "maximum": 3600 },
+        "timeoutSeconds": { "description": "After this wait the player leaves the queue.", "type": "integer", "minimum": 5, "maximum": 3600 },
+        "regions": { "type": "array", "uniqueItems": true, "maxItems": 16, "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,32}$" } },
+        "skillLeaderboard": { "description": "A leaderboards[] id whose current-season score is the skill; clients never send it.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$" },
+        "permissions": {
+          "description": "Only read(\"role\"): who may join the queue.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 100,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "leaderboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sort", "operator", "reset", "permissions"],
+      "properties": {
+        "id": { "description": "The leaderboard id.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$" },
+        "name": { "$ref": "#/$defs/label" },
+        "sort": { "description": "desc: highest first; asc: lowest first (times).", "enum": ["desc", "asc"] },
+        "operator": { "description": "How a new score combines with the stored one.", "enum": ["best", "latest", "sum"] },
+        "reset": { "description": "When a new season starts (UTC).", "enum": ["never", "daily", "weekly", "monthly"] },
+        "permissions": {
+          "description": "Only read(\"role\"): who may read the scores.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 100,
+          "items": { "type": "string" }
+        }
       }
     },
     "platform": {

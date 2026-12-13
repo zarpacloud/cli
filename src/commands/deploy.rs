@@ -1,6 +1,8 @@
 //! `zarpa deploy`: `--schema` applies a template's schema to its project,
-//! additively, then runs the engine doctor; `--functions` deploys the
-//! manifest's functions; `--site` publishes its static site. Any
+//! additively, then runs the engine doctor, and applies room rules,
+//! matchmaking queues, leaderboards and platforms; `--functions` deploys
+//! the manifest's functions and room workers; `--site` publishes its site.
+//! Room rules go after the room workers they name when both run. Any
 //! combination runs in that order, and every check of the code parts
 //! (deploy scope, runtimes, paths, keys, sizes) runs before the first write.
 //!
@@ -98,8 +100,8 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
         }
     }
     let m = read_manifest(&args.dir.join("zarpa.json"), Mode::Project)?;
-    if args.functions && m.functions.is_empty() {
-        return Err(usage("zarpa.json declares no functions"));
+    if args.functions && m.functions.is_empty() && !m.has_room_workers() {
+        return Err(usage("zarpa.json declares no functions or room workers"));
     }
     if args.site && m.site.is_none() {
         return Err(usage("zarpa.json declares no site: add \"site\": {\"id\", \"name\", \"framework\"}"));
@@ -151,7 +153,6 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     };
     if args.schema {
         deploy_schema(&api, &console, &m, &project, &args.dir, env_locale, out)?;
-        apply_rooms_and_platforms(&api, &console, &m, &project, out).map_err(|e| runtime_chain(&e))?;
     }
     // The site's address, when a variable takes it (the site's own or a
     // function's `sameAs` of it): known before the first write, so no
@@ -177,6 +178,10 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     }
     if let Some(fns) = fns {
         functions::deploy(&api, &project, fns, &resolution.to_set, &mut known, args.wait, out)?;
+    }
+    // After the workers, so a rule never names a worker this run failed to deploy.
+    if args.schema {
+        apply_rooms_and_platforms(&api, &console, &m, &project, out).map_err(|e| runtime_chain(&e))?;
     }
     if let Some(p) = site_plan {
         site::deploy(&api, p, &resolution.to_set, &mut known, args.preview, args.wait, out)?;
@@ -345,9 +350,9 @@ pub(crate) fn write_vars(
     Ok(())
 }
 
-/// Room rules (additive: created or brought in line, never deleted) and
-/// the declared platforms (an agent's addition waits for approval); one
-/// line each on `out`.
+/// Room rules, leaderboards and matchmaking queues (additive: created or
+/// brought in line, never deleted) and the declared platforms (an agent's
+/// addition waits for approval); one line each on `out`.
 pub fn apply_rooms_and_platforms(
     api: &ProjectApi,
     console: &ConsoleApi,
@@ -355,7 +360,7 @@ pub fn apply_rooms_and_platforms(
     project: &str,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    for line in apply::apply_rooms(api, m)? {
+    for line in apply::apply_multiplayer(api, m)? {
         writeln!(out, "{}", crate::term::line(&line))?;
     }
     for p in &m.platforms {
