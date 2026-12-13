@@ -1,6 +1,7 @@
 //! `zarpa deploy --functions`: creates or updates each function of
-//! `zarpa.json`, uploads its `path` (scanned for keys first), waits for the
-//! build and makes it the active deployment.
+//! `zarpa.json` and each room worker (deployed as a function, see
+//! [`super::workers`]), uploads its `path` (scanned for keys first), waits
+//! for the build and makes it the active deployment.
 //!
 //! Everything that can be checked is checked before the first write: the
 //! deploy scope of the token, the runtimes the engine serves, each folder
@@ -18,14 +19,18 @@ use std::path::Path;
 
 /// One function ready to upload.
 pub(crate) struct Prepared {
-    f: Function,
-    packed: Packed,
+    pub(super) f: Function,
+    pub(super) packed: Packed,
+    /// Managed settings beyond [`managed`] (a worker's `runtimeSpecification`).
+    pub(super) extra: Map<String, Value>,
+    /// A room worker: named so in the output, and it has no URL.
+    pub(super) worker: bool,
 }
 
 /// Checks and packs every function; writes nothing.
 pub(crate) fn prepare(api: &ProjectApi, m: &Manifest, dir: &Path) -> Result<Vec<Prepared>, Failure> {
-    if m.functions.is_empty() {
-        return Err(usage("zarpa.json declares no functions"));
+    if m.functions.is_empty() && !m.has_room_workers() {
+        return Err(usage("zarpa.json declares no functions or room workers"));
     }
     hosting::require_scope(api, "functions.write")?;
     let served = api.get_query("/functions/runtimes", &[]).map_err(|e| hosting::engine("runtimes", &e))?;
@@ -33,17 +38,20 @@ pub(crate) fn prepare(api: &ProjectApi, m: &Manifest, dir: &Path) -> Result<Vec<
         .as_array()
         .map(|a| a.iter().map(|r| s(r, "$id").to_string()).filter(|r| !r.is_empty()).collect())
         .unwrap_or_default();
-    for f in &m.functions {
-        let rt = f.runtime.as_str();
+    let wanted = m.functions.iter().map(|f| (format!("function {}", f.id), f.runtime, format!("function {}", f.id)));
+    let workers = m
+        .room_workers()
+        .into_iter()
+        .map(|w| (format!("room worker {}", w.function), w.runtime, format!("room {}", w.rooms[0])));
+    for (what, runtime, owner) in wanted.chain(workers) {
+        let rt = runtime.as_str();
         if !served.iter().any(|r| r == rt) {
             return Err(Failure(
                 exit::USAGE,
                 format!(
-                    "function {}: this engine does not run {rt}; it runs {}. Fix: set \"runtime\" of function {} \
+                    "{what}: this engine does not run {rt}; it runs {}. Fix: set \"runtime\" of {owner} \
                      in zarpa.json to one of them",
-                    f.id,
                     term::line(&served.join(", ")),
-                    f.id
                 ),
             ));
         }
@@ -57,8 +65,9 @@ pub(crate) fn prepare(api: &ProjectApi, m: &Manifest, dir: &Path) -> Result<Vec<
         if !packed.paths.iter().any(|p| p == entry) {
             return Err(usage(format!("{what}: entrypoint {entry} is not a file in {}", f.path)));
         }
-        out.push(Prepared { f: f.clone(), packed });
+        out.push(Prepared { f: f.clone(), packed, extra: Map::new(), worker: false });
     }
+    out.extend(super::workers::prepare(m, dir)?);
     Ok(out)
 }
 
@@ -99,8 +108,20 @@ const KEPT: [&str; 6] = ["enabled", "logging", "scopes", "deploymentRetention", 
 /// Creates the function, or updates it when a managed setting differs.
 /// Returns what was done.
 pub(crate) fn upsert(api: &ProjectApi, f: &Function, path: &str) -> Result<Upsert, Failure> {
-    let what = format!("function {}", f.id);
-    let want = managed(f);
+    upsert_with(api, f, &Map::new(), &format!("function {}", f.id), path)
+}
+
+/// [`upsert`] with `extra` managed settings; `what` names it in errors.
+fn upsert_with(
+    api: &ProjectApi,
+    f: &Function,
+    extra: &Map<String, Value>,
+    what: &str,
+    path: &str,
+) -> Result<Upsert, Failure> {
+    let what = what.to_string();
+    let mut want = managed(f);
+    want.extend(extra.clone());
     let Some(cur) = api.get_opt(path).map_err(|e| hosting::engine(&what, &e))? else {
         let mut body = want;
         body.insert("functionId".into(), json!(f.id));
@@ -137,10 +158,10 @@ pub(crate) fn deploy(
 ) -> Result<(), Failure> {
     let io = |e: std::io::Error| runtime(e);
     let endpoint = api.endpoint();
-    for Prepared { f, packed } in prepared {
-        let what = format!("function {}", f.id);
+    for Prepared { f, packed, extra, worker } in prepared {
+        let what = format!("{} {}", if worker { "room worker" } else { "function" }, f.id);
         let path = format!("/functions/{}", seg(&f.id).map_err(runtime)?);
-        let done = match upsert(api, &f, &path)? {
+        let done = match upsert_with(api, &f, &extra, &what, &path)? {
             Upsert::Done(d) => d,
             Upsert::Approval(id) => {
                 // Its code and variables wait too: the next function goes on.
@@ -189,8 +210,11 @@ pub(crate) fn deploy(
                 .map_err(|e| hosting::engine(&format!("{what}: activating {id}"), &e))?;
         }
         writeln!(out, "{what}: ready, active deployment {}", term::line(&id)).map_err(io)?;
-        writeln!(out, "  url: {}", term::line(&hosting::function_url(endpoint, project, &f.id, &function)))
-            .map_err(io)?;
+        // A worker is started by the engine for its rooms, never called.
+        if !worker {
+            writeln!(out, "  url: {}", term::line(&hosting::function_url(endpoint, project, &f.id, &function)))
+                .map_err(io)?;
+        }
     }
     Ok(())
 }
