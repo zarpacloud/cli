@@ -100,6 +100,7 @@ fn install_writes_expected_tree() {
         ".vscode/mcp.json",
         ".zed/settings.json",
         ".gemini/settings.json",
+        ".agents/mcp_config.json",
         "AGENTS.md",
         "GEMINI.md",
     ] {
@@ -116,6 +117,7 @@ fn install_writes_expected_tree() {
     assert_eq!(read_json(dir.path().join(".cursor/mcp.json")), json!({"mcpServers": {"zarpa": npx}}));
     assert_eq!(read_json(dir.path().join(".gemini/settings.json")), json!({"mcpServers": {"zarpa": npx}}));
     assert_eq!(read_json(dir.path().join(".zed/settings.json")), json!({"context_servers": {"zarpa": npx}}));
+    assert_eq!(read_json(dir.path().join(".agents/mcp_config.json")), json!({"mcpServers": {"zarpa": npx}}));
     assert_eq!(
         read_json(dir.path().join(".vscode/mcp.json")),
         json!({"servers": {"zarpa": {"type": "stdio", "command": "npx", "args": ["-y", "@zarpa/cli", "mcp"]}}})
@@ -141,6 +143,95 @@ fn install_writes_expected_tree() {
     assert_eq!(install(&args(dir.path(), &[]), "").0, exit::OK);
     let all = names(dir.path());
     assert!(all.iter().any(|n| n == ".zed/settings.json") && !all.iter().any(|n| n.starts_with(".gemini")), "{all:?}");
+}
+
+#[test]
+fn antigravity_writes_skills_block_and_workspace_mcp_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, out, err) = install(&args(dir.path(), &[Client::Antigravity]), "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let all = names(dir.path());
+    // Antigravity reads `.agents/skills`, AGENTS.md and `.agents/mcp_config.json`:
+    // nothing for other clients, and no command to run by hand.
+    assert!(
+        all.iter().all(|n| n.starts_with(".agents/skills/") || n == agents::ANTIGRAVITY_MCP || n == "AGENTS.md"),
+        "{all:?}"
+    );
+    assert!(all.iter().any(|n| n == ".agents/skills/zarpa/SKILL.md"), "{all:?}");
+    assert_eq!(std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap(), format!("{}\n", agents::block()));
+    // The plain command/args shape: Antigravity rejects a `type` field.
+    let cfg = read_json(dir.path().join(agents::ANTIGRAVITY_MCP));
+    assert_eq!(cfg, json!({"mcpServers": {"zarpa": {"command": "npx", "args": ["-y", "@zarpa/cli", "mcp"]}}}));
+    assert!(!out.contains("codex mcp add"), "{out}");
+    // A new MCP config is readable only by its owner.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.path().join(agents::ANTIGRAVITY_MCP)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn antigravity_merge_keeps_the_persons_servers_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".agents")).unwrap();
+    // A remote server with its own header and a local one: both must survive.
+    let theirs = json!({
+        "mcpServers": {
+            "remote": {"serverUrl": "https://mcp.example.com/mcp", "headers": {"Authorization": "Bearer theirs"}},
+            "local": {"command": "node", "args": ["server.js"], "disabled": true}
+        },
+        "other": {"keep": true}
+    });
+    let old = serde_json::to_string(&theirs).unwrap();
+    std::fs::write(dir.path().join(agents::ANTIGRAVITY_MCP), &old).unwrap();
+    let (code, out, err) = install(&args(dir.path(), &[Client::Antigravity]), "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let now = read_json(dir.path().join(agents::ANTIGRAVITY_MCP));
+    assert_eq!(now["mcpServers"]["remote"], theirs["mcpServers"]["remote"]);
+    assert_eq!(now["mcpServers"]["local"], theirs["mcpServers"]["local"]);
+    assert_eq!(now["other"], json!({"keep": true}));
+    assert_eq!(now["mcpServers"]["zarpa"], json!({"command": "npx", "args": ["-y", "@zarpa/cli", "mcp"]}));
+    // The old file is backed up, in the folder git ignores.
+    assert_eq!(std::fs::read_to_string(dir.path().join(".zarpa/backups/.agents/mcp_config.json")).unwrap(), old);
+    // Only the person's own header is there: zarpa adds no token of its own.
+    let text = std::fs::read_to_string(dir.path().join(agents::ANTIGRAVITY_MCP)).unwrap();
+    assert_eq!(text.matches("Bearer").count(), 1, "{text}");
+    assert!(!text.contains("zat_") && !text.contains("zk_"), "{text}");
+
+    let first = tree(dir.path());
+    let (code, out, _) = install(&args(dir.path(), &[Client::Antigravity]), "");
+    assert_eq!(code, exit::OK);
+    assert!(out.contains("nothing to change"), "{out}");
+    assert_eq!(tree(dir.path()), first, "a second run changes nothing");
+
+    // A zarpa server the person set up differently is kept and reported.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".agents")).unwrap();
+    let mine = r#"{"mcpServers": {"zarpa": {"serverUrl": "https://api.zarpa.run/mcp"}}}"#;
+    std::fs::write(dir.path().join(agents::ANTIGRAVITY_MCP), mine).unwrap();
+    let (code, out, _) = install(&args(dir.path(), &[Client::Antigravity]), "");
+    assert_eq!(code, exit::OK);
+    assert_eq!(std::fs::read_to_string(dir.path().join(agents::ANTIGRAVITY_MCP)).unwrap(), mine);
+    assert!(out.contains("already has a \"zarpa\" server") && out.contains("https://api.zarpa.run/mcp"), "{out}");
+}
+
+#[test]
+fn antigravity_is_a_default_only_with_its_own_files() {
+    // `.agents/` alone is Codex's and Cursor's folder too: not a signal.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".agents/skills")).unwrap();
+    assert!(!Client::defaults(dir.path()).contains(&Client::Antigravity));
+    // Its workspace MCP config is.
+    std::fs::write(dir.path().join(agents::ANTIGRAVITY_MCP), "{}").unwrap();
+    assert!(Client::defaults(dir.path()).contains(&Client::Antigravity));
+    // So is its legacy `.agent/` folder.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".agent")).unwrap();
+    assert!(Client::defaults(dir.path()).contains(&Client::Antigravity));
+    assert_eq!(Client::Antigravity.as_str(), "antigravity");
+    assert!(Client::ALL.contains(&Client::Antigravity));
 }
 
 #[test]
