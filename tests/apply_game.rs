@@ -53,14 +53,15 @@ fn engine_copies(server: &MockServer) -> [Mock<'_>; 3] {
         answer(
             server,
             "/v1/zarpa/leaderboards/elo",
-            json!({"$id": "elo", "name": "Rating", "sort": "desc",
-            "operator": "best", "reset": "weekly", "$permissions": ["read(\"users\")"]}),
+            json!({"$id": "elo", "name": "Rating", "sort": "desc", "operator": "best", "reset": "weekly",
+            "season": 2914, "seasonStartedAt": "2026-12-07T00:00:00.000+00:00", "$permissions": ["read(\"users\")"],
+            "$createdAt": "2026-12-13T00:00:00.000+00:00", "$updatedAt": "2026-12-13T00:00:00.000+00:00"}),
         ),
         answer(
             server,
             "/v1/zarpa/matchmaking/queues/duel",
-            json!({"$id": "duel", "roomPrefix": "match-",
-            "minPlayers": 2, "maxPlayers": 2, "teams": null, "regions": ["us", "eu"], "skillWindow": 100.0,
+            json!({"$id": "duel", "$createdAt": "2026-12-13T00:00:00.000+00:00",
+            "$updatedAt": "2026-12-13T00:00:00.000+00:00", "roomPrefix": "match-", "minPlayers": 2, "maxPlayers": 2, "teams": null, "regions": ["us", "eu"], "skillWindow": 100.0,
             "$permissions": ["read(\"users\")"]}),
         ),
     ]

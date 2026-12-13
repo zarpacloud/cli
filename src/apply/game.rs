@@ -149,13 +149,13 @@ pub fn queue_body(q: &QueueDecl) -> Value {
     let mut b = Map::new();
     b.insert("queueId".into(), json!(q.id));
     b.insert("roomPrefix".into(), json!(q.room_prefix));
-    b.insert("minPlayers".into(), json!(q.min_players));
-    b.insert("maxPlayers".into(), json!(q.max_players));
     let mut put = |k: &str, v: Option<Value>| {
         if let Some(v) = v {
             b.insert(k.into(), v);
         }
     };
+    put("minPlayers", q.min_players.map(|n| json!(n)));
+    put("maxPlayers", q.max_players.map(|n| json!(n)));
     put("teams", q.teams.map(|n| json!(n)));
     put("maxParty", q.max_party.map(|n| json!(n)));
     put("skillWindow", q.skill_window.map(|n| json!(n)));

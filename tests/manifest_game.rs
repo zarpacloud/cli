@@ -216,12 +216,12 @@ fn queues_are_checked() {
     assert_issue(&v, "/matchmaking/0/permissions/0", "only read(\"role\")");
     let mut v = game();
     v["matchmaking"][0]["teams"] = json!(4);
-    assert_issue(&v, "/matchmaking/0/teams", "must not exceed maxPlayers");
+    assert_issue(&v, "/matchmaking/0/teams", "divide maxPlayers");
     let mut v = game();
     let q = v["matchmaking"][0].clone();
     v["matchmaking"].as_array_mut().unwrap().push(q);
     assert_issue(&v, "/matchmaking/1/id", "duplicate");
-    for (k, val) in [("roomPrefix", json!("x".repeat(25))), ("regions", json!(["EU"])), ("queueId", json!("d"))] {
+    for (k, val) in [("roomPrefix", json!("x".repeat(21))), ("regions", json!(["e u"])), ("queueId", json!("d"))] {
         let mut v = game();
         v["matchmaking"][0][k] = val;
         assert!(!issues(&v).is_empty(), "{k} should be refused");

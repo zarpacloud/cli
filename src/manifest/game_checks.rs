@@ -169,14 +169,18 @@ fn check_queues(m: &Manifest, out: &mut Vec<Issue>) {
         if !ids.insert(q.id.as_str()) {
             out.push(Issue::new(format!("{at}/id"), format!("duplicate matchmaking queue \"{}\"", q.id)));
         }
-        if q.min_players > q.max_players {
-            out.push(Issue::new(format!("{at}/minPlayers"), "minPlayers must not exceed maxPlayers"));
+        // The engine's queue rules (`QueueConfig::parse`), with its defaults.
+        if q.min_players() > q.max_players() {
+            out.push(Issue::new(format!("{at}/minPlayers"), "minPlayers must not exceed maxPlayers (default 2)"));
         }
-        if q.teams.is_some_and(|t| t > q.max_players) {
-            out.push(Issue::new(format!("{at}/teams"), "teams must not exceed maxPlayers"));
+        if q.teams.is_some_and(|t| t == 1 || (t > 1 && q.max_players() % t != 0)) {
+            out.push(Issue::new(format!("{at}/teams"), "teams must be 0, or at least 2 and divide maxPlayers"));
         }
-        if q.max_party.is_some_and(|p| p > q.max_players) {
-            out.push(Issue::new(format!("{at}/maxParty"), "maxParty must not exceed maxPlayers"));
+        if q.max_party.is_some_and(|p| p > q.party_cap()) {
+            out.push(Issue::new(
+                format!("{at}/maxParty"),
+                "maxParty must fit in one team (maxPlayers / teams, or maxPlayers without teams)",
+            ));
         }
         let covered = m.rooms.iter().any(|r| r.id.strip_suffix('*').is_some_and(|p| q.room_prefix.starts_with(p)));
         if !covered {

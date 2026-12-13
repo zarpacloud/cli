@@ -579,23 +579,23 @@
     "matchQueue": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "roomPrefix", "minPlayers", "maxPlayers", "permissions"],
+      "required": ["id", "roomPrefix", "permissions"],
       "properties": {
         "id": { "description": "The queue id.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$" },
         "roomPrefix": {
           "description": "Matched rooms are <roomPrefix><12 hex>; a rooms[] pattern such as match-* must cover them.",
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$"
+          "pattern": "^[A-Za-z0-9._-]{1,20}$"
         },
-        "minPlayers": { "type": "integer", "minimum": 1, "maximum": 1000 },
-        "maxPlayers": { "type": "integer", "minimum": 1, "maximum": 1000 },
-        "teams": { "description": "Teams per match, balanced by size and skill.", "type": "integer", "minimum": 2, "maximum": 100 },
-        "maxParty": { "description": "Largest party that queues together.", "type": "integer", "minimum": 1, "maximum": 100 },
-        "skillWindow": { "description": "Skill difference allowed at first.", "type": "number", "minimum": 0 },
-        "skillWidenPerSecond": { "description": "Growth of the skill window per second of waiting.", "type": "number", "minimum": 0 },
+        "minPlayers": { "description": "Default maxPlayers; at most maxPlayers.", "type": "integer", "minimum": 1, "maximum": 100 },
+        "maxPlayers": { "description": "Default 2.", "type": "integer", "minimum": 1, "maximum": 100 },
+        "teams": { "description": "Teams per match (0: none), at least 2 and dividing maxPlayers; balanced by size and skill.", "type": "integer", "minimum": 0, "maximum": 100 },
+        "maxParty": { "description": "Largest party that queues together; it must fit in one team.", "type": "integer", "minimum": 1, "maximum": 100 },
+        "skillWindow": { "description": "Skill difference allowed at first.", "type": "number", "minimum": 0, "maximum": 1000000000 },
+        "skillWidenPerSecond": { "description": "Growth of the skill window per second of waiting.", "type": "number", "minimum": 0, "maximum": 1000000000 },
         "maxWaitSeconds": { "description": "After this wait a match starts from minPlayers.", "type": "integer", "minimum": 0, "maximum": 3600 },
-        "timeoutSeconds": { "description": "After this wait the player leaves the queue.", "type": "integer", "minimum": 1, "maximum": 3600 },
-        "regions": { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" } },
+        "timeoutSeconds": { "description": "After this wait the player leaves the queue.", "type": "integer", "minimum": 5, "maximum": 3600 },
+        "regions": { "type": "array", "uniqueItems": true, "maxItems": 16, "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,32}$" } },
         "skillLeaderboard": { "description": "A leaderboards[] id whose current-season score is the skill; clients never send it.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$" },
         "permissions": {
           "description": "Only read(\"role\"): who may join the queue.",

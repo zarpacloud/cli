@@ -165,8 +165,13 @@ pub struct QueueDecl {
     pub id: String,
     /// Matched rooms are `<roomPrefix><12 hex>`; a `rooms[]` pattern covers them.
     pub room_prefix: String,
-    pub min_players: u32,
-    pub max_players: u32,
+    /// Default: `maxPlayers`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_players: Option<u32>,
+    /// Default [`DEFAULT_MAX_PLAYERS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_players: Option<u32>,
+    /// `0` (none) or at least 2, dividing `maxPlayers`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teams: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +191,29 @@ pub struct QueueDecl {
     pub skill_leaderboard: Option<String>,
     /// Only `read("<role>")`: who may join the queue.
     pub permissions: Vec<String>,
+}
+
+/// The engine's `maxPlayers` when a queue leaves it out.
+pub const DEFAULT_MAX_PLAYERS: u32 = 2;
+
+impl QueueDecl {
+    /// `maxPlayers` as the engine applies it.
+    pub fn max_players(&self) -> u32 {
+        self.max_players.unwrap_or(DEFAULT_MAX_PLAYERS)
+    }
+
+    /// `minPlayers` as the engine applies it.
+    pub fn min_players(&self) -> u32 {
+        self.min_players.unwrap_or_else(|| self.max_players())
+    }
+
+    /// The largest party: one team's seats, or the whole match without teams.
+    pub fn party_cap(&self) -> u32 {
+        match self.teams {
+            Some(t) if t > 1 => self.max_players() / t,
+            _ => self.max_players(),
+        }
+    }
 }
 
 /// How scores rank.
