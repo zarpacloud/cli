@@ -1,11 +1,11 @@
 # Auth
 
-Users sign in with the `Account` API. Served: email and password, anonymous sessions, JWTs, email verification, password recovery, preferences, passwordless sign-in (email OTP `createEmailToken`, magic URL `createMagicURLToken`, phone OTP `createPhoneToken` through the project's own SMS provider, then `createSession`), phone and its verification, MFA (TOTP authenticator, email challenge, recovery codes; a session that owes a second factor gets `401 user_more_factors_required` until `createMfaChallenge` + `updateMfaChallenge`), and OAuth2 with Google, GitHub, Microsoft, Apple, Facebook, LinkedIn, X, Discord, GitLab, Slack, Twitch, Spotify, Bitbucket, Notion, Zoom, Dropbox, Yahoo, Amazon, Auth0, Okta, authentik and any OpenID Connect provider (`oidc`). Not served (`501 general_not_implemented`): phone MFA, passkeys, account deletion.
+Users sign in with the Appwrite `Account` API. Served: email and password, anonymous sessions, JWTs, email verification, password recovery, preferences, OAuth2 (Google, GitHub, Microsoft). Not served (`501 general_not_implemented`): magic URL, email or phone OTP, MFA, passkeys, phone sign-in. Account deletion and data export are served with a grace period: see [privacy](privacy.md).
 
 ## Browser sign-in
 
 ```ts
-import { Account, Client, ID } from '@zarpa/sdk';
+import { Account, Client, ID } from 'appwrite';
 const client = new Client().setEndpoint(endpoint).setProject(projectId);
 const account = new Account(client);
 await account.create({ userId: ID.unique(), email, password, name });
@@ -29,9 +29,9 @@ import { userFromJwt } from '@zarpa/sdk/server';
 const user = await userFromJwt(publicConfig, bearer); // null when invalid or expired
 ```
 
-Without the helper: a `Client` from `@zarpa/sdk/server` with `.setJWT(jwt)` (no key) and `account.get()`. Never trust a user id sent in a body; derive it from the JWT. Admin checks: `user.labels.includes('admin')` (labels are set only with a server key).
+Without `@zarpa/sdk`: a `node-appwrite` client with `.setJWT(jwt)` (no key) and `account.get()`. Never trust a user id sent in a body; derive it from the JWT. Admin checks: `user.labels.includes('admin')` (labels are set only with a server key).
 
-For server-side rendering as the user, use the session secret (`a_session_<project>` cookie value) with a keyless client: `createSessionClient(publicConfig, { session })` in `@zarpa/sdk/server` (or `client.setSession`).
+For server-side rendering as the user, use the session secret (`a_session_<project>` cookie value) with a keyless client: `createSessionClient(publicConfig, { session })` in `@zarpa/sdk/server`, or `node-appwrite` `setSession`.
 
 ## OAuth2 (Google, GitHub, Microsoft)
 
@@ -47,4 +47,4 @@ A provider sign-in whose verified email matches an existing user signs in to tha
 
 ## Server-side user management
 
-`Users` from `@zarpa/sdk/server` (or `users` of `createServerClient`) with a key: `users.read` (every user's data, including password hashes), `users.write` (create, block, change password, labels). An app that only re-checks accounts needs just `users.status.read`. Changing a user's password, email, phone or status with an agent token waits for approval.
+`node-appwrite` `Users` with a key: `users.read` (every user's data, including password hashes), `users.write` (create, block, change password, labels). An app that only re-checks accounts needs just `users.status.read`. Changing a user's password, email, phone or status with an agent token waits for approval.

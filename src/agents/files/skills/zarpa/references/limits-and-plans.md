@@ -11,6 +11,7 @@ Plans set limits per organization or project. Read the current values in the con
 - Wildcard domains per project (`wildcard_domains`): Free 0, Pro 1, Team 5; new names under each wildcard per day (`wildcard_hosts_day`): Pro 1 000, Team 2 000 registered by API, half that for names first seen in traffic, then `429` for new names ([tenants](saas-domains.md#tenants-under-a-wildcard)). Internal and dedicated plans: no cap.
 - Realtime: open connections per project, messages per month; rooms: members per room, message size, frames per second, state size.
 - Mail: recipients per hour.
+- SMS and WhatsApp: recipients per day per channel (`sms_recipients_day`, `whatsapp_recipients_day`): Free 0, Pro 1 000, Team 10 000; internal and dedicated plans have no cap. Each project also sets its own daily cap under the plan's ([SMS and WhatsApp](text-messages.md)).
 - Video: on or off, number of videos, source size and duration, highest resolution, encode minutes per month.
 - Snapshots: Free 1 day, Pro 7, Team 14, Dedicated 30; restores are from snapshots.
 
@@ -34,7 +35,7 @@ Monthly limits are the organization's, shared by its projects, and renew on the 
 | database storage | writes (read-only) | reads and deletes |
 | spending limit | each raised resource goes back to the plan's quota | what is under it |
 
-`npx @zarpa/cli usage` shows the month's use and the renewal date; at 80 % the console, the CLI and the MCP warn. See [traffic](traffic.md).
+`npx zarpa usage` shows the month's use and the renewal date; at 80 % the console, the CLI and the MCP warn. See [traffic](traffic.md).
 
 Errors at a limit carry a `fix` of kind `upgrade_plan` or `retry_after` ([errors](errors.md)).
 

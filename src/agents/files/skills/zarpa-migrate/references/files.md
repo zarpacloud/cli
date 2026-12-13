@@ -1,10 +1,10 @@
 # Files
 
-The `Storage` API: buckets, chunked uploads, downloads, views, image previews and file tokens.
+The Appwrite `Storage` API: buckets, chunked uploads, downloads, views, image previews and file tokens.
 
 ## Buckets
 
-Declare them in [zarpa.json](zarpa-json.md) (`buckets[]`) and run `npx @zarpa/cli deploy --schema`.
+Declare them in [zarpa.json](zarpa-json.md) (`buckets[]`) and run `npx zarpa deploy --schema`.
 
 - `fileSecurity: true` lets each file carry its own `$permissions`; otherwise only bucket permissions apply.
 - `maximumFileSize` in bytes (at most 5 GB) and `allowedFileExtensions` are enforced on upload.
@@ -14,7 +14,7 @@ Declare them in [zarpa.json](zarpa-json.md) (`buckets[]`) and run `npx @zarpa/cl
 ## Upload and read
 
 ```ts
-import { ID, Permission, Role, Storage } from '@zarpa/sdk';
+import { ID, Permission, Role, Storage } from 'appwrite';
 const storage = new Storage(client);
 const file = await storage.createFile({
   bucketId: 'avatars', fileId: ID.unique(), file: input.files[0],
@@ -33,7 +33,7 @@ Two bearer links; whoever holds one reads that file.
 
 | | File token | Signed URL |
 | --- | --- | --- |
-| Create | `tokens.createFileToken` with a server key (`tokens.write`) | `files.signedUrl` in `@zarpa/sdk/server` (key with `tokens.write`) |
+| Create | `node-appwrite` `Tokens.createFileToken` (key with `tokens.write`) | `files.signedUrl` in `@zarpa/sdk/server` (key with `tokens.write`) |
 | Stored | yes: list, change expiry, delete | no |
 | Expiry | optional, any future date | 60 s to 7 days |
 | Revoke | delete the token | `files.revokeSignedUrls` kills every signed link of the file |

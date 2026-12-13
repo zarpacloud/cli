@@ -1,10 +1,10 @@
 # Database
 
-The `Databases` API (and its `TablesDB` spelling: tables, columns, rows) on Postgres. Each project has its own database; every request runs under the caller's permissions ([permissions](permissions.md)).
+The Appwrite `Databases` API (and its `TablesDB` spelling: tables, columns, rows) on Postgres. Each project has its own database; every request runs under the caller's permissions ([permissions](permissions.md)).
 
 ## Schema
 
-Declare it in [zarpa.json](zarpa-json.md) and run `npx @zarpa/cli deploy --schema`. Schema routes need a key (users and guests never change schema).
+Declare it in [zarpa.json](zarpa-json.md) and run `npx zarpa deploy --schema`. Schema routes need a key (users and guests never change schema).
 
 - Attribute types: `string` (`size`), `integer`, `float` (`min`/`max`), `boolean`, `datetime`, `email`, `url`, `ip`, `enum` (`elements`), each optionally `array`. Not served: relationship and spatial attributes, attribute updates (`PATCH`).
 - Index types: `key`, `unique`, `fulltext`. Index the attributes you filter and sort on.
@@ -13,7 +13,7 @@ Declare it in [zarpa.json](zarpa-json.md) and run `npx @zarpa/cli deploy --schem
 ## Documents
 
 ```ts
-import { Databases, ID, Permission, Query, Role } from '@zarpa/sdk';
+import { Databases, ID, Permission, Query, Role } from 'appwrite';
 const db = new Databases(client);
 const doc = await db.createDocument({
   databaseId: 'main', collectionId: 'notes', documentId: ID.unique(),
@@ -45,7 +45,7 @@ Use `incrementDocumentAttribute` / `decrementDocumentAttribute` (atomic) instead
 ## Schema changes
 
 `deploy --schema` only adds: new collections, attributes, indexes, buckets. It never deletes or changes a type, size or `required`. To change a type: add a new attribute, backfill it with a script or function, switch the code, then remove the old one.
-`npx @zarpa/cli schema diff` lists what `zarpa.json` adds, changes and lacks (exit 1 when they differ); `npx @zarpa/cli schema prune` removes what it lacks, with its data (with an agent token each removal waits for approval). See [deploy](deploy.md#schema-changes).
+`npx zarpa schema diff` lists what `zarpa.json` adds, changes and lacks (exit 1 when they differ); `npx zarpa schema prune` removes what it lacks, with its data (with an agent token each removal waits for approval). See [deploy](deploy.md#schema-changes).
 
 ## Realtime
 

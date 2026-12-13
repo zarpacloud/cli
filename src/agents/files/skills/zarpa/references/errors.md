@@ -1,6 +1,6 @@
 # Errors and fixes
 
-Engine errors have the body `{message, code, type, version}` and may add `fix`: `{id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter?}`. Failed deployments carry `errorClass` and `fix`; CLI errors print a `Fix:` line and, with `--json`, `{"error": {"type", "message", "fix"}}`. `kind` says what to do: `run` (a command), `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after`, `relogin`.
+Engine errors keep Appwrite's body `{message, code, type, version}` and may add `fix`: `{id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter?}`. Failed deployments carry `errorClass` and `fix`; CLI errors print a `Fix:` line and, with `--json`, `{"error": {"type", "message", "fix"}}`. `kind` says what to do: `run` (a command), `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after`, `relogin`.
 
 ## Common error types
 
@@ -16,7 +16,7 @@ Engine errors have the body `{message, code, type, version}` and may add `fix`: 
 | `general_rate_limit_exceeded` | 429 | too many requests; honour `Retry-After` |
 | `general_service_disabled` | 403 | the feature is off for this plan or server |
 | `general_resource_blocked` | 403 | the project is suspended |
-| `general_not_implemented` | 501 | a route Zarpa does not serve ([compat](compat.md)) |
+| `general_not_implemented` | 501 | an Appwrite route Zarpa does not serve ([compat](compat.md)) |
 | `deployment_blocked_secret` | 400 | a live key or agent token inside a site's public files |
 
 ## next_standalone
@@ -77,11 +77,11 @@ Kind `upgrade_plan`. The plan has no functions, so no functions and no apps with
 
 ## variables_missing
 
-Kind `set_variable`. Required variables (named in `names`) have no value. The person sets each with `npx @zarpa/cli env set NAME`; then deploy again.
+Kind `set_variable`. Required variables (named in `names`) have no value. The person sets each with `npx zarpa env set NAME`; then deploy again.
 
 ## runtime_unsupported
 
-Kind `edit_file`. The runtime is not served. Use `node-22` or `bun-1.3` for functions; sites run Node.
+Kind `edit_file`. The runtime is not served. Use `node-22`, `bun-1.4` or `bun-1.4-browser` (`bun-1.3` still runs); sites run Node or Bun.
 
 ## platform_pending_approval
 
@@ -109,11 +109,11 @@ Kind `wait_approval`. An owner or admin must approve the operation (`approvalId`
 
 ## token_expired
 
-Kind `relogin`. The login expired or was revoked: run `npx @zarpa/cli login`.
+Kind `relogin`. The login expired or was revoked: run `npx zarpa login`.
 
 ## device_code_expired
 
-Kind `relogin`. The sign-in code expired before approval: run `npx @zarpa/cli login` again.
+Kind `relogin`. The sign-in code expired before approval: run `npx zarpa login` again.
 
 ## device_access_denied
 
@@ -121,7 +121,7 @@ Kind `relogin`. The sign-in was denied in the browser. Start again only if the p
 
 ## project_not_linked
 
-Kind `run`. The folder is not linked to a project: run `npx @zarpa/cli link`.
+Kind `run`. The folder is not linked to a project: run `npx zarpa link`.
 
 ## project_out_of_reach
 
@@ -149,7 +149,7 @@ Kind `run`. The project has several sites: name the one the domain is for with `
 
 ## site_missing
 
-Kind `run`. The project has no site yet: deploy one with `npx @zarpa/cli deploy --site`, then connect the domain.
+Kind `run`. The project has no site yet: deploy one with `npx zarpa deploy --site`, then connect the domain.
 
 ## domain_check_name
 
@@ -157,11 +157,11 @@ Kind `run`. Use a domain you own (`app.example.com`): not an IP address, a wildc
 
 ## domain_list
 
-Kind `run`. The domain is not connected to this project, or is already connected (here, or to a project that verified it first): see `npx @zarpa/cli domains list`.
+Kind `run`. The domain is not connected to this project, or is already connected (here, or to a project that verified it first): see `npx zarpa domains list`.
 
 ## schema_destructive_change
 
-Kind `run`. The change removes data or changes a type. Review it with `npx @zarpa/cli schema diff`, then `npx @zarpa/cli schema prune` (which asks for approval); for a type change add a new attribute and backfill.
+Kind `run`. The change removes data or changes a type. Review it with `npx zarpa schema diff`, then `npx zarpa schema prune` (which asks for approval); for a type change add a new attribute and backfill.
 
 ## rate_limited
 
@@ -170,6 +170,10 @@ Kind `retry_after`. Too many requests: wait `retryAfter` seconds, then retry.
 ## limit_exceeded
 
 Kind `upgrade_plan`. The project reached a plan limit. Upgrade or free some room.
+
+## always_on_needs_paid_plan
+
+Kind `upgrade_plan`. Always-on apps are a paid add-on of Pro, Scale and Team, not available on Free or during the free trial. The owner picks a plan in Billing; then ask again ([quickstart](quickstart.md#choosing-how-a-site-runs)).
 
 ## traffic_limit_reached
 
@@ -205,7 +209,7 @@ Kind `console`. The emergency traffic brake is on for this project: lift it in t
 
 ## code_needs_paid_plan
 
-Kind `upgrade_plan`. Functions, apps with a server and sites built on Zarpa's servers need a paid plan. That includes a static site with install or build commands, the usual case of a repository linked from GitHub. Start the free trial or upgrade in Billing. On the free plan, build the site on your computer and `npx @zarpa/cli deploy` the output, or link the repository with the built folder as its root and no commands.
+Kind `upgrade_plan`. Functions, apps with a server and sites built on Zarpa's servers need a paid plan. That includes a static site with install or build commands, the usual case of a repository linked from GitHub. Start the free trial or upgrade in Billing. On the free plan, build the site on your computer and `npx zarpa deploy` the output, or link the repository with the built folder as its root and no commands.
 
 ## builds_limit_reached
 
@@ -253,8 +257,52 @@ Kind `edit_file`. The repository archive is over 60 MB, holds too much once unpa
 
 ## github_scopes_changed
 
-Kind `console`. The function now asks for scopes it did not have when its repository was linked, so pushes build but do not go live. A person who holds every scope of the function links the repository again (the function's Git tab, or `npx @zarpa/cli github connect --function <id>`); the next push publishes.
+Kind `console`. The function now asks for scopes it did not have when its repository was linked, so pushes build but do not go live. A person who holds every scope of the function links the repository again (the function's Git tab, or `npx zarpa github connect --function <id>`); the next push publishes.
 
 ## github_root_missing
 
-Kind `edit_file`. The root folder does not exist in this commit. Fix it in the site's Git tab or with `npx @zarpa/cli github connect --root <folder>`.
+Kind `edit_file`. The root folder does not exist in this commit. Fix it in the site's Git tab or with `npx zarpa github connect --root <folder>`.
+
+## domain_not_verified
+
+Kind `console`. Publish the wildcard domain's DNS records and verify it, then register its host names.
+
+## message_body_gone
+
+Kind `console`. This message's content is no longer kept, so it cannot be resent. Send it as a new message, or keep messages longer in the project's messaging settings.
+
+## text_daily_cap_reached
+
+Kind `console`. The project reached today's limit for this channel, which protects your provider balance. Sending resumes tomorrow (UTC), or raise the daily limit in the messaging settings.
+
+## whatsapp_window_closed
+
+Kind `edit_file`. This number has not written to you in the last 24 hours, so WhatsApp only accepts an approved template: send a template message instead.
+
+## text_not_in_plan
+
+Kind `upgrade_plan`. SMS and WhatsApp need a paid plan: start the free trial or upgrade in Billing.
+
+## reauth_required
+
+Kind `relogin`. To protect the account, sign in again (or send the password) and repeat the request within a few minutes.
+
+## account_deletion_pending
+
+Kind `console`. This account is scheduled for deletion. Restore it before the date shown to keep using it.
+
+## org_deletion_scheduled
+
+Kind `console`. This organization is scheduled for deletion and its projects are paused. An owner can restore it in the console before the date shown.
+
+## sole_owner_transfer_first
+
+Kind `console`. You are the only owner of an organization that has other members: make another member an owner before deleting your account.
+
+## message_retry_open
+
+Kind `console`. This message is already being sent again. Wait until that send finishes (its state shows in Messages), then resend it if you still need to.
+
+## text_paused
+
+Kind `console`. Sending on this channel paused itself because many messages failed or recipients opted out, which protects your provider account. An owner or a billing member checks why and lifts the pause in the console.
