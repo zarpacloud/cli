@@ -383,6 +383,10 @@ fn bun_apps_plan_bun_runtime_and_bun_starts() {
     assert!(d.warnings.iter().any(|w| w.id == "browser_runtime" && w.message.contains("PUPPETEER_EXECUTABLE_PATH")));
     // Node apps stay on node-22.
     assert_eq!(plan("express-port-literal").build_runtime, "node-22");
+    // A Node app with an npm lockfile that tests on Bun (@types/bun in
+    // devDependencies) stays a Node app installed with npm ci.
+    let p = plan("node-npm-bun-types");
+    assert_eq!((p.install.as_str(), p.build_runtime.as_str()), ("npm ci", "node-22"));
     assert_eq!(plan("sveltekit-node-env").start.as_deref(), Some("node build/index.js"));
 }
 

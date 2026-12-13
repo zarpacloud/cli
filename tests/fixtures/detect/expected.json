@@ -547,6 +547,27 @@
     ],
     "warnings": []
   },
+  "node-npm-bun-types": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "",
+      "buildRuntime": "node-22",
+      "framework": "node",
+      "install": "npm ci",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "npm start",
+      "staticDirs": []
+    },
+    "reason": "package.json starts a Node server (express) with npm start",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
   "node-plain-index": {
     "fixes": [
       {

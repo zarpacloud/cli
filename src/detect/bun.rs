@@ -1,7 +1,9 @@
 //! Bun apps and the build runtime. An app is a Bun app when it installs
 //! with bun (`bun.lock`/`bun.lockb` or `packageManager: bun@…`), has a
-//! `bunfig.toml`, depends on `elysia`, `@types/bun` or `bun-types`, starts
-//! with `bun …`, or its code calls the `Bun.` APIs. A Bun app builds and runs
+//! `bunfig.toml`, depends on `elysia`, starts with `bun …`, or its code
+//! calls the `Bun.` APIs. The Bun type packages (`@types/bun`, `bun-types`)
+//! count only when no other package manager's lockfile says how the app
+//! installs: a Node app that runs its tests on Bun keeps `npm ci`. A Bun app builds and runs
 //! on `bun-1.4` (`bun-1.4-browser` when it drives a browser); any other app
 //! on `node-22`.
 use super::Ctx;
@@ -16,7 +18,9 @@ pub const BUN: &str = "bun-1.4";
 pub const BUN_BROWSER: &str = "bun-1.4-browser";
 
 /// Dependencies only a Bun app has.
-const BUN_DEPS: [&str; 3] = ["elysia", "@types/bun", "bun-types"];
+const BUN_DEPS: [&str; 1] = ["elysia"];
+/// Bun's type packages: a hint only (a Node app may test on Bun).
+const BUN_TYPES: [&str; 2] = ["@types/bun", "bun-types"];
 /// Dependencies that drive a browser.
 const BROWSER_DEPS: [&str; 4] = ["playwright", "playwright-core", "playwright-chromium", "puppeteer"];
 
@@ -34,6 +38,11 @@ pub fn signal(ctx: &Ctx) -> Option<String> {
         return Some("bunfig.toml".into());
     }
     if let Some(d) = BUN_DEPS.iter().find(|d| p.has(d)) {
+        return Some(format!("it depends on {d}"));
+    }
+    use super::pm::PackageManager as Pm;
+    let other_lock = matches!(ctx.pm, Pm::NpmCi | Pm::Pnpm | Pm::Yarn1 | Pm::YarnBerry);
+    if !other_lock && let Some(d) = BUN_TYPES.iter().find(|d| p.has(d)) {
         return Some(format!("it depends on {d}"));
     }
     if p.script("start").is_some_and(|s| s.trim_start().starts_with("bun ")) {
