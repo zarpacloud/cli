@@ -347,6 +347,42 @@ fn detects_clients_from_path_and_home() {
 }
 
 #[test]
+fn detects_antigravity_from_its_cli_or_its_home_folder() {
+    // Its `agy` CLI on PATH.
+    let b = Box_::new();
+    b.fake("agy", "", "");
+    let found = setup::detect_clients(&b.args().user, &b.project);
+    assert!(found.iter().any(|(c, w)| *c == Client::Antigravity && w == "agy on PATH"), "{found:?}");
+    // The IDE's state folder in the home directory.
+    let b = Box_::new();
+    std::fs::create_dir_all(b.home.join(".gemini/antigravity")).unwrap();
+    let found = setup::detect_clients(&b.args().user, &b.project);
+    assert!(found.iter().any(|(c, w)| *c == Client::Antigravity && w == "~/.gemini/antigravity"), "{found:?}");
+    // Nothing of it: not found.
+    let b = Box_::new();
+    let found = setup::detect_clients(&b.args().user, &b.project);
+    assert!(!found.iter().any(|(c, _)| *c == Client::Antigravity), "{found:?}");
+}
+
+#[test]
+fn setup_for_antigravity_writes_the_workspace_config_and_runs_nothing() {
+    let b = Box_::new();
+    b.save_login(ENDPOINT);
+    b.fake("agy", "", "");
+    let a = SetupArgs { clients: vec![Client::Antigravity], ..b.args() };
+    let (code, out, err) = b.run(&a, "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let cfg: Value = serde_json::from_slice(&std::fs::read(b.project.join(agents::ANTIGRAVITY_MCP)).unwrap()).unwrap();
+    assert_eq!(cfg, json!({"mcpServers": {"zarpa": {"command": "npx", "args": ["-y", "@zarpa/cli", "mcp"]}}}));
+    assert!(b.project.join(".agents/skills/zarpa/SKILL.md").is_file());
+    assert!(out.contains("Antigravity"), "{out}");
+    // Antigravity has no `mcp add` command: its CLI is never run, and
+    // nothing is written in the home folder.
+    assert!(b.calls().is_empty(), "{:?}", b.calls());
+    assert!(!b.home.join(".gemini").exists());
+}
+
+#[test]
 fn yes_does_not_link_unless_asked() {
     let b = Box_::new();
     b.save_login(ENDPOINT);

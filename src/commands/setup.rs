@@ -133,6 +133,7 @@ fn name(c: Client) -> &'static str {
         Client::Vscode => "VS Code",
         Client::Zed => "Zed",
         Client::Gemini => "Gemini CLI",
+        Client::Antigravity => "Antigravity",
     }
 }
 
@@ -200,6 +201,12 @@ pub fn detect_clients(user: &UserDirs, project: &Path) -> Vec<(Client, String)> 
                 .or_else(|| folder(".config/zed"))
                 .or_else(|| folder(".zed")),
             Client::Gemini => program("gemini").or_else(|| folder(".gemini")),
+            // `agy` is its CLI, `antigravity` the IDE's launcher; the IDE and
+            // the CLI keep their state below `~/.gemini/`.
+            Client::Antigravity => program("agy")
+                .or_else(|| program("antigravity"))
+                .or_else(|| folder(".gemini/antigravity"))
+                .or_else(|| folder(".gemini/antigravity-cli")),
         };
         if let Some(w) = why {
             found.push((c, w));

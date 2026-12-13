@@ -1,6 +1,8 @@
 //! What `zarpa agents install` writes into a project folder so coding
 //! agents know Zarpa: the Zarpa skills, the AGENTS.md (or GEMINI.md) block,
-//! the Cursor rule and the MCP entry of each client's project config.
+//! the Cursor rule and the MCP entry of each client's project config
+//! (Google Antigravity reads the same `.agents/skills`, the AGENTS.md block
+//! and its workspace `.agents/mcp_config.json`).
 //!
 //! The skill files are embedded from the knowledge repository's build
 //! (`files/`, copied by its `vendor-into.mjs cli`), with a `PIN` of their
@@ -50,6 +52,9 @@ pub const END: &str = "<!-- zarpa:end -->";
 pub const BACKUP_DIR: &str = ".zarpa/backups";
 /// Sums of the skill files this CLI wrote, per skills folder.
 pub const SKILLS_PIN: &str = ".zarpa-pin";
+/// Antigravity's workspace MCP config (`mcpServers`, read by its IDE, App
+/// and CLI next to the global `~/.gemini/config/mcp_config.json`).
+pub const ANTIGRAVITY_MCP: &str = ".agents/mcp_config.json";
 /// The MCP server every client runs: the CLI's local bridge, no token.
 pub const MCP_COMMAND: &str = "npx";
 pub const MCP_ARGS: [&str; 3] = ["-y", "@zarpa/cli", "mcp"];
@@ -72,11 +77,20 @@ pub enum Client {
     Vscode,
     Zed,
     Gemini,
+    /// Google Antigravity (IDE, App and `agy` CLI).
+    Antigravity,
 }
 
 impl Client {
-    pub const ALL: [Client; 6] =
-        [Client::Claude, Client::Codex, Client::Cursor, Client::Vscode, Client::Zed, Client::Gemini];
+    pub const ALL: [Client; 7] = [
+        Client::Claude,
+        Client::Codex,
+        Client::Cursor,
+        Client::Vscode,
+        Client::Zed,
+        Client::Gemini,
+        Client::Antigravity,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -86,17 +100,24 @@ impl Client {
             Client::Vscode => "vscode",
             Client::Zed => "zed",
             Client::Gemini => "gemini",
+            Client::Antigravity => "antigravity",
         }
     }
 
     /// The clients of a folder when none is named: Claude Code, Codex and
-    /// Cursor always, VS Code, Zed and Gemini CLI when their folder exists.
+    /// Cursor always, VS Code, Zed and Gemini CLI when their folder exists,
+    /// Antigravity when its workspace MCP config (`.agents/mcp_config.json`)
+    /// or its legacy `.agent/` folder exists (`.agents/` alone is shared
+    /// with Codex and Cursor, so it says nothing).
     pub fn defaults(dir: &Path) -> Vec<Client> {
         let mut out = vec![Client::Claude, Client::Codex, Client::Cursor];
         for (c, folder) in [(Client::Vscode, ".vscode"), (Client::Zed, ".zed"), (Client::Gemini, ".gemini")] {
             if dir.join(folder).is_dir() {
                 out.push(c);
             }
+        }
+        if dir.join(ANTIGRAVITY_MCP).is_file() || dir.join(".agent").is_dir() {
+            out.push(Client::Antigravity);
         }
         out
     }
@@ -183,7 +204,8 @@ pub fn with_block(text: &str, block: &str) -> Result<String, String> {
     }
 }
 
-/// The MCP entry of a client config.
+/// The MCP entry of a client config. Antigravity takes the plain
+/// `command`/`args` shape: its config rejects a `type` field.
 fn mcp_entry(client: Client) -> Value {
     match client {
         Client::Vscode => json!({"type": "stdio", "command": MCP_COMMAND, "args": MCP_ARGS}),
@@ -199,6 +221,7 @@ fn mcp_config(client: Client) -> Option<(&'static str, &'static str)> {
         Client::Vscode => Some((".vscode/mcp.json", "servers")),
         Client::Zed => Some((".zed/settings.json", "context_servers")),
         Client::Gemini => Some((".gemini/settings.json", "mcpServers")),
+        Client::Antigravity => Some((ANTIGRAVITY_MCP, "mcpServers")),
         Client::Codex => None,
     }
 }
@@ -264,7 +287,8 @@ pub fn plan(dir: &Path, clients: &[Client]) -> Result<Plan, String> {
     if clients.contains(&Client::Claude) {
         skill_roots.push(".claude/skills");
     }
-    if clients.iter().any(|c| matches!(c, Client::Codex | Client::Cursor)) {
+    // `.agents/skills` is read by Codex, Cursor and Antigravity alike.
+    if clients.iter().any(|c| matches!(c, Client::Codex | Client::Cursor | Client::Antigravity)) {
         skill_roots.push(".agents/skills");
     }
     for root in skill_roots {
@@ -278,7 +302,10 @@ pub fn plan(dir: &Path, clients: &[Client]) -> Result<Plan, String> {
         }
         add(dir, Path::new(root).join(SKILLS_PIN), pin.into_bytes(), Kind::Owned)?;
     }
-    if clients.iter().any(|c| matches!(c, Client::Codex | Client::Cursor | Client::Vscode | Client::Zed)) {
+    if clients
+        .iter()
+        .any(|c| matches!(c, Client::Codex | Client::Cursor | Client::Vscode | Client::Zed | Client::Antigravity))
+    {
         add(dir, PathBuf::from("AGENTS.md"), Vec::new(), Kind::Block)?;
     }
     if clients.contains(&Client::Gemini) {
@@ -401,7 +428,10 @@ fn server_command(v: &Value) -> String {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     };
-    let mut parts = vec![v.get("command").map(s).unwrap_or_else(|| v.get("url").map(s).unwrap_or_default())];
+    // A local server names its `command`; a remote one its `url` (most
+    // clients) or `serverUrl` (Antigravity).
+    let target = ["command", "url", "serverUrl"].iter().find_map(|k| v.get(*k)).map(s).unwrap_or_default();
+    let mut parts = vec![target];
     if let Some(Value::Array(a)) = v.get("args") {
         parts.extend(a.iter().map(s));
     }
