@@ -363,10 +363,10 @@
   "go": {
     "fixes": [],
     "plan": null,
-    "reason": "go.mod says this is a Go app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function",
+    "reason": "go.mod says this is a Go app. Zarpa sites run Node.js or Bun apps (or static files), and functions run node-22, bun-1.4 or bun-1.4-browser, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node, Bun or static front end, or port the server code to a function",
     "refusal": {
       "id": "runtime_unsupported",
-      "message": "go.mod says this is a Go app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function"
+      "message": "go.mod says this is a Go app. Zarpa sites run Node.js or Bun apps (or static files), and functions run node-22, bun-1.4 or bun-1.4-browser, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node, Bun or static front end, or port the server code to a function"
     },
     "rule": "none",
     "sdks": [],
@@ -619,10 +619,10 @@
   "python": {
     "fixes": [],
     "plan": null,
-    "reason": "requirements.txt says this is a Python app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function",
+    "reason": "requirements.txt says this is a Python app. Zarpa sites run Node.js or Bun apps (or static files), and functions run node-22, bun-1.4 or bun-1.4-browser, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node, Bun or static front end, or port the server code to a function",
     "refusal": {
       "id": "runtime_unsupported",
-      "message": "requirements.txt says this is a Python app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function"
+      "message": "requirements.txt says this is a Python app. Zarpa sites run Node.js or Bun apps (or static files), and functions run node-22, bun-1.4 or bun-1.4-browser, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node, Bun or static front end, or port the server code to a function"
     },
     "rule": "none",
     "sdks": [],

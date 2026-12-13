@@ -210,7 +210,7 @@
     },
     {
       "name": "functions",
-      "notes": "Functions on node-22 and bun-1.3, deployments, variables, executions, schedules and events. Not served: templates, usage, deployment duplicates and Git deployments.",
+      "notes": "Functions on node-22, bun-1.4, bun-1.4-browser and bun-1.3, deployments, variables, executions, schedules and events. Not served: templates, usage, deployment duplicates and Git deployments.",
       "status": "partial"
     },
     {

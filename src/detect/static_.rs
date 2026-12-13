@@ -58,9 +58,9 @@ pub fn refusal(ctx: &Ctx) -> Refusal {
         return Refusal {
             id: "runtime_unsupported".into(),
             message: format!(
-                "{file} says this is {lang}. Zarpa sites run Node.js apps (or static files), and functions run \
-                 node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a \
-                 Node or static front end, or port the server code to a Node function"
+                "{file} says this is {lang}. Zarpa sites run Node.js or Bun apps (or static files), and functions \
+                 run node-22, bun-1.4 or bun-1.4-browser, so this folder cannot be deployed as it is. Keep its API \
+                 elsewhere and deploy a Node, Bun or static front end, or port the server code to a function"
             ),
         };
     }
