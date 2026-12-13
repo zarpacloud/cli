@@ -304,6 +304,19 @@ asking for a sensitive scope (for example `users.read`) also waits for
 approval: the deploy says so and goes on with the next one. A folder that
 was never linked stops with `Fix: zarpa link` (or runs it, in a terminal).
 
+#### Game rooms, matchmaking and leaderboards (schema version 2)
+
+A room rule with `worker` is authoritative: `"worker": "rooms/match.ts"`
+names the game module, and `deploy --functions` deploys it as a function
+(`room-<id>` unless `function` says otherwise; `runtime` `bun-1.3` by
+default or `node-22`; `memory` 512, 1024 or 2048) from its folder (or
+`path`), exactly like the entries of `functions`, except that no role may
+execute it and it has no URL. `deploy --schema` then creates or updates the
+rule (`authority: "worker"`, `workerFunction`, `tickHz`, `sendHz`,
+`aoiRadius`, `inputSchema`, `ticketRequired`, `listed`), the
+`leaderboards` and the `matchmaking` queues, after the workers when both
+flags run. Like room rules, queues and leaderboards are never deleted.
+
 Variable names follow the engine's rule, checked by `zarpa validate` (and
 `zarpa env set`) before anything is deployed: 1 to 255 letters, digits and
 `_`, not starting with a digit, and none of the names the platform reserves,
