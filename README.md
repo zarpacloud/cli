@@ -266,8 +266,12 @@ demo data.
 
 `zarpa link` makes a folder you already have a Zarpa project folder. It
 reads the folder (never runs it) to find the framework, whether the app is
-static or has a server, the install, build and start commands, and the
-variables the code reads. Config changes the app needs (for example
+static or has a server, the install, build and start commands, the runtime,
+and the variables the code reads. A Bun app (a bun lockfile, `bunfig.toml`,
+`elysia`, `@types/bun`, a start script that runs `bun`, or the `Bun.` APIs
+in the code) builds and runs on `bun-1.4` with `bun` commands; with
+Playwright or Puppeteer among its dependencies, on `bun-1.4-browser`. Any
+other app runs on `node-22`. Config changes the app needs (for example
 `output: 'standalone'` in `next.config.*`, the Node adapter of SvelteKit or
 Astro, listening on `PORT`) are shown as a diff and written only when you
 answer `y` or pass `--yes`, never to files with uncommitted git changes
@@ -394,7 +398,8 @@ command stops before writing anything and says so (exit 2).
 `deploy --functions` handles each entry of `functions` in `zarpa.json`:
 
 1. checks the runtime against the ones the engine serves (`node-22`,
-   `bun-1.3`); an unknown one is exit 2 with the list;
+   `bun-1.4`, `bun-1.4-browser` with headless Chromium, and `bun-1.3`); an
+   unknown one is exit 2 with the list;
 2. creates the function, or updates it when `name`, `runtime`, `execute`,
    `events`, `schedule`, `timeout`, `entrypoint` or `commands` differ. The
    settings `zarpa.json` does not manage (enabled, logging, scopes,
@@ -441,7 +446,19 @@ framework `nextjs` (Next.js `output: 'standalone'`), `sveltekit`
 | `node` | required | `./` |
 
 Install and build commands default to `npm install` and the framework's
-build (`node` builds nothing). A `startCommand` with the `static` adapter
+build (`node` builds nothing).
+
+`buildRuntime` chooses the runtime that builds and runs the site:
+`node-22`, `bun-1.4`, `bun-1.4-browser` or `bun-1.3`. On a Bun runtime the
+engine's defaults install with `bun install` and start SvelteKit with
+`bun build/index.js` and Next.js with `bun server.js`; `node` is linked to
+`bun` there. `bun-1.4-browser` adds headless Chromium at
+`$ZARPA_CHROMIUM_PATH` (Playwright needs
+`executablePath: process.env.ZARPA_CHROMIUM_PATH`; Puppeteer finds it
+alone); give it 1 GB of memory or more. Left out, a new site gets the
+detected runtime and an existing one keeps its own. `"appKind": "worker"`
+declares a background process that never listens on `$PORT` (`ssr` with a
+`startCommand`, kept always-on); the default is `web`. A `startCommand` with the `static` adapter
 is refused, and so is `ssr` with a static-only framework. The engine must
 have the `site-apps` capability, and the project's plan must include
 functions, because the app runs like a function. An app with a server is

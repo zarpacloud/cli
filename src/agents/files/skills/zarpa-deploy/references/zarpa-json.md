@@ -51,8 +51,8 @@ Version 1 files keep working unchanged. Variables, function `scopes`, `rooms`, `
 
 - `collections`: `id`, `name`, `documentSecurity`, `permissions`, `attributes`, `indexes`; `public: true` only when `any`/`guests` may read on purpose. Attribute types: `string` (with `size`), `integer`, `float`, `boolean`, `datetime`, `email`, `url`, `ip`, `enum` (with `elements`); `array: true` for lists. Index types: `key`, `unique`, `fulltext`.
 - `buckets`: `fileSecurity`, `permissions`, `maximumFileSize` (bytes, at most 5 GB), `allowedFileExtensions`.
-- `functions`: runtime `node-22` or `bun-1.3`; `execute` roles (`[]` = server keys only); `schedule` (cron), `events`, `timeout` (seconds), `commands` (build). See [functions](functions.md).
-- `site`: `framework`, `adapter` (`static` default, or `ssr`), `installCommand`, `buildCommand`, `outputDirectory`, `fallbackFile`, `startCommand`, `staticDirectories`. See [sites](sites.md).
+- `functions`: runtime `node-22`, `bun-1.4`, `bun-1.4-browser` or `bun-1.3`; `execute` roles (`[]` = server keys only); `schedule` (cron), `events`, `timeout` (seconds), `commands` (build). See [functions](functions.md).
+- `site`: `framework`, `adapter` (`static` default, or `ssr`), `installCommand`, `buildCommand`, `outputDirectory`, `fallbackFile`, `startCommand`, `staticDirectories`, `buildRuntime`, `appKind` ([Bun](bun.md)). See [sites](sites.md).
 - `serverKey.scopes`: the app server's key. Only data scopes (`documents.*`, `rows.*`, `files.*`), `teams.*` and `users.status.read` are allowed.
 - `clientKey.required`: the project then refuses guest and user requests without the publishable key.
 - `seed`: demo users, teams and documents, loaded only by `zarpa init`.

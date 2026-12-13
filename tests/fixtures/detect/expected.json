@@ -4,6 +4,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -26,6 +27,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "fallback": "index.html",
       "framework": "angular",
       "install": "npm install",
@@ -45,6 +47,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -67,6 +70,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "astro",
       "install": "npm install",
       "output": "./dist",
@@ -91,6 +95,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -108,11 +113,105 @@
     "variables": [],
     "warnings": []
   },
+  "bun-elysia": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "",
+      "buildRuntime": "bun-1.4",
+      "framework": "node",
+      "install": "bun install --frozen-lockfile",
+      "output": "./",
+      "packageManager": "bun",
+      "root": ".",
+      "start": "bun src/index.ts",
+      "staticDirs": []
+    },
+    "reason": "package.json starts a Bun server (elysia) with bun src/index.ts",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
+  "bun-playwright": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "",
+      "buildRuntime": "bun-1.4-browser",
+      "framework": "node",
+      "install": "bun install",
+      "output": "./",
+      "packageManager": "bun",
+      "root": ".",
+      "start": "bun run start",
+      "staticDirs": []
+    },
+    "reason": "package.json starts a Bun server (Bun.serve) with bun run start",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": [
+      {
+        "id": "browser_runtime",
+        "message": "playwright: runtime bun-1.4-browser has Chromium; launch it with executablePath: process.env.ZARPA_CHROMIUM_PATH and give the app 1 GB of memory or more"
+      }
+    ]
+  },
+  "bun-serve-plain": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "",
+      "buildRuntime": "bun-1.4-browser",
+      "framework": "node",
+      "install": "bun install",
+      "output": "./",
+      "packageManager": "bun",
+      "root": ".",
+      "start": "bun index.ts",
+      "staticDirs": []
+    },
+    "reason": "package.json starts a Bun server (Bun.serve) with bun index.ts",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": [
+      {
+        "id": "browser_runtime",
+        "message": "puppeteer: runtime bun-1.4-browser has Chromium and Puppeteer finds it through PUPPETEER_EXECUTABLE_PATH; give the app 1 GB of memory or more"
+      }
+    ]
+  },
+  "bun-sveltekit": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "bun run build && rm -rf node_modules && bun install --production",
+      "buildRuntime": "bun-1.4",
+      "framework": "sveltekit",
+      "install": "bun install --frozen-lockfile",
+      "output": "./",
+      "packageManager": "bun",
+      "root": ".",
+      "start": "bun build/index.js"
+    },
+    "reason": "svelte.config.js uses adapter-node: a Bun server",
+    "rule": "sveltekit",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
   "cra": {
     "fixes": [],
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "fallback": "index.html",
       "framework": "react",
       "install": "npm install",
@@ -132,6 +231,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "other",
       "install": "npm install",
       "output": "./build",
@@ -150,6 +250,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "other",
       "install": "npm install",
       "output": "./_site",
@@ -168,6 +269,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "corepack pnpm install --frozen-lockfile",
       "output": "./",
@@ -193,6 +295,7 @@
     "plan": {
       "adapter": "static",
       "build": "npx expo export --platform web",
+      "buildRuntime": "node-22",
       "fallback": "index.html",
       "framework": "react-native",
       "install": "npm install",
@@ -218,6 +321,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -240,6 +344,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -258,10 +363,10 @@
   "go": {
     "fixes": [],
     "plan": null,
-    "reason": "go.mod says this is a Go app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function",
+    "reason": "go.mod says this is a Go app. Zarpa sites run Node.js or Bun apps (or static files), and functions run node-22, bun-1.4 or bun-1.4-browser, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node, Bun or static front end, or port the server code to a function",
     "refusal": {
       "id": "runtime_unsupported",
-      "message": "go.mod says this is a Go app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function"
+      "message": "go.mod says this is a Go app. Zarpa sites run Node.js or Bun apps (or static files), and functions run node-22, bun-1.4 or bun-1.4-browser, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node, Bun or static front end, or port the server code to a function"
     },
     "rule": "none",
     "sdks": [],
@@ -288,6 +393,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -314,6 +420,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ && if [ -d public ]; then cp -r public .next/standalone/; fi",
+      "buildRuntime": "node-22",
       "framework": "nextjs",
       "install": "npm install",
       "output": "./.next/standalone",
@@ -341,6 +448,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "nextjs",
       "install": "npm install",
       "output": "./public-site",
@@ -365,6 +473,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "nextjs",
       "install": "npm ci",
       "output": "./out",
@@ -383,6 +492,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "corepack pnpm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ && if [ -d public ]; then cp -r public .next/standalone/; fi",
+      "buildRuntime": "node-22",
       "framework": "nextjs",
       "install": "corepack pnpm install --frozen-lockfile",
       "output": "./.next/standalone",
@@ -414,6 +524,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ && if [ -d public ]; then cp -r public .next/standalone/; fi",
+      "buildRuntime": "node-22",
       "framework": "nextjs",
       "install": "npm install",
       "output": "./.next/standalone",
@@ -436,6 +547,27 @@
     ],
     "warnings": []
   },
+  "node-npm-bun-types": {
+    "fixes": [],
+    "plan": {
+      "adapter": "ssr",
+      "build": "",
+      "buildRuntime": "node-22",
+      "framework": "node",
+      "install": "npm ci",
+      "output": "./",
+      "packageManager": "npm",
+      "root": ".",
+      "start": "npm start",
+      "staticDirs": []
+    },
+    "reason": "package.json starts a Node server (express) with npm start",
+    "rule": "node_server",
+    "sdks": [],
+    "source": "detected",
+    "variables": [],
+    "warnings": []
+  },
   "node-plain-index": {
     "fixes": [
       {
@@ -447,6 +579,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -467,6 +600,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -489,6 +623,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run generate",
+      "buildRuntime": "node-22",
       "framework": "nuxt",
       "install": "npm install",
       "output": "./.output/public",
@@ -505,10 +640,10 @@
   "python": {
     "fixes": [],
     "plan": null,
-    "reason": "requirements.txt says this is a Python app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function",
+    "reason": "requirements.txt says this is a Python app. Zarpa sites run Node.js or Bun apps (or static files), and functions run node-22, bun-1.4 or bun-1.4-browser, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node, Bun or static front end, or port the server code to a function",
     "refusal": {
       "id": "runtime_unsupported",
-      "message": "requirements.txt says this is a Python app. Zarpa sites run Node.js apps (or static files), and functions run node-22 or bun-1.3, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node or static front end, or port the server code to a Node function"
+      "message": "requirements.txt says this is a Python app. Zarpa sites run Node.js or Bun apps (or static files), and functions run node-22, bun-1.4 or bun-1.4-browser, so this folder cannot be deployed as it is. Keep its API elsewhere and deploy a Node, Bun or static front end, or port the server code to a function"
     },
     "rule": "none",
     "sdks": [],
@@ -521,6 +656,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "fallback": "index.html",
       "framework": "remix",
       "install": "npm install",
@@ -546,6 +682,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -568,6 +705,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -590,6 +728,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/ && if [ -d public ]; then cp -r public .next/standalone/; fi",
+      "buildRuntime": "node-22",
       "framework": "nextjs",
       "install": "npm install",
       "output": "./.next/standalone",
@@ -630,6 +769,7 @@
     "plan": {
       "adapter": "static",
       "build": "",
+      "buildRuntime": "node-22",
       "framework": "other",
       "install": "",
       "output": "./",
@@ -654,6 +794,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build && npm prune --omit=dev",
+      "buildRuntime": "node-22",
       "framework": "sveltekit",
       "install": "npm install",
       "output": "./",
@@ -673,6 +814,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build && npm prune --omit=dev",
+      "buildRuntime": "node-22",
       "framework": "sveltekit",
       "install": "npm install",
       "output": "./",
@@ -743,6 +885,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "fallback": "200.html",
       "framework": "sveltekit",
       "install": "npm install",
@@ -762,6 +905,7 @@
     "plan": {
       "adapter": "ssr",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "node",
       "install": "npm install",
       "output": "./",
@@ -784,6 +928,7 @@
     "plan": {
       "adapter": "static",
       "build": "corepack yarn run build",
+      "buildRuntime": "node-22",
       "fallback": "index.html",
       "framework": "react",
       "install": "corepack yarn install --frozen-lockfile",
@@ -811,6 +956,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "fallback": "index.html",
       "framework": "vite",
       "install": "npm install",
@@ -830,6 +976,7 @@
     "plan": {
       "adapter": "static",
       "build": "bun run build",
+      "buildRuntime": "bun-1.4",
       "fallback": "index.html",
       "framework": "vue",
       "install": "bun install --frozen-lockfile",
@@ -842,18 +989,14 @@
     "sdks": [],
     "source": "detected",
     "variables": [],
-    "warnings": [
-      {
-        "id": "bun_install",
-        "message": "bun.lock: the build installs with bun; check that your build image provides it"
-      }
-    ]
+    "warnings": []
   },
   "vitepress": {
     "fixes": [],
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "framework": "other",
       "install": "npm install",
       "output": "./docs/.vitepress/dist",
@@ -872,6 +1015,7 @@
     "plan": {
       "adapter": "static",
       "build": "npm run build",
+      "buildRuntime": "node-22",
       "fallback": "index.html",
       "framework": "vite",
       "install": "npm install",

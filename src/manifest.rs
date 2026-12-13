@@ -511,6 +511,11 @@ pub enum Runtime {
     Node22,
     #[serde(rename = "bun-1.3")]
     Bun13,
+    #[serde(rename = "bun-1.4")]
+    Bun14,
+    /// Bun 1.4 with headless Chromium at `$ZARPA_CHROMIUM_PATH`.
+    #[serde(rename = "bun-1.4-browser")]
+    Bun14Browser,
 }
 
 impl Runtime {
@@ -519,6 +524,28 @@ impl Runtime {
         match self {
             Runtime::Node22 => "node-22",
             Runtime::Bun13 => "bun-1.3",
+            Runtime::Bun14 => "bun-1.4",
+            Runtime::Bun14Browser => "bun-1.4-browser",
+        }
+    }
+}
+
+/// What a site's app is: `web` (the default) answers HTTP on `PORT`;
+/// `worker` is a background process that never listens (an `ssr` app the
+/// engine keeps always-on).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppKind {
+    #[default]
+    Web,
+    Worker,
+}
+
+impl AppKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AppKind::Web => "web",
+            AppKind::Worker => "worker",
         }
     }
 }
@@ -738,6 +765,13 @@ pub struct Site {
     /// `.` when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+    /// The runtime that builds and runs the app (`node-22`, `bun-1.4`...).
+    /// Omitted: detected for a new site, kept for an existing one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_runtime: Option<Runtime>,
+    /// `web` (default) or `worker`, a background process (`ssr` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_kind: Option<AppKind>,
     /// Version 2: the site's variables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<Variable>,
@@ -1657,6 +1691,12 @@ fn check_site(m: &Manifest, out: &mut Vec<Issue>) {
     }
     check_site_adapter(s, out);
     check_site_static_directories(s, out);
+    if s.app_kind == Some(AppKind::Worker) && (!s.is_ssr() || s.settings().start_command.trim().is_empty()) {
+        out.push(Issue::new(
+            "/site/appKind",
+            "appKind \"worker\" (a background process) needs \"adapter\": \"ssr\" and a startCommand",
+        ));
+    }
     for (field, v) in [("outputDirectory", &s.output_directory), ("fallbackFile", &s.fallback_file)] {
         if let Some(p) = v
             && !inside_or_root(p)

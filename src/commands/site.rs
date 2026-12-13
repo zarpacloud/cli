@@ -25,7 +25,8 @@ use serde_json::{Map, Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The build runtime of sites created by the CLI.
+/// The build runtime of a new site that neither declares nor is detected
+/// as anything else.
 const BUILD_RUNTIME: &str = "node-22";
 
 /// A site upload ready to go.
@@ -38,6 +39,9 @@ pub(crate) struct Prepared {
     /// What creating or updating the site did, when that ran before the
     /// upload (see [`Prepared::upsert_now`]).
     upserted: Option<&'static str>,
+    /// The runtime a new site is created with: zarpa.json's `buildRuntime`,
+    /// else the detected one (`bun-1.4` for a Bun app).
+    runtime: &'static str,
 }
 
 impl Prepared {
@@ -46,7 +50,7 @@ impl Prepared {
     /// [`deploy`] reports what was done and does not repeat it.
     pub(crate) fn upsert_now(&mut self, api: &ProjectApi) -> Result<(), Failure> {
         let path = format!("/sites/{}", seg(&self.site.id).map_err(runtime)?);
-        self.upserted = Some(upsert(api, &self.site, &path)?);
+        self.upserted = Some(upsert_with(api, &self.site, &path, self.runtime)?);
         Ok(())
     }
 }
@@ -133,7 +137,8 @@ pub(crate) fn prepare(
                 ("buildCommand", String::new()),
                 ("outputDirectory", "./".into()),
             ];
-            return Ok(Prepared { site, fields, prebuilt: false, packed, upserted: None });
+            let runtime = new_site_runtime(&site, dir);
+            return Ok(Prepared { site, fields, prebuilt: false, packed, upserted: None, runtime });
         }
         None => {
             // Static only: an ssr output is the server bundle, never
@@ -178,7 +183,18 @@ pub(crate) fn prepare(
         }
         p
     };
-    Ok(Prepared { site, fields, prebuilt: prebuilt.is_some(), packed, upserted: None })
+    let runtime = new_site_runtime(&site, dir);
+    Ok(Prepared { site, fields, prebuilt: prebuilt.is_some(), packed, upserted: None, runtime })
+}
+
+/// zarpa.json's `buildRuntime`, else what detection finds in the app's
+/// folder (`bun-1.4` for a Bun app), else [`BUILD_RUNTIME`].
+fn new_site_runtime(site: &Site, dir: &Path) -> &'static str {
+    if let Some(r) = site.build_runtime {
+        return r.as_str();
+    }
+    let opts = crate::detect::DetectOpts { root: site.root.as_ref().map(PathBuf::from) };
+    crate::detect::build_runtime(dir, opts, site.is_ssr()).unwrap_or(BUILD_RUNTIME)
 }
 
 /// The settings zarpa.json manages, as the engine names them.
@@ -195,6 +211,13 @@ fn managed(site: &Site) -> Map<String, Value> {
     if site.is_ssr() {
         m.insert("startCommand".into(), json!(set.start_command));
     }
+    // Declared only: omitted, an existing site keeps its own.
+    if let Some(r) = site.build_runtime {
+        m.insert("buildRuntime".into(), json!(r.as_str()));
+    }
+    if let Some(k) = site.app_kind {
+        m.insert("appKind".into(), json!(k.as_str()));
+    }
     // Only a node app declares its own; omitted, the engine's default holds.
     if let Some(dirs) = set.static_directories.filter(|_| site.is_ssr() && site.framework == "node") {
         m.insert("staticDirectories".into(), json!(dirs));
@@ -202,16 +225,25 @@ fn managed(site: &Site) -> Map<String, Value> {
     m
 }
 
-/// Settings sent back as the site has them (Appwrite's `PUT` resets them).
-const KEPT: [&str; 5] = ["enabled", "logging", "timeout", "deploymentRetention", "description"];
+/// Settings sent back as the site has them (Appwrite's `PUT` resets them);
+/// `buildRuntime` and `appKind` only when zarpa.json leaves them out.
+const KEPT: [&str; 7] =
+    ["enabled", "logging", "timeout", "deploymentRetention", "description", "buildRuntime", "appKind"];
 
+/// Creates the site with its zarpa.json settings, or brings an existing
+/// one in line; a new site without a declared runtime gets `node-22`.
 pub(crate) fn upsert(api: &ProjectApi, site: &Site, path: &str) -> Result<&'static str, Failure> {
+    upsert_with(api, site, path, site.build_runtime.map_or(BUILD_RUNTIME, |r| r.as_str()))
+}
+
+/// [`upsert`], creating a new site on `runtime` when zarpa.json names none.
+fn upsert_with(api: &ProjectApi, site: &Site, path: &str, runtime: &str) -> Result<&'static str, Failure> {
     let what = format!("site {}", site.id);
     let want = managed(site);
     let Some(cur) = api.get_opt(path).map_err(|e| hosting::engine(&what, &e))? else {
         let mut body = want;
         body.insert("siteId".into(), json!(site.id));
-        body.insert("buildRuntime".into(), json!(BUILD_RUNTIME));
+        body.entry("buildRuntime").or_insert_with(|| json!(runtime));
         api.call(Method::POST, "/sites", &Value::Object(body)).map_err(|e| hosting::engine(&what, &e))?;
         return Ok("created");
     };
@@ -220,7 +252,7 @@ pub(crate) fn upsert(api: &ProjectApi, site: &Site, path: &str) -> Result<&'stat
     }
     let mut body = want;
     for k in KEPT {
-        if let Some(v) = cur.get(k) {
+        if let Some(v) = cur.get(k).filter(|v| !v.is_null() && !body.contains_key(k)) {
             body.insert(k.into(), v.clone());
         }
     }
@@ -245,7 +277,7 @@ pub(crate) fn deploy(
     let path = format!("/sites/{}", seg(&p.site.id).map_err(runtime)?);
     let done = match p.upserted {
         Some(done) => done,
-        None => upsert(api, &p.site, &path)?,
+        None => upsert_with(api, &p.site, &path, p.runtime)?,
     };
     writeln!(out, "{what}: {done}").map_err(io)?;
     let target = crate::vars::Target::Site(p.site.id.clone());

@@ -1,6 +1,6 @@
 # Errors and fixes
 
-Engine errors have the body `{message, code, type, version}` and may add `fix`: `{id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter?}`. Failed deployments carry `errorClass` and `fix`; CLI errors print a `Fix:` line and, with `--json`, `{"error": {"type", "message", "fix"}}`. `kind` says what to do: `run` (a command), `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after`, `relogin`.
+Engine errors keep Appwrite's body `{message, code, type, version}` and may add `fix`: `{id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter?}`. Failed deployments carry `errorClass` and `fix`; CLI errors print a `Fix:` line and, with `--json`, `{"error": {"type", "message", "fix"}}`. `kind` says what to do: `run` (a command), `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after`, `relogin`.
 
 ## Common error types
 
@@ -16,7 +16,7 @@ Engine errors have the body `{message, code, type, version}` and may add `fix`: 
 | `general_rate_limit_exceeded` | 429 | too many requests; honour `Retry-After` |
 | `general_service_disabled` | 403 | the feature is off for this plan or server |
 | `general_resource_blocked` | 403 | the project is suspended |
-| `general_not_implemented` | 501 | a route Zarpa does not serve ([compat](compat.md)) |
+| `general_not_implemented` | 501 | an Appwrite route Zarpa does not serve ([compat](compat.md)) |
 | `deployment_blocked_secret` | 400 | a live key or agent token inside a site's public files |
 
 ## next_standalone
@@ -81,7 +81,7 @@ Kind `set_variable`. Required variables (named in `names`) have no value. The pe
 
 ## runtime_unsupported
 
-Kind `edit_file`. The runtime is not served. Use `node-22` or `bun-1.3` for functions; sites run Node.
+Kind `edit_file`. The runtime is not served. Use `node-22`, `bun-1.4` or `bun-1.4-browser` (`bun-1.3` still runs); sites run Node or Bun.
 
 ## platform_pending_approval
 
@@ -171,6 +171,10 @@ Kind `retry_after`. Too many requests: wait `retryAfter` seconds, then retry.
 
 Kind `upgrade_plan`. The project reached a plan limit. Upgrade or free some room.
 
+## always_on_needs_paid_plan
+
+Kind `upgrade_plan`. Always-on apps are a paid add-on of Pro, Scale and Team, not available on Free or during the free trial. The owner picks a plan in Billing; then ask again ([quickstart](quickstart.md#choosing-how-a-site-runs)).
+
 ## traffic_limit_reached
 
 Kind `upgrade_plan`. The organization used its monthly traffic: API reads, files, video and site pages stop (`403`, or a `503` paused page on sites) until `limit.resetsAt` (the 1st, 00:00 UTC). The owner upgrades the plan to continue now. Then cut waste: see [traffic](traffic.md).
@@ -258,3 +262,47 @@ Kind `console`. The function now asks for scopes it did not have when its reposi
 ## github_root_missing
 
 Kind `edit_file`. The root folder does not exist in this commit. Fix it in the site's Git tab or with `npx @zarpa/cli github connect --root <folder>`.
+
+## domain_not_verified
+
+Kind `console`. Publish the wildcard domain's DNS records and verify it, then register its host names.
+
+## message_body_gone
+
+Kind `console`. This message's content is no longer kept, so it cannot be resent. Send it as a new message, or keep messages longer in the project's messaging settings.
+
+## text_daily_cap_reached
+
+Kind `console`. The project reached today's limit for this channel, which protects your provider balance. Sending resumes tomorrow (UTC), or raise the daily limit in the messaging settings.
+
+## whatsapp_window_closed
+
+Kind `edit_file`. This number has not written to you in the last 24 hours, so WhatsApp only accepts an approved template: send a template message instead.
+
+## text_not_in_plan
+
+Kind `upgrade_plan`. SMS and WhatsApp need a paid plan: start the free trial or upgrade in Billing.
+
+## reauth_required
+
+Kind `relogin`. To protect the account, sign in again (or send the password) and repeat the request within a few minutes.
+
+## account_deletion_pending
+
+Kind `console`. This account is scheduled for deletion. Restore it before the date shown to keep using it.
+
+## org_deletion_scheduled
+
+Kind `console`. This organization is scheduled for deletion and its projects are paused. An owner can restore it in the console before the date shown.
+
+## sole_owner_transfer_first
+
+Kind `console`. You are the only owner of an organization that has other members: make another member an owner before deleting your account.
+
+## message_retry_open
+
+Kind `console`. This message is already being sent again. Wait until that send finishes (its state shows in Messages), then resend it if you still need to.
+
+## text_paused
+
+Kind `console`. Sending on this channel paused itself because many messages failed or recipients opted out, which protects your provider account. An owner or a billing member checks why and lifts the pause in the console.

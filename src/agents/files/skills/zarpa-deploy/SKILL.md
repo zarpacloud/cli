@@ -43,6 +43,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 - `references/doctor.md`: findings and fixes
 - `references/errors.md`: every fix id
 - `references/restore.md`: snapshots, restore, undo
+- `references/privacy.md`: answering users' requests for their data or deletion
 - `references/limits-and-plans.md`: limits and the errors at a limit
 - `references/traffic.md`: keeping traffic low, the month's usage, what stops at a limit
 - `references/agents.md`: the MCP server, tools and client setup

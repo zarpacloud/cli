@@ -10,9 +10,25 @@ use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-/// Names every runtime or tool sets itself.
-const IGNORED: [&str; 12] =
-    ["NODE_ENV", "PORT", "HOST", "HOSTNAME", "CI", "MODE", "DEV", "PROD", "SSR", "BASE_URL", "TZ", "PWD"];
+/// Names every runtime or tool sets itself (the browser paths come with
+/// the `bun-1.4-browser` runtime).
+const IGNORED: [&str; 15] = [
+    "NODE_ENV",
+    "PORT",
+    "HOST",
+    "HOSTNAME",
+    "CI",
+    "MODE",
+    "DEV",
+    "PROD",
+    "SSR",
+    "BASE_URL",
+    "TZ",
+    "PWD",
+    "ZARPA_CHROMIUM_PATH",
+    "PUPPETEER_EXECUTABLE_PATH",
+    "CHROME_PATH",
+];
 const MAX_SEEN: usize = 3;
 
 static PROCESS_ENV: LazyLock<Regex> = LazyLock::new(|| {

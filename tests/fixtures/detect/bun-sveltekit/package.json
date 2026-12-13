@@ -1,0 +1,14 @@
+{
+  "name": "web",
+  "private": true,
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@sveltejs/kit": "2.8.0",
+    "@sveltejs/adapter-node": "5.2.0",
+    "svelte": "5.1.0",
+    "@playwright/test": "1.50.0",
+    "playwright": "1.50.0"
+  }
+}

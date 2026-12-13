@@ -1,12 +1,12 @@
 # Functions
 
-Functions on runtimes `node-22` and `bun-1.3`, in isolated containers. Each run gets its own short-lived key with the function's `scopes`.
+Appwrite-compatible functions on `node-22`, `bun-1.4`, `bun-1.4-browser` ([Bun](bun.md)) and `bun-1.3`, in isolated containers. Each run gets a short-lived key with the function's `scopes`.
 
 ## Code
 
 ```js
 // functions/digest/index.js
-import { Client, Databases } from '@zarpa/sdk/server';
+import { Client, Databases } from 'node-appwrite';
 export default async ({ req, res, log, error }) => {
   const client = new Client()
     .setEndpoint(process.env.APPWRITE_FUNCTION_API_ENDPOINT)
@@ -19,8 +19,8 @@ export default async ({ req, res, log, error }) => {
 ```
 
 - `req`: `method`, `path`, `headers`, `bodyText`, `bodyJson`. Return `res.json`, `res.text`, `res.send`, `res.binary`, `res.redirect` or `res.empty()`.
-- Headers (the runtime keeps the Appwrite names, so functions written for Appwrite run unchanged): `x-appwrite-key` (run key), `x-appwrite-trigger` (`http`, `schedule`, `event`), `x-appwrite-user-id`/`x-appwrite-user-jwt` (a user ran it), `x-appwrite-event`.
-- Always use `APPWRITE_FUNCTION_API_ENDPOINT`: in production it is the function's only way to the API.
+- Headers: `x-appwrite-key` (run key), `x-appwrite-trigger` (`http`, `schedule`, `event`), `x-appwrite-user-id`/`x-appwrite-user-jwt` (a user ran it), `x-appwrite-event`.
+- Always use `APPWRITE_FUNCTION_API_ENDPOINT`: in production it is the only way to the API.
 
 ## Declare and deploy
 
@@ -30,7 +30,7 @@ In [zarpa.json](zarpa-json.md) `functions[]`: `id`, `name`, `path` (folder), `ru
 npx @zarpa/cli deploy --functions     # create or update, upload, wait for the build, activate, print the URL
 ```
 
-The token needs the `deploy` scope. Uploads are `.tar.gz`, at most 30 000 000 bytes (sent in 5 MiB chunks), at most 256 MiB and 20 000 files unpacked; `.git`, `node_modules`, `.env*` and other secret files are never uploaded. Builds get no variables or keys and stop after 900 s.
+The token needs the `deploy` scope. Uploads: `.tar.gz`, at most 30 000 000 bytes (5 MiB chunks), 256 MiB and 20 000 files unpacked; `.git`, `node_modules`, `.env*` and other secret files are never uploaded. Builds get no variables or keys and stop after 900 s.
 `npx @zarpa/cli fn download <id>` unpacks a deployment's code (default: the active one) into a new folder.
 
 ## Who may run it

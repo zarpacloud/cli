@@ -1,13 +1,17 @@
-//! Plain Node servers (Express, Fastify, Hono, Koa, NestJS, or none): the
-//! start command is `scripts.start`, else `node <main>`, else
-//! `node index.js` (NestJS: `node dist/main` after its build). The server
-//! must listen on `PORT`; a literal port gets a fix.
+//! Plain Node and Bun servers (Express, Fastify, Hono, Koa, NestJS,
+//! Elysia, `Bun.serve`, or none): the start command is `scripts.start`,
+//! else `node <main>`, else `node index.js` (NestJS: `node dist/main` after
+//! its build). A Bun app starts with `bun run start`, `bun <main>` (or
+//! `module`) or `bun` on the usual entry files. The server must listen on
+//! `PORT`; a literal port gets a fix.
 use super::{Ctx, FixProposal, Found};
 use regex::Regex;
 use std::sync::LazyLock;
 
 /// Server frameworks, for the reason line.
-const SERVERS: [&str; 6] = ["express", "fastify", "hono", "koa", "@hapi/hapi", "@nestjs/core"];
+const SERVERS: [&str; 7] = ["express", "fastify", "hono", "koa", "@hapi/hapi", "@nestjs/core", "elysia"];
+/// Entry files a Bun app without `main` or a start script runs.
+const BUN_ENTRIES: [&str; 6] = ["index.ts", "index.js", "src/index.ts", "src/index.js", "server.ts", "src/server.ts"];
 /// The Node version the runtime serves.
 pub const RUNTIME_NODE_MAJOR: u64 = 22;
 
@@ -19,7 +23,9 @@ pub fn rule(ctx: &Ctx) -> Option<Found> {
     let server = SERVERS.iter().find(|s| p.has(s)).copied();
     let nest = p.has("@nestjs/core");
     let start = if nest {
-        "node dist/main".to_string()
+        if ctx.bun { "bun dist/main.js".to_string() } else { "node dist/main".to_string() }
+    } else if ctx.bun {
+        bun_start(ctx)?
     } else if p.script("start").is_some() {
         match ctx.pm {
             super::pm::PackageManager::Npm | super::pm::PackageManager::NpmCi => "npm start".to_string(),
@@ -35,8 +41,28 @@ pub fn rule(ctx: &Ctx) -> Option<Found> {
     let statics: &[&str] = if ctx.is_dir("public") { &["public"] } else { &[] };
     let plan = ctx.node_plan(&start, statics);
     let fixes = port_fixes(ctx);
-    let what = server.map_or_else(|| "a Node server".to_string(), |s| format!("a Node server ({s})"));
+    let kind = if ctx.bun { "a Bun server" } else { "a Node server" };
+    let server = server.or_else(|| (ctx.bun && bun_serve(ctx)).then_some("Bun.serve"));
+    let what = server.map_or_else(|| kind.to_string(), |s| format!("{kind} ({s})"));
     Some(Found { plan, reason: format!("package.json starts {what} with {start}"), fixes })
+}
+
+/// A Bun app's start: its start script, `main` or `module`, or the first
+/// usual entry file.
+fn bun_start(ctx: &Ctx) -> Option<String> {
+    let p = ctx.pkg();
+    if p.script("start").is_some() {
+        return Some(ctx.run("start"));
+    }
+    let field =
+        ["main", "module"].iter().filter_map(|k| p.str_field(k)).find(|m| ctx.is_file(m.trim_start_matches("./")));
+    let file = field.map(str::to_string).or_else(|| ctx.first_file(&BUN_ENTRIES))?;
+    Some(format!("bun {file}"))
+}
+
+/// Whether the code calls `Bun.serve(`.
+fn bun_serve(ctx: &Ctx) -> bool {
+    ctx.sources().iter().any(|(_, t)| super::strip_comments(t).contains("Bun.serve("))
 }
 
 /// A fix per file that listens on a literal port and never reads `PORT`.

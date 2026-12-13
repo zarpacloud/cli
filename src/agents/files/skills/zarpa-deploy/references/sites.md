@@ -1,6 +1,6 @@
 # Sites
 
-A site is either **static** (the build output is served as files) or an **app with a server** (`adapter: "ssr"`: a Node process that listens on `$PORT`). Sites are served on their own domain, apart from the API: a default host (`npx @zarpa/cli site open`) and a preview host per deployment (pinned, `noindex`; [deploy](deploy.md#previews-and-rollback)).
+A site is either **static** (the build output is served as files) or an **app with a server** (`adapter: "ssr"`: a process that listens on `$PORT`). Sites are served on their own domain, apart from the API: a default host (`npx @zarpa/cli site open`) and a preview host per deployment (pinned, `noindex`; [deploy](deploy.md#previews-and-rollback)).
 
 ## Static
 
@@ -22,16 +22,17 @@ Nuxt (Nitro), React Router / Remix with SSR, Astro with `@astrojs/node` (`mode: 
 
 - `staticDirectories` (`node` only, up to 8): folders of the bundle served as files at the root without the app (`dist/client`, `.output/public`, `public`). New apps default to `["public"]`; `[]` sends everything to the app. Files there skip the app's middleware and are public.
 - Next.js serves `.next/static` and `public`; SvelteKit serves `build/client`.
-- The app must listen on `process.env.PORT` within 18 s. It gets every site variable (secret ones too), plus `APPWRITE_SITE_API_ENDPOINT` (where the server reaches the API) and `ZARPA_SITE_PUBLIC_ENDPOINT` (the endpoint for browser code).
+- The app must listen on `process.env.PORT` within 18 s. It gets every site variable (secret ones too), plus `APPWRITE_SITE_API_ENDPOINT` (the API for the server) and `ZARPA_SITE_PUBLIC_ENDPOINT` (for browser code).
 - Needs a plan with functions (it runs like one): bodies up to 10 MiB, no WebSockets, the plan's timeout per request.
 - Requests wait up to 10 s for a free slot, then `429` with `Retry-After: 1`.
 - An app's own host-only cookies pass; it never receives Zarpa's cookies or keys.
+- Bun apps, `worker` processes, run-once cron: [Bun](bun.md).
 
 ## Builds
 
-- Builds run on Zarpa with the site's **non-secret** variables only (up to 32 KiB; secret ones never reach a build) plus `ZARPA_SITE_PUBLIC_ENDPOINT`. Public values the browser needs (`NEXT_PUBLIC_*`, `VITE_*`) must be non-secret variables.
+- Builds run on Zarpa with the site's **non-secret** variables only (up to 32 KiB; never secret ones) plus `ZARPA_SITE_PUBLIC_ENDPOINT`. Public values the browser needs (`NEXT_PUBLIC_*`, `VITE_*`) must be non-secret variables.
 - Build memory: 4096 MB by default, shared by the processes and the in-memory `/code` folder. Cap a bundler's heap in the build command: `"buildCommand": "NODE_OPTIONS=--max-old-space-size=1536 npm run build"` , or set the public site variable `NODE_OPTIONS` to only `--max-old-space-size=<MB>` (256 to 4096; nothing else).
-- `/tmp` is small and `noexec`: native addons loaded from it fail (`@swc/core` says `set SWC_NATIVE_BINDING_CACHE`); add the non-secret variable `SWC_NATIVE_BINDING_CACHE=/code/.swc-cache`.
+- `/tmp` is small and `noexec`, so native addons loaded from it fail: for `@swc/core` add the non-secret variable `SWC_NATIVE_BINDING_CACHE=/code/.swc-cache`.
 - An upload or build output with a live `zk_` key or `zat_` token is refused. A failed deployment carries `errorClass` and `fix` ([errors](errors.md)).
 
 ## Light sites
