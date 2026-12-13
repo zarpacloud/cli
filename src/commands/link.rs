@@ -492,6 +492,7 @@ fn print_plan(d: &Detection, plan: &SitePlan, patches: &[Patch], out: &mut dyn W
     writeln!(out, "  install: {}", if plan.install.is_empty() { "-" } else { &plan.install })?;
     writeln!(out, "  build:   {}", if plan.build.is_empty() { "-" } else { &plan.build })?;
     writeln!(out, "  output:  {}", plan.output)?;
+    writeln!(out, "  runtime: {}", plan.build_runtime)?;
     if let Some(s) = &plan.start {
         writeln!(out, "  start:   {s}")?;
     }

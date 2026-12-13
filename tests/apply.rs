@@ -1202,10 +1202,17 @@ fn deploy_binary_reads_the_token_from_the_environment_only() {
     let bin = env!("CARGO_BIN_EXE_zarpa");
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(notas_dir().join("zarpa.json"), dir.path().join("zarpa.json")).unwrap();
+    // An empty home of its own: a login stored in the real user config
+    // folder must not stand in for the missing ZARPA_TOKEN.
+    let home = tempfile::tempdir().unwrap();
     let out = std::process::Command::new(bin)
         .args(["deploy", "--schema", "--project", "x", "--endpoint", "http://localhost:9", "--dir"])
         .arg(dir.path())
         .env_remove("ZARPA_TOKEN")
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env("USERPROFILE", home.path())
+        .env("APPDATA", home.path())
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(exit::USAGE));

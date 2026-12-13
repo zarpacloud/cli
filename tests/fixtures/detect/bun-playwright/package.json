@@ -1,0 +1,13 @@
+{
+  "name": "pdf",
+  "private": true,
+  "scripts": {
+    "start": "bun src/app.ts"
+  },
+  "dependencies": {
+    "playwright": "1.50.0"
+  },
+  "engines": {
+    "node": ">=16 <20"
+  }
+}

@@ -110,6 +110,7 @@ fn is_app(repo: &Path, folder: &str) -> bool {
         root: folder.into(),
         pkg: None,
         pm: super::pm::PackageManager::Npm,
+        bun: false,
         warnings: RefCell::new(Vec::new()),
     };
     ctx.pkg = ctx.read("package.json").and_then(|t| Pkg::parse(&t));

@@ -904,6 +904,42 @@ fn site_static_directories() {
 }
 
 #[test]
+fn site_build_runtime_and_app_kind() {
+    let site =
+        json!({"id": "web", "name": "Web", "framework": "node", "adapter": "ssr", "startCommand": "bun src/app.ts"});
+    for rt in ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser"] {
+        let mut s = site.clone();
+        s["buildRuntime"] = json!(rt);
+        let m = validate(&with_site(s)).unwrap_or_else(|e| panic!("{rt}: {e:?}"));
+        assert_eq!(m.site.unwrap().build_runtime.map(|r| r.as_str()), Some(rt));
+    }
+    let mut s = site.clone();
+    s["buildRuntime"] = json!("bun-1.5");
+    assert_issue(&with_site(s), "/site/buildRuntime", "");
+    // A worker is a server app with its own start command.
+    let mut s = site.clone();
+    s["appKind"] = json!("worker");
+    let m = validate(&with_site(s.clone())).unwrap();
+    assert_eq!(m.site.unwrap().app_kind, Some(manifest::AppKind::Worker));
+    s["appKind"] = json!("cron");
+    assert_issue(&with_site(s), "/site/appKind", "");
+    let worker = json!({"id": "web", "name": "Web", "framework": "vite", "appKind": "worker"});
+    assert_issue(&with_site(worker), "/site/appKind", "needs \"adapter\": \"ssr\"");
+    let web = json!({"id": "web", "name": "Web", "framework": "vite", "appKind": "web"});
+    validate(&with_site(web)).unwrap();
+}
+
+#[test]
+fn site_runtimes_match_function_runtimes() {
+    let schema: Value = serde_json::from_str(zarpa_cli::manifest::SCHEMA).unwrap();
+    let d = &schema["$defs"];
+    for def in ["site", "siteV2"] {
+        assert_eq!(d[def]["properties"]["buildRuntime"]["enum"], d["function"]["properties"]["runtime"]["enum"]);
+    }
+    assert_eq!(d["functionV2"]["properties"]["runtime"]["enum"], d["function"]["properties"]["runtime"]["enum"]);
+}
+
+#[test]
 fn site_frameworks_match_the_schema() {
     let schema: Value = serde_json::from_str(zarpa_cli::manifest::SCHEMA).unwrap();
     let listed: Vec<&str> = schema["$defs"]["site"]["properties"]["framework"]["enum"]
@@ -921,7 +957,7 @@ fn function_runtimes_are_the_engines() {
     let mut v = load("valid_min.json");
     v["requires"] = json!(["functions"]);
     let f = |rt: &str| json!([{"id": "f", "name": "F", "path": "fn", "runtime": rt, "entrypoint": "index.js", "execute": []}]);
-    for ok in ["node-22", "bun-1.3"] {
+    for ok in ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser"] {
         v["functions"] = f(ok);
         validate(&v).unwrap_or_else(|e| panic!("{ok}: {e:?}"));
     }

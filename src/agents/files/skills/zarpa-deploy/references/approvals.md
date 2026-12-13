@@ -6,7 +6,7 @@ Destructive or sensitive operations requested with an agent token (CLI, MCP, or 
 {"message": "...", "code": 202, "type": "approval_required", "version": "...", "approvalId": "..."}
 ```
 
-An owner or admin of the organization (a person, never a token) approves or rejects it in the console (Approvals). Approved requests run then, through the same checks, with the agent's scopes. People's own keys and project API keys are never gated.
+An owner or admin of the organization (a person, never a token) approves or rejects it in the console (Approvals). Approved requests run then, through the same checks, with the agent's scopes. People's own keys and project API keys are never gated: they behave like Appwrite's.
 
 ## What waits
 
@@ -16,6 +16,7 @@ An owner or admin of the organization (a person, never a token) approves or reje
 | `database.delete`, `collection.delete`, `attribute.delete`, `bucket.delete` | schema deletes (also each removal of `zarpa schema prune`) |
 | `function.delete`, `site.delete` | deleting a function or a site |
 | `domain.delete` | removing a verified custom domain (adding or verifying one never waits) |
+| `site.always_on` | turning an app always-on or making it larger (a paid add-on); turning it off or smaller never waits |
 | `platform.add` | a new web domain or app platform (not the project's own site hosts or `localhost`: those need no platform or are added at once) |
 | `user.update` | changing a user's password, email, phone or status |
 | `user.token` | creating a login token for a user (the person sees the secret, the agent never) |

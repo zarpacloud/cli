@@ -6,7 +6,8 @@
 //! the first rule that matches gives the site plan (framework, static or
 //! server, install, build, output, start command, static directories) and
 //! the config fixes it would need (`output: 'standalone'`, an adapter swap,
-//! listening on `PORT`). Around it: the package manager ([`pm`]), the
+//! listening on `PORT`). Around it: the package manager ([`pm`]), Bun apps
+//! and the build runtime ([`bun`]), the
 //! monorepo app ([`monorepo`]), the environment variables the code reads
 //! ([`envscan`]) and the backend SDKs it uses ([`sdks`]).
 //!
@@ -16,6 +17,7 @@
 //! [`MAX_WALK_FILES`] files or [`MAX_WALK_BYTES`] bytes.
 pub mod angular;
 pub mod astro;
+pub mod bun;
 pub mod envscan;
 pub mod monorepo;
 pub mod next;
@@ -98,6 +100,9 @@ pub struct SitePlan {
     pub root: String,
     /// `npm`, `pnpm`, `yarn` or `bun`; empty when nothing is installed.
     pub package_manager: String,
+    /// The runtime that builds and runs the app: `node-22`, or `bun-1.4`
+    /// (`bun-1.4-browser`) for a Bun app.
+    pub build_runtime: String,
 }
 
 impl SitePlan {
@@ -117,6 +122,8 @@ impl SitePlan {
             start_command: if ssr { self.start.clone() } else { None },
             static_directories: self.static_dirs.clone(),
             root: (self.root != ".").then(|| self.root.clone()),
+            build_runtime: serde_json::from_value(Value::String(self.build_runtime.clone())).ok(),
+            app_kind: None,
             variables: Vec::new(),
         }
     }
@@ -256,6 +263,8 @@ pub struct Ctx {
     pub root: String,
     pub pkg: Option<Pkg>,
     pub pm: pm::PackageManager,
+    /// A Bun app ([`bun::signal`]): its commands run with bun.
+    pub bun: bool,
     warnings: RefCell<Vec<Warning>>,
 }
 
@@ -391,14 +400,22 @@ impl Ctx {
             fallback: None,
             root: self.root.clone(),
             package_manager: if self.pkg.is_some() { self.pm.name().into() } else { String::new() },
+            build_runtime: if self.bun { bun::BUN } else { bun::NODE }.into(),
         }
     }
 
-    /// A `node` server plan: build script if any, `./` as the bundle.
+    /// The command that starts a built server file: `node <file>`, or
+    /// `bun <file>` in a Bun app.
+    pub fn start_file(&self, cmd: &str) -> String {
+        if self.bun { bun::start(cmd) } else { cmd.to_string() }
+    }
+
+    /// A `node` server plan: build script if any, `./` as the bundle
+    /// (`node <file>` starts with bun in a Bun app).
     pub fn node_plan(&self, start: &str, static_dirs: &[&str]) -> SitePlan {
         let build = if self.pkg().script("build").is_some() { self.run("build") } else { String::new() };
         SitePlan {
-            start: Some(start.into()),
+            start: Some(self.start_file(start)),
             static_dirs: Some(static_dirs.iter().map(|s| s.to_string()).collect()),
             ..self.plan("node", SiteAdapter::Ssr, build, "./")
         }
@@ -530,22 +547,7 @@ pub fn read_package_json(dir: &Path) -> Option<Pkg> {
 /// Detects the folder `dir` (see the module docs). Errors only for a
 /// `--root` that is not a folder inside `dir`.
 pub fn detect(dir: &Path, opts: DetectOpts) -> anyhow::Result<Detection> {
-    let (app_dir, root) = match &opts.root {
-        Some(r) => (monorepo::checked_root(dir, r)?, monorepo::root_label(r)),
-        None => (dir.to_path_buf(), ".".to_string()),
-    };
-    let mut ctx =
-        Ctx { dir: app_dir, root, pkg: None, pm: pm::PackageManager::Npm, warnings: RefCell::new(Vec::new()) };
-    if std::fs::symlink_metadata(ctx.dir.join("package.json")).is_ok_and(|m| m.file_type().is_symlink()) {
-        ctx.warn("symlink_ignored", "package.json is a symbolic link and was not read");
-    }
-    if let Some(text) = ctx.read("package.json") {
-        match Pkg::parse(&text) {
-            Some(p) => ctx.pkg = Some(p),
-            None => ctx.warn("package_json_invalid", "package.json is not valid JSON; it was ignored"),
-        }
-    }
-    ctx.pm = pm::detect(&ctx, dir);
+    let ctx = context(dir, &opts)?;
     let mut d = Detection {
         plan: None,
         source: "detected".into(),
@@ -573,6 +575,10 @@ pub fn detect(dir: &Path, opts: DetectOpts) -> anyhow::Result<Detection> {
             fallback: (!s.fallback_file.is_empty()).then_some(s.fallback_file),
             root: site.root.clone().unwrap_or_else(|| ctx.root.clone()),
             package_manager: ctx.pkg.as_ref().map_or(String::new(), |_| ctx.pm.name().into()),
+            build_runtime: match site.build_runtime {
+                Some(r) => r.as_str().into(),
+                None => bun::runtime(&ctx, ctx.bun, site.is_ssr()).into(),
+            },
         });
         d.source = "zarpa.json".into();
         d.rule = "zarpa_json".into();
@@ -604,15 +610,57 @@ pub fn detect(dir: &Path, opts: DetectOpts) -> anyhow::Result<Detection> {
             }
         }
     }
-    if d.plan.is_some() {
-        node::check_engines(&ctx);
-        if ctx.pm == pm::PackageManager::Bun && ctx.pkg.is_some() {
-            ctx.warn("bun_install", "bun.lock: the build installs with bun; check that your build image provides it");
+    if let Some(plan) = d.plan.as_mut() {
+        if d.source == "detected" {
+            plan.build_runtime = bun::runtime(&ctx, ctx.bun, plan.adapter == SiteAdapter::Ssr).into();
+        }
+        if !ctx.bun {
+            node::check_engines(&ctx);
         }
         d.variables = envscan::scan(&ctx);
     }
     d.warnings = ctx.warnings.into_inner();
     Ok(d)
+}
+
+/// The folder's context: `package.json`, the package manager and whether
+/// it is a Bun app (a Bun app without a bun lockfile installs with bun).
+fn context(dir: &Path, opts: &DetectOpts) -> anyhow::Result<Ctx> {
+    let (app_dir, root) = match &opts.root {
+        Some(r) => (monorepo::checked_root(dir, r)?, monorepo::root_label(r)),
+        None => (dir.to_path_buf(), ".".to_string()),
+    };
+    let mut ctx = Ctx {
+        dir: app_dir,
+        root,
+        pkg: None,
+        pm: pm::PackageManager::Npm,
+        bun: false,
+        warnings: RefCell::new(Vec::new()),
+    };
+    if std::fs::symlink_metadata(ctx.dir.join("package.json")).is_ok_and(|m| m.file_type().is_symlink()) {
+        ctx.warn("symlink_ignored", "package.json is a symbolic link and was not read");
+    }
+    if let Some(text) = ctx.read("package.json") {
+        match Pkg::parse(&text) {
+            Some(p) => ctx.pkg = Some(p),
+            None => ctx.warn("package_json_invalid", "package.json is not valid JSON; it was ignored"),
+        }
+    }
+    ctx.pm = pm::detect(&ctx, dir);
+    ctx.bun = bun::signal(&ctx).is_some();
+    if ctx.bun && ctx.pm != pm::PackageManager::Bun {
+        ctx.pm = pm::PackageManager::BunNoLock;
+    }
+    Ok(ctx)
+}
+
+/// The runtime a new site for the app in `dir` builds and runs on (what
+/// [`detect`] would plan): `bun-1.4` or `bun-1.4-browser` for a Bun app,
+/// else `node-22`. Writes no warning anywhere.
+pub fn build_runtime(dir: &Path, opts: DetectOpts, ssr: bool) -> anyhow::Result<&'static str> {
+    let ctx = context(dir, &opts)?;
+    Ok(bun::runtime(&ctx, ctx.bun, ssr))
 }
 
 /// The `site` of a valid `zarpa.json` in the folder; an invalid file is a

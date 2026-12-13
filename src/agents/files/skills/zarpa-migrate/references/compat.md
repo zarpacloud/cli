@@ -1,17 +1,17 @@
 # Compatibility
 
-Compatible with Appwrite: Zarpa answers the Appwrite REST API, so apps built with the official Appwrite SDKs keep working once pointed at `https://api.zarpa.run/v1` with a Zarpa project id and keys. New JavaScript and TypeScript code uses `@zarpa/sdk`. Supported SDK ranges: `appwrite` (web) `>=29.3.1 <30` and `node-appwrite` `>=32.1.0 <33`. Anything not served answers `501 general_not_implemented`.
+Zarpa answers the Appwrite REST API, so the official SDKs work by changing the endpoint, project id and keys. Supported SDK ranges: `appwrite` (web) `>=29.3.1 <30` and `node-appwrite` `>=32.1.0 <33`. Anything not served answers `501 general_not_implemented`.
 
 ## Services
 
 | Service | Status | Not served |
 | --- | --- | --- |
 | Databases / TablesDB | partial | relationship and spatial attributes, attribute updates, bulk writes, reads inside a transaction |
-| Account | partial | phone MFA, passkeys, account deletion |
+| Account | partial | magic URL, email or phone OTP, MFA, passkeys, phone sign-in, account deletion; OAuth2 only Google, GitHub, Microsoft |
 | Users | partial | identities, targets, MFA, JWTs, impersonation |
 | Teams | partial | team logs |
 | Storage | full | |
-| Functions | partial | templates, usage; runtimes `node-22`, `bun-1.3` only |
+| Functions | partial | templates, usage; runtimes `node-22`, `bun-1.4`, `bun-1.4-browser`, `bun-1.3` only |
 | Sites | partial | templates, usage; Node runtimes only |
 | Messaging | partial | email only (SMS, push, topics, subscribers, targets, cc/bcc, attachments not served) |
 | Realtime | partial | events for documents and rows only |
