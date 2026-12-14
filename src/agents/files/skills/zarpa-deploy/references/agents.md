@@ -21,7 +21,7 @@ One tool per area, each with an `op` argument; `op=help` returns the argument sh
 
 | Tool | For |
 | --- | --- |
-| `projects` | the projects this token reaches |
+| `projects` | the projects this token reaches; `templates`, and `create template=<id>` starts an app from one |
 | `schema` | collections, attributes, indexes as a compact one-line DSL; apply adds what is missing |
 | `docs` | documents of a collection (not documentation): list, get, create, update, delete one |
 | `perms` | collection permissions by preset: private, owner, `team:<id>`, public-read |
@@ -38,6 +38,8 @@ One tool per area, each with an `op` argument; `op=help` returns the argument sh
 The bridge adds two local tools that read only below the folder it started in: `deploy_dir` (deploy a function from a folder, after a key scan; up to 50 files, 256 KiB) and `doctor_local` (the key scan alone).
 
 Limits: 120 calls a minute and 4 at once per token. `fn op=deploy` and `site op=deploy` (and the `site` domain ops that change something) need the token's `deploy` scope. No tool creates keys or members, bulk-deletes or decides approvals.
+
+Edit a deployed app: `site op=files|read` (or `fn`) shows its code (never secret files; keys read `[redacted]`); `upload op=open opts={"from":"active"}` drafts from it, `op=add files={path: text|null}` changes or removes, `op=deploy` builds. MCP deploys are scanned for malware.
 
 ## Skills and instructions
 
