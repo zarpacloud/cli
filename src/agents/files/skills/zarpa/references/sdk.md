@@ -27,7 +27,7 @@ Thin helpers over those SDKs (peer dependencies `appwrite` `>=29.3.1 <30`, optio
 
 | Import | Use |
 | --- | --- |
-| `readServerConfig(process.env)` | adds `ZARPA_API_KEY`; refuses a `zpk_` there and refuses to run when `NEXT_PUBLIC_ZARPA_API_KEY` is set |
+| `readServerConfig(process.env)` | adds `SERVER_API_KEY` (else the older `ZARPA_API_KEY`); refuses a `zpk_` there and refuses to run when `NEXT_PUBLIC_SERVER_API_KEY` or `NEXT_PUBLIC_ZARPA_API_KEY` is set |
 | `createServerClient(cfg)` | key client: `{client, databases, users, teams...}`; throws in a browser |
 | `createGuestClient(publicCfg)` | reads only, as an anonymous visitor: public pages never use the key |
 | `createSessionClient(publicCfg, {session} or {jwt})` | SSR as the signed-in user |
@@ -39,6 +39,17 @@ Thin helpers over those SDKs (peer dependencies `appwrite` `>=29.3.1 <30`, optio
 | `domains(client)`, `tenants.createResolver(...)`, `tenants.hostOf(req)` | [customers' own domains](saas-domains.md) and host to tenant |
 
 Never pass the server config to client components or logs. Public pages read through the guest client so permissions decide what a visitor sees.
+
+## Local development
+
+An agent on the web reaches Zarpa over MCP and cannot write files on the person's computer. The person (or an agent working in the app folder) runs:
+
+```sh
+npx @zarpa/cli keys create --name local-dev --scopes documents.read --env-file .env.local --var SERVER_API_KEY --expires 90d
+npx @zarpa/cli env pull --with-project    # also ZARPA_ENDPOINT and ZARPA_PROJECT_ID
+```
+
+`keys create` writes only that line (file mode 0600), adds the file to `.gitignore` and never prints the key. Deployed apps get their key from a [generated variable](keys.md#managed-app-keys) instead.
 
 ## Errors
 

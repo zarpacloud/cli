@@ -12,6 +12,7 @@ The `zarpa` CLI deploys a folder's schema, functions and site (static or a Node 
 1. `npx @zarpa/cli whoami --json`; if there is no login, run `npx @zarpa/cli login --json`, relay the address and the code to the person, and wait while they approve in the browser. Never ask for a token.
 2. `npx @zarpa/cli link --dry-run --json`: show the person the plan (framework, static or server, config edits, variables). With consent, run `npx @zarpa/cli link` (add `--yes` only if the person agreed to the edits).
 3. Variables: `npx @zarpa/cli env list --json`. Missing secrets are set by the person with `npx @zarpa/cli env set NAME` in their own terminal (or the console). Generated and derived values (`generate`, `from`, `sameAs`) are filled by deploy.
+   Internal secrets (session, signing, the app's own key): generate them, never invent or type one: `npx @zarpa/cli env generate NAME --kind hex:32` (`--kind apikey --scopes documents.read` for the app's key, fewest scopes), or MCP `secret op=generate`. Only third-party keys (Stripe, Google...) need the person. Regenerating (`--overwrite`) needs the person's approval. See `references/variables-and-secrets.md`.
 4. `npx @zarpa/cli deploy --schema --functions --site` (only the parts that exist). It prints the site address and the preview address.
 5. On failure, read the `Fix:` line or the `fix` object and do what its `kind` says; see `references/errors.md`. Do not guess when there is no fix: read the build log tail it printed.
 6. `npx @zarpa/cli doctor --json` and report findings.
