@@ -35,7 +35,11 @@ The status object is `{siteId, label, host, url, defaultHost, defaultUrl, rename
 
 ## Limits
 
-- `site_subdomains`: chosen labels per organization.
-- `site_subdomain_renames`: changes per site in a 30-day window. The first choice is free.
+| Plan | `site_subdomains` (per organization) | `site_subdomain_renames` (per site, 30 days) |
+|---|---|---|
+| Free | 2 | 1 |
+| Pro | 10 | 3 |
+| Scale | 50 | 10 |
+| Team | 100 | 10 |
 
-Read the values for your plan in the console (Usage); they are not fixed here.
+The first choice is free; only changes count. Staff can raise either per organization.
