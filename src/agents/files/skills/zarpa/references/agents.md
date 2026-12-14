@@ -11,7 +11,7 @@ claude mcp add zarpa -- npx -y @zarpa/cli mcp          # Claude Code
 codex mcp add zarpa -- npx -y @zarpa/cli mcp           # Codex
 ```
 
-Cursor and other clients: `{"mcpServers": {"zarpa": {"command": "npx", "args": ["-y", "zarpa", "mcp"]}}}` in their MCP config (`.cursor/mcp.json` for Cursor).
+Cursor and other clients: `{"mcpServers": {"zarpa": {"command": "npx", "args": ["-y", "@zarpa/cli", "mcp"]}}}` in their MCP config (`.cursor/mcp.json` for Cursor).
 
 Remote clients that speak Streamable HTTP can call `POST <endpoint>/v1/zarpa/mcp` with `Authorization: Bearer zat_...`. Keep that token out of shared files.
 
