@@ -33,7 +33,7 @@ A folder acts only on a project chosen for it (`init` there, `link`, or `--proje
 
 ## With MCP tools
 
-Small apps: `site op=deploy id=<site> files={"index.html":"..."}` (max 256 KiB; `build="npm ci && npm run build" output=dist` builds on Zarpa), then `site op=status id=<site>` until ready (address and preview). Larger folders: the CLI. Code needs the deploy scope.
+Small apps: `site op=deploy id=<site> files={"index.html":"..."}` (max 256 KiB; `build="npm ci && npm run build" output=dist` builds on Zarpa), then `site op=status id=<site>` until ready (address and preview). Larger folders: the CLI; changing a deployed app: [Agents and MCP](agents.md). Code needs the deploy scope.
 
 ## Previews and rollback
 

@@ -17,7 +17,7 @@ These rules apply to every Zarpa repository (engine, web, cli, sdk, templates, s
 
 ## 3. Contracts: never break what others use
 External surfaces are contracts. Customers, SDKs, CLIs, agents and other modules already depend on them:
-- HTTP APIs: `/api`, `/v1` (Appwrite compat), `/api/appwrite`, `/api/supabase`, `/api/pocketbase`, GraphQL, OpenAPI.
+- HTTP APIs: `/api`, `/v1` (Appwrite compat), `/api/appwrite`, `/api/supabase`, `/api/pocketbase`, `/api/rpc`, OpenAPI.
 - MCP tools and the guide.
 - SDK public API, CLI commands, flags and `--json` output, `zarpa.json`.
 - Realtime frames, events, webhooks, error and fix ids.

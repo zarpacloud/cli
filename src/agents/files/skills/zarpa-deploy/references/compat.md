@@ -16,11 +16,24 @@ Zarpa answers the Appwrite REST API, so the official SDKs work by changing the e
 | Messaging | partial | email only (SMS, push, topics, subscribers, targets, cc/bcc, attachments not served) |
 | Realtime | partial | events for documents and rows only |
 | Videos | partial | HEVC and VP9 (H.264 only); realtime video channels |
-| Avatars, Locale, GraphQL | none | generate images in your app or a function; read the locale from the request; use REST |
+| Avatars, Locale | none | generate images in your app or a function; read the locale from the request |
 
 ## Zarpa additions
 
 Column rules, sub-teams (`parentId`), rooms, publishable keys (`zpk_`) with `requireClientKey`, key contexts (`server`/`browser`/`any`), signed file links, approvals for agents, `users.status.read`, `fix` in error bodies. Appwrite SDKs ignore what they do not know.
+
+## RPC API
+
+`POST /api/rpc` (Zarpa's own, beside `/v1`): one endpoint, the action in the body. Same credentials (`Authorization: Bearer <key|JWT>`, `X-Zarpa-Project`) and the same permissions as `/v1`.
+
+```json
+{"collection": "orders", "action": "search", "params": {"filter": ["|", ["status", "=", "paid"], ["total", ">", 100]], "fields": ["total"], "order": "total desc", "limit": 50}}
+```
+
+- Actions: `describe` (key with `collections.read`), `search` (`filter`, `fields`, `order`, `limit` ≤ 1000, `offset`, `total`), `read` (`ids`), `count`, `create` (`values`: object or list ≤ 100), `update` / `delete` (`id` or `ids` ≤ 100), `call` (`function`, `body`: a function execution).
+- `filter` is an Odoo domain: `[field, op, value]` terms ANDed; prefix `&`, `|`, `!`. Ops: `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, `like`, `ilike`, `=like`, `=ilike` (`%`), `contains` and `not` forms.
+- Batch: `{"calls": [≤ 20], "atomic": true}`: one transaction, all or nothing (no `call`). Each call counts as a request.
+- Answer `{"result": …}` / `{"results": […]}`; documents are `{id, createdAt, …, data: {…}}`. SDK: `rpc(client)`.
 
 ## Differences that bite
 

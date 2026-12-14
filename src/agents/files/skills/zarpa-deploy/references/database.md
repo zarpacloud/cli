@@ -40,7 +40,7 @@ Served: get, list, create, update, upsert, delete, increment, decrement, and wit
 
 ## Transactions
 
-`createTransaction`, then writes with `transactionId`, then `updateTransaction({ commit: true })` (or `rollback: true`). The commit applies every staged write in one database transaction: one failure rolls them all back. Permissions are checked when staged and again at commit. Reads inside a transaction are not served.
+`createTransaction`, then writes with `transactionId`, then `updateTransaction({ commit: true })` (or `rollback: true`). The commit applies every staged write in one database transaction: one failure rolls them all back. Permissions are checked when staged and again at commit. Reads inside a transaction are not served. An atomic `/api/rpc` batch reads and writes in one transaction ([compat](compat.md#rpc-api)).
 
 ## Counters
 
