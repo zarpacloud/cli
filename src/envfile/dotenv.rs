@@ -5,18 +5,58 @@ use super::{ENV_LOCAL, PROJECT_IGNORED, ensure_gitignore, replace_file};
 use anyhow::{Context, bail};
 use std::path::Path;
 
-/// A value as dotenv reads it back literally: bare when it only holds safe
-/// characters, else single-quoted (no `$` expansion). Values with a quote or
-/// a line break cannot be written safely and are refused.
-pub(super) fn env_value(name: &str, value: &str) -> anyhow::Result<String> {
-    let bare = value.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:@+,".contains(c));
-    if bare {
-        return Ok(value.to_string());
+/// Whether `name` is a plain variable name (`[A-Za-z_][A-Za-z0-9_]*`, at
+/// most 255 characters): nothing in it can start another line or end the
+/// name early.
+pub fn is_env_name(name: &str) -> bool {
+    name.len() <= 255
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A `NAME=value` line that dotenv (and Next.js, Vite) read back as
+/// exactly `value`, which never spills into another line:
+/// - bare when it only holds `[A-Za-z0-9_-./:@+,]`;
+/// - single-quoted (read literally: no `$` expansion, `#`, `"` and `\`
+///   kept) when it has no single quote and no line break;
+/// - double-quoted with `\n`/`\r` escapes when it has line breaks (a PEM
+///   public key), and no `"`, `\`, `$` or `'` that dotenv would not give
+///   back unchanged.
+///
+/// Anything else, and a name that is not [`is_env_name`], is refused;
+/// errors never show the value.
+pub(super) fn env_line(name: &str, value: &str) -> anyhow::Result<String> {
+    let shown = crate::term::line(name);
+    if !is_env_name(name) {
+        bail!("{shown} is not a variable name (letters, digits and _): nothing was written");
     }
-    if value.contains(['\'', '\n', '\r']) || value.chars().any(char::is_control) {
-        bail!("the value of {name} has a quote or a line break, which .env.local cannot hold safely");
+    if value.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:@+,".contains(c)) {
+        return Ok(format!("{name}={value}"));
     }
-    Ok(format!("'{value}'"))
+    let line_break = |c: char| matches!(c, '\n' | '\r');
+    let other_control = |c: char| (c.is_control() && !line_break(c)) || matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}');
+    if value.chars().any(other_control) {
+        bail!("the value of {shown} has a control character, which an env file cannot hold safely");
+    }
+    if !value.chars().any(line_break) && !value.contains('\'') {
+        return Ok(format!("{name}='{value}'"));
+    }
+    if value.contains(['"', '\\', '$', '\'']) {
+        bail!("the value of {shown} mixes quotes or line breaks in a way an env file cannot hold safely");
+    }
+    Ok(format!("{name}=\"{}\"", value.replace('\n', "\\n").replace('\r', "\\r")))
+}
+
+/// A value as [`env_line`] wrote it, read back: bare, `'literal'`, or
+/// `"with \n and \r escapes"`.
+pub fn read_value(raw: &str) -> String {
+    if let Some(v) = raw.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
+        return v.to_string();
+    }
+    match raw.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+        Some(v) => v.replace("\\n", "\n").replace("\\r", "\r"),
+        None => raw.to_string(),
+    }
 }
 
 /// Writes `pairs` into `<dir>/<file>`: a line of the same name is
@@ -32,8 +72,13 @@ pub fn merge_env_file(dir: &Path, file: &str, pairs: &[(String, String)]) -> any
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
     let mut lines: Vec<String> = current.lines().map(str::to_string).collect();
+    for (i, (name, _)) in pairs.iter().enumerate() {
+        if pairs[..i].iter().any(|(n, _)| n == name) {
+            bail!("{} is given twice: nothing was written", crate::term::line(name));
+        }
+    }
     for (name, value) in pairs {
-        let line = format!("{name}={}", env_value(name, value)?);
+        let line = env_line(name, value)?;
         let at = lines.iter().position(|l| {
             let l = l.trim_start();
             let l = l.strip_prefix("export ").unwrap_or(l);

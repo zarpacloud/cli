@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 mod dotenv;
-use dotenv::env_value;
-pub use dotenv::{merge_env_file, merge_env_local};
+use dotenv::env_line;
+pub use dotenv::{is_env_name, merge_env_file, merge_env_local, read_value};
 
 /// Folder (inside the project) for files `zarpa` owns.
 pub const ZARPA_DIR: &str = ".zarpa";
@@ -441,7 +441,7 @@ pub fn write_env_local(dir: &Path, vars: &[EnvEntry]) -> anyhow::Result<()> {
         if v.secret {
             text.push_str("# secret\n");
         }
-        text.push_str(&format!("{}={}\n", v.name, env_value(&v.name, &v.value)?));
+        text.push_str(&format!("{}\n", env_line(&v.name, &v.value)?));
     }
     ensure_gitignore(dir, &PROJECT_IGNORED, "# Local settings and zarpa state: never commit them.")?;
     replace_file(dir, ENV_LOCAL, text.as_bytes(), 0o600)
@@ -475,10 +475,7 @@ pub fn read_env_local(dir: &Path) -> anyhow::Result<Vec<(String, String)>> {
         .lines()
         .filter(|l| !l.trim_start().starts_with('#') && !l.trim().is_empty())
         .filter_map(|l| l.split_once('='))
-        .map(|(k, v)| {
-            let v = v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')).unwrap_or(v);
-            (k.to_string(), v.to_string())
-        })
+        .map(|(k, v)| (k.to_string(), read_value(v)))
         .collect())
 }
 
