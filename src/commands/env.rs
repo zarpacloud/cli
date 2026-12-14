@@ -10,13 +10,17 @@
 //!   value comes from. Values are never printed, not even public ones.
 //! - `pull` writes the site's non-secret values into `.env.local`, keeping
 //!   every other line of the file; secret values never leave the engine.
+//!   `--with-project` adds the engine and project ids (not secret).
 //! - `unset NAME` deletes the variable.
+//! - `generate NAME --kind <kind>` has the engine make a value it never
+//!   shows (see [`super::env_generate`]).
+pub use super::env_input::MAX_VALUE_BYTES;
+use super::env_input::read_value;
+use super::env_targets::{ensure_target, targets_for};
 use super::{CliEnv, Failure, finish, project_target, read_manifest, runtime, usage, vouch_explicit};
 use crate::console::ConsoleApi;
-use crate::envfile;
 use crate::exit;
-use crate::http::Secret;
-use crate::manifest::{Manifest, Mode};
+use crate::manifest::Mode;
 use crate::project::{KeySource, ProjectApi};
 use crate::term;
 use crate::vars::{self, EngineVar, Target, ToSet, VarValue, Written};
@@ -37,6 +41,9 @@ pub enum EnvAction {
     Unset {
         name: String,
     },
+    /// `pull --with-project`: also the engine and project ids.
+    PullWithProject,
+    Generate(super::env_generate::GenerateOpts),
 }
 
 /// Parsed `zarpa env` flags.
@@ -58,91 +65,6 @@ pub fn run(args: &EnvArgs, env: CliEnv, input: &mut dyn Read, out: &mut dyn Writ
     let result = env_cmd(args, env, input, out, err);
     finish("env", result, err)
 }
-
-/// The targets a name belongs to: the flag's, else every declared target
-/// of its `sameAs` group, else the site.
-fn targets_for(m: &Manifest, args: &EnvArgs, name: &str) -> Result<Vec<(Target, bool)>, Failure> {
-    if let Some(s) = &args.site {
-        return Ok(vec![(Target::Site(s.clone()), secret_of(m, &Target::Site(s.clone()), name))]);
-    }
-    if let Some(f) = &args.function {
-        return Ok(vec![(Target::Function(f.clone()), secret_of(m, &Target::Function(f.clone()), name))]);
-    }
-    for group in vars::groups(m) {
-        if group.iter().any(|(_, v)| v.name == name) {
-            return Ok(group.into_iter().map(|(t, v)| (t, v.is_secret())).collect());
-        }
-    }
-    match &m.site {
-        Some(s) => Ok(vec![(Target::Site(s.id.clone()), true)]),
-        None => Err(usage(format!(
-            "{} is not declared in zarpa.json: name the target with --site <id> or --function <id>",
-            term::line(name)
-        ))),
-    }
-}
-
-/// The declared `secret` flag (true for an undeclared name).
-fn secret_of(m: &Manifest, t: &Target, name: &str) -> bool {
-    vars::declared(m).into_iter().find(|(dt, v)| dt == t && v.name == name).is_none_or(|(_, v)| v.is_secret())
-}
-
-/// Reads the value: a prompt with the echo off on a terminal, else all of
-/// stdin (one trailing newline dropped).
-fn read_value(args: &EnvArgs, name: &str, input: &mut dyn Read, err: &mut dyn Write) -> Result<Secret, Failure> {
-    let raw = if args.tty {
-        // The terminal's echo is off while the value is typed (rpassword
-        // on Unix and Windows alike); it is never echoed or logged. Ctrl-C
-        // during the prompt turns the echo back on before exiting.
-        let _ = err.flush();
-        restore_echo_on_interrupt();
-        rpassword::prompt_password(format!("Value for {name} (typing is hidden): "))
-            .map_err(|e| usage(format!("cannot read the value from the terminal ({e}); pipe it on stdin instead")))?
-    } else {
-        let mut buf = Vec::new();
-        input
-            .take(MAX_VALUE_BYTES + 1)
-            .read_to_end(&mut buf)
-            .map_err(|e| usage(format!("cannot read the value from stdin: {e}")))?;
-        if buf.len() as u64 > MAX_VALUE_BYTES {
-            return Err(usage(format!("the value is larger than {} KB", MAX_VALUE_BYTES / 1024)));
-        }
-        String::from_utf8(buf).map_err(|_| usage("the value is not UTF-8 text"))?
-    };
-    let value = raw.strip_suffix('\n').map(|v| v.strip_suffix('\r').unwrap_or(v)).unwrap_or(&raw).to_string();
-    if value.is_empty() {
-        return Err(usage(
-            "the value is empty: type it at the prompt or pipe it (printf %s \"$VALUE\" | zarpa env set NAME)",
-        ));
-    }
-    Ok(Secret::new(value))
-}
-
-/// The largest value `env set` takes (the engine's own limit is lower).
-pub const MAX_VALUE_BYTES: u64 = 64 * 1024;
-
-/// Ctrl-C at the hidden prompt would leave the terminal without echo:
-/// the terminal's settings are saved first and put back on the signal.
-#[cfg(unix)]
-fn restore_echo_on_interrupt() {
-    use std::os::fd::AsRawFd;
-    let Ok(tty) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty") else { return };
-    let mut saved = std::mem::MaybeUninit::<libc::termios>::uninit();
-    // SAFETY: tcgetattr fills `saved` for a valid terminal fd.
-    if unsafe { libc::tcgetattr(tty.as_raw_fd(), saved.as_mut_ptr()) } != 0 {
-        return;
-    }
-    // SAFETY: initialized by the successful call above.
-    let saved = unsafe { saved.assume_init() };
-    let _ = ctrlc::set_handler(move || {
-        // SAFETY: restores the settings read above on the same terminal.
-        unsafe { libc::tcsetattr(tty.as_raw_fd(), libc::TCSANOW, &saved) };
-        std::process::exit(130);
-    });
-}
-
-#[cfg(not(unix))]
-fn restore_echo_on_interrupt() {}
 
 fn env_cmd(
     args: &EnvArgs,
@@ -315,63 +237,11 @@ fn env_cmd(
                 }
             }
         }
-        EnvAction::Pull => {
-            let site = m.site.as_ref().ok_or_else(|| usage("zarpa.json declares no site"))?;
-            let t = Target::Site(site.id.clone());
-            let public: Vec<(String, String)> = list_of(&t)?
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|e| !e.secret)
-                .filter_map(|e| e.value.map(|v| (e.key, v)))
-                .collect();
-            let n = public.len();
-            envfile::merge_env_local(&args.dir, &public).map_err(|e| runtime(format!("{e:#}")))?;
-            if args.json {
-                let names: Vec<&str> = public.iter().map(|(k, _)| k.as_str()).collect();
-                writeln!(out, "{}", json!({"ok": true, "file": envfile::ENV_LOCAL, "names": names})).map_err(io)?;
-            } else {
-                writeln!(
-                    out,
-                    "{n} public variable(s) written to {}; secret values stay on the engine",
-                    envfile::ENV_LOCAL
-                )
-                .map_err(io)?;
-            }
+        EnvAction::Generate(g) => return super::env_generate::run(args, g, &m, &api, input, out, err),
+        EnvAction::Pull | EnvAction::PullWithProject => {
+            let with_project = args.action == EnvAction::PullWithProject;
+            super::env_pull::pull(args, &m, &api, with_project, out)?;
         }
     }
     Ok(exit::OK)
-}
-
-/// Variables need their site or function: a declared one that does not
-/// exist yet is created with its zarpa.json settings (no deployment).
-fn ensure_target(api: &ProjectApi, m: &Manifest, t: &Target) -> Result<(), Failure> {
-    let path = t.path().map_err(runtime)?;
-    let parent = path.trim_end_matches("/variables");
-    if api.get_opt(parent).map_err(|e| super::hosting::engine(&t.label(), &e))?.is_some() {
-        return Ok(());
-    }
-    match t {
-        Target::Site(id) => {
-            let site = m.site.as_ref().filter(|s| &s.id == id).ok_or_else(|| {
-                usage(format!("site {} does not exist and zarpa.json does not declare it", term::line(id)))
-            })?;
-            super::site::upsert(api, site, parent)?;
-        }
-        Target::Function(id) => {
-            let f = m.functions.iter().find(|f| &f.id == id).ok_or_else(|| {
-                usage(format!("function {} does not exist and zarpa.json does not declare it", term::line(id)))
-            })?;
-            if let super::functions::Upsert::Approval(a) = super::functions::upsert(api, f, parent)? {
-                return Err(Failure(
-                    exit::RUNTIME,
-                    format!(
-                        "function {} waits for approval {} before its variables can be set",
-                        term::line(id),
-                        term::line(&a)
-                    ),
-                ));
-            }
-        }
-    }
-    Ok(())
 }

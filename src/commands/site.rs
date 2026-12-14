@@ -266,7 +266,7 @@ fn upsert_with(api: &ProjectApi, site: &Site, path: &str, runtime: &str) -> Resu
 pub(crate) fn deploy(
     api: &ProjectApi,
     p: Prepared,
-    vars: &[crate::vars::ToSet],
+    vars: &mut super::deploy_writes::VarWrites,
     known: &mut dyn crate::vars::Known,
     preview: bool,
     wait: Wait,
@@ -281,7 +281,7 @@ pub(crate) fn deploy(
     };
     writeln!(out, "{what}: {done}").map_err(io)?;
     let target = crate::vars::Target::Site(p.site.id.clone());
-    super::deploy::write_vars(api, vars, &target, known, out)?;
+    super::deploy_writes::write_vars(api, vars, &target, known, out)?;
     hosting::print_skipped(&what, &p.packed, out)?;
     let mut fields = p.fields.clone();
     fields.push(("activate", (!preview).to_string()));

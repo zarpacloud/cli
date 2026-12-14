@@ -27,12 +27,15 @@ use std::sync::LazyLock;
 
 mod game;
 mod game_checks;
+mod gen_kind;
 pub mod input_schema;
+pub mod key_scopes;
 pub use game::{
     BoardOperator, BoardReset, BoardSort, DEFAULT_TICK_HZ, DEFAULT_WORKER_RUNTIME, LeaderboardDecl, QueueDecl,
     RoomRule, RoomWorker, StateWriters, WORKER_EXTENSIONS, WORKER_MEMORY_SPECS, default_function_id, enum_str,
     memory_specification, room_workers, worker_of,
 };
+pub use gen_kind::{GEN_BYTES, GEN_KINDS, GEN_PASSWORD_CHARS, GEN_RSA_BITS, Gen};
 
 /// The manifest JSON Schema, also published for editors.
 pub const SCHEMA: &str = include_str!("../schema/zarpa.schema.json");
@@ -864,7 +867,7 @@ pub type FunctionVariable = Variable;
 /// A variable of the site or of a function (version 2). Its value is never
 /// in the file, except a non-secret `default`; it comes from the person
 /// (`zarpa env set`), or from one source: `generate`, `from` or `sameAs`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Variable {
     pub name: String,
@@ -881,6 +884,9 @@ pub struct Variable {
     pub default: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generate: Option<Gen>,
+    /// The scopes of a `generate: "apikey"` key (required there, only there).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Builtin>,
     /// `site:NAME` or `function:<id>:NAME`.
@@ -918,16 +924,6 @@ impl Variable {
 pub enum VarDescription {
     Text(String),
     Localized(EnvDescription),
-}
-
-/// A random value the CLI sets once and never prints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Gen {
-    /// 32 random bytes, hex.
-    Hex32,
-    /// 32 random bytes, base64url without padding.
-    Base64url32,
 }
 
 /// A value Zarpa knows about the project.
@@ -2034,6 +2030,7 @@ fn check_variable(m: &Manifest, v: &Variable, list_at: &str, at: &str, out: &mut
             format!("variable {name} holds {what}, which is always secret; remove \"secret\": false"),
         ));
     }
+    gen_kind::check(m, v, at, out);
     if let Some(raw) = &v.same_as {
         check_same_as(m, v, raw, list_at, at, out);
     }

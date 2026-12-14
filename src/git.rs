@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod ignore;
+
 /// Message of the first commit.
 pub const FIRST_COMMIT_MESSAGE: &str = "Initial commit";
 

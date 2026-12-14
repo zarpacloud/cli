@@ -526,7 +526,7 @@ fn a_new_shared_value_reaches_every_member_in_one_run() {
         .lock()
         .unwrap()
         .iter()
-        .map(|b| serde_json::from_str::<Value>(b).unwrap()["value"].as_str().unwrap().to_string())
+        .filter_map(|b| serde_json::from_str::<Value>(b).unwrap()["value"].as_str().map(str::to_string))
         .collect();
     assert_eq!(values[0], values[1]);
     assert!(out.contains("function digest variable SHARED_SECRET: set"), "{out}");
