@@ -1,10 +1,12 @@
 //! `zarpa import`: moving a project from another backend into Zarpa.
 pub mod appwrite;
+mod documents;
 pub mod firebase;
 pub mod pocketbase;
 pub mod report;
 pub mod state;
 pub mod supabase;
+mod users;
 
 use crate::http::ApiError;
 use crate::project::Created;

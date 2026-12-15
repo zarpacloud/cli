@@ -181,14 +181,213 @@ fn documents_by_cursor_keep_ids_and_permissions() {
     target_create(&target, &bodies);
     let (code, out, err) = w.run(&target, &w.args(&source, "data"));
     assert_eq!(code, exit::OK, "{out}\n{err}");
-    let docs: Vec<Value> = bodies.lock().unwrap().iter().map(|(_, b)| serde_json::from_str(b).unwrap()).collect();
-    assert_eq!(docs.len(), 101);
-    assert_eq!(docs[100]["documentId"], "d100");
-    assert_eq!(docs[0]["permissions"], json!(["read(\"user:u1\")"]));
+    let b = bodies.lock().unwrap().clone();
+    let sent: Vec<(&str, Value)> = b.iter().map(|(p, b)| (p.as_str(), serde_json::from_str(b).unwrap())).collect();
+    // The first page is one transaction; the last one, a single document, goes alone.
+    let paths: Vec<&str> = sent.iter().map(|(p, _)| *p).collect();
     assert_eq!(
-        docs[0]["data"],
-        json!({"title": "t0", "$createdAt": "2026-01-01T00:00:00.000+00:00", "$updatedAt": "2026-01-02T00:00:00.000+00:00"})
+        paths,
+        [
+            "/v1/databases/transactions",
+            "/v1/databases/transactions/x/operations",
+            "/v1/databases/transactions/x",
+            "/v1/databases/main/collections/notes/documents"
+        ]
     );
+    let ops = sent[1].1["operations"].as_array().unwrap();
+    let ids: Vec<&str> = ops.iter().map(|o| o["documentId"].as_str().unwrap()).collect();
+    assert_eq!(ids, (0..100).map(|i| format!("d{i:03}")).collect::<Vec<_>>(), "in the source's order");
+    assert_eq!(
+        ops[0],
+        json!({"action": "create", "databaseId": "main", "collectionId": "notes", "documentId": "d000",
+            "data": {"title": "t0", "$permissions": ["read(\"user:u1\")"],
+                "$createdAt": "2026-01-01T00:00:00.000+00:00", "$updatedAt": "2026-01-02T00:00:00.000+00:00"}})
+    );
+    assert_eq!(sent[2].1, json!({"commit": true}));
+    let last = &sent[3].1;
+    assert_eq!(
+        (last["documentId"].clone(), last["permissions"].clone()),
+        (json!("d100"), json!(["read(\"user:u1\")"]))
+    );
+    assert_eq!(
+        last["data"],
+        json!({"title": "t100", "$createdAt": "2026-01-01T00:00:00.000+00:00", "$updatedAt": "2026-01-02T00:00:00.000+00:00"})
+    );
+}
+
+/// A source with one page of three documents.
+fn three_documents(s: &MockServer) {
+    schema_source(s);
+    let page = json!({"total": 3, "documents": [doc(1), doc(2), doc(3)]});
+    source_get(s, "/v1/databases/main/collections/notes/documents", page);
+}
+
+fn counts(w: &World) -> Value {
+    serde_json::from_str::<Value>(&w.state()).unwrap()["counts"]["documents/main/notes"].clone()
+}
+
+#[test]
+fn refused_batch_goes_one_by_one_and_names_the_failure() {
+    let (source, target) = (MockServer::start(), MockServer::start());
+    three_documents(&source);
+    let w = world(&target);
+    let refuse = |path: &'static str, id: &'static str, status: u16, kind: &'static str| {
+        target.mock(|when, then| {
+            when.method(POST).path(path).json_body_includes(json!({"documentId": id}).to_string());
+            then.status(status).json_body(json!({"message": "ana@example.com", "code": status, "type": kind}));
+        });
+    };
+    let single = "/v1/databases/main/collections/notes/documents";
+    refuse(single, "d002", 409, "document_already_exists");
+    refuse(single, "d003", 400, "document_invalid_structure");
+    target.mock(|when, then| {
+        when.method(PATCH).path("/v1/databases/transactions/x");
+        then.status(409).json_body(json!({"message": "no", "code": 409, "type": "transaction_conflict"}));
+    });
+    let dropped = target.mock(|when, then| {
+        when.method(DELETE).path("/v1/databases/transactions/x");
+        then.status(204);
+    });
+    target_create(&target, &Arc::new(Mutex::new(Vec::new())));
+    let (code, out, err) = w.run(&target, &w.args(&source, "data"));
+    assert_eq!(code, exit::RUNTIME, "the refused document is reported: {out}\n{err}");
+    let c = counts(&w);
+    assert_eq!([&c["read"], &c["imported"], &c["existed"], &c["failed"]], [3, 1, 1, 1], "{c}");
+    assert!(out.contains("document main/notes/d003") && out.contains("document_invalid_structure (400)"), "{out}");
+    assert!(!out.contains("ana@example.com"), "{out}");
+    assert_eq!(dropped.calls(), 1);
+}
+
+#[test]
+fn engine_without_transactions_is_asked_once_per_collection() {
+    let (source, target) = (MockServer::start(), MockServer::start());
+    schema_source(&source);
+    let first: Vec<Value> = (0..100).map(doc).collect();
+    source.mock(|when, then| {
+        when.method(GET)
+            .path("/v1/databases/main/collections/notes/documents")
+            .is_true(|r| !r.uri().to_string().contains("cursorAfter"));
+        then.status(200).json_body(json!({"total": 102, "documents": first}));
+    });
+    source.mock(|when, then| {
+        when.method(GET)
+            .path("/v1/databases/main/collections/notes/documents")
+            .is_true(|r| r.uri().to_string().contains("cursorAfter"));
+        then.status(200).json_body(json!({"total": 102, "documents": [doc(100), doc(101)]}));
+    });
+    let w = world(&target);
+    let asked = target.mock(|when, then| {
+        when.method(POST).path("/v1/databases/transactions");
+        then.status(501).json_body(json!({"message": "no", "code": 501, "type": "general_not_implemented"}));
+    });
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    target_create(&target, &bodies);
+    let (code, out, err) = w.run(&target, &w.args(&source, "data"));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert_eq!((asked.calls(), bodies.lock().unwrap().len()), (1, 102));
+    assert_eq!(counts(&w)["imported"], 102);
+}
+
+/// Two users with a password and a phone (the first one verified), one with
+/// only a phone and one without.
+fn users_with_phones(s: &MockServer) {
+    let users = json!([
+        {"$id": "u_pass", "email": "ana@example.com", "password": ARGON, "hash": "argon2", "hashOptions": {},
+         "phone": "+593900000001", "phoneVerification": true},
+        {"$id": "u_new", "email": "bo@example.com", "password": BCRYPT, "hash": "bcrypt", "hashOptions": {},
+         "phone": "+593900000002", "phoneVerification": false},
+        {"$id": "u_phone", "password": "", "phone": "+593900000003", "phoneVerification": true},
+        {"$id": "u_none", "email": "cy@example.com", "password": ARGON, "hash": "argon2", "hashOptions": {}, "phone": ""}
+    ]);
+    source_get(s, "/v1/users", json!({"total": 4, "users": users}));
+}
+
+/// The answer of a user's phone verification route: the user with `phone`.
+fn phone_route(t: &MockServer, uid: &str, phone: &str, bodies: &Arc<Mutex<Vec<(String, String)>>>) {
+    t.mock(|when, then| {
+        when.method(PATCH).path(format!("/v1/users/{uid}/verification/phone")).is_true(recorder(bodies));
+        then.status(200).json_body(json!({"$id": uid, "phone": phone}));
+    });
+}
+
+#[test]
+fn phone_of_a_user_with_password_is_kept() {
+    let (source, target) = (MockServer::start(), MockServer::start());
+    users_with_phones(&source);
+    let w = world(&target);
+    let (created, verified) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    phone_route(&target, "u_pass", "+593900000001", &verified);
+    phone_route(&target, "u_new", "+593900000002", &verified);
+    phone_route(&target, "u_phone", "+593900000003", &verified);
+    target_create(&target, &created);
+    let (code, out, err) = w.run(&target, &w.args(&source, "users"));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let phones: Vec<Value> = created
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, b)| serde_json::from_str::<Value>(b).unwrap()["phone"].clone())
+        .collect();
+    assert_eq!(phones, [json!("+593900000001"), json!("+593900000002"), json!("+593900000003"), Value::Null]);
+    let marked: Vec<(String, bool)> = verified
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(p, b)| (p.clone(), serde_json::from_str::<Value>(b).unwrap()["phoneVerification"].as_bool().unwrap()))
+        .collect();
+    let route = |u: &str| format!("/v1/users/{u}/verification/phone");
+    // Checked first; only a phone that was verified is marked so.
+    assert_eq!(
+        marked,
+        [
+            (route("u_pass"), false),
+            (route("u_pass"), true),
+            (route("u_new"), false),
+            (route("u_phone"), false),
+            (route("u_phone"), true)
+        ]
+    );
+}
+
+#[test]
+fn phone_the_engine_drops_is_reported_and_never_verified() {
+    let (source, target) = (MockServer::start(), MockServer::start());
+    users_with_phones(&source);
+    let w = world(&target);
+    let verified = Arc::new(Mutex::new(Vec::new()));
+    phone_route(&target, "u_pass", "", &verified);
+    phone_route(&target, "u_new", "", &verified);
+    phone_route(&target, "u_phone", "+593900000003", &verified);
+    target_create(&target, &Arc::new(Mutex::new(Vec::new())));
+    let (code, out, err) = w.run(&target, &w.args(&source, "users"));
+    assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+    assert!(out.contains("user u_pass: phone") && out.contains("user u_new: phone"), "{out}");
+    assert!(out.contains("phone_not_kept") && !out.contains("user u_phone"), "{out}");
+    let b = verified.lock().unwrap().clone();
+    assert!(b.iter().all(|(p, b)| p.contains("u_phone") || b.contains("false")), "{b:?}");
+    assert!(!out.contains("+5939") && !err.contains("+5939") && !w.state().contains("+5939"), "a phone leaked");
+}
+
+#[test]
+fn change_waiting_for_approval_is_reported_not_counted_as_done() {
+    let (source, target) = (MockServer::start(), MockServer::start());
+    let users = json!([{"$id": "u1", "email": "ana@example.com", "password": ARGON, "hash": "argon2", "hashOptions": {},
+        "labels": ["admin"], "status": false}]);
+    source_get(&source, "/v1/users", json!({"total": 1, "users": users}));
+    let w = world(&target);
+    target.mock(|when, then| {
+        when.method(PUT).path("/v1/users/u1/labels");
+        then.status(202).json_body(json!({"type": "approval_required", "approvalId": "ap1"}));
+    });
+    let blocked = target.mock(|when, then| {
+        when.method(PATCH).path("/v1/users/u1/status");
+        then.status(200).json_body(json!({"$id": "u1"}));
+    });
+    target_create(&target, &Arc::new(Mutex::new(Vec::new())));
+    let (code, out, err) = w.run(&target, &w.args(&source, "users"));
+    assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+    assert!(out.contains("user u1: labels") && out.contains("approval_required"), "{out}");
+    assert_eq!(blocked.calls(), 1, "the parts after the one that waits are still written");
 }
 
 fn users_source(s: &MockServer) {
