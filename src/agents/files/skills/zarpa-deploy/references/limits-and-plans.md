@@ -6,7 +6,7 @@ Plans set limits per organization or project. Read the current values in the con
 
 - Projects per organization, requests per minute, monthly traffic (egress) and monthly requests, database and file storage, monthly active users, the largest `limit()` per list.
 - Functions: on or off, monthly executions and GB-seconds, timeout, concurrent runs, deployments kept per function.
-- Sites: number of sites, size per site, deployments kept; apps with a server need a plan with functions.
+- Sites: number of sites, size per site, deployments kept; apps with a server need a plan with functions. Chosen subdomain labels per organization and renames per site in 30 days (`site_subdomains`, `site_subdomain_renames`; [subdomains](subdomains.md)).
 - Custom domains per project (`custom_domains`): Free 0, Pro 10, Team 50.
 - Wildcard domains per project (`wildcard_domains`): Free 0, Pro 1, Team 5; new names under each wildcard per day (`wildcard_hosts_day`): Pro 1 000, Team 2 000 registered by API, half that for names first seen in traffic, then `429` for new names ([tenants](saas-domains.md#tenants-under-a-wildcard)). Internal and dedicated plans: no cap.
 - Realtime: open connections per project, messages per month; rooms: members per room, message size, frames per second, state size.

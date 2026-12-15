@@ -193,6 +193,11 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     if let Some(p) = site_plan {
         site::deploy(&api, p, &mut writes, &mut known, args.preview, args.wait, out)?;
     }
+    // After the upload: the site is live at its default address before its
+    // chosen label moves.
+    if let Some(site) = m.site.as_ref().filter(|_| args.site) {
+        super::subdomain_apply::apply_declared(&api, site, args.preview, out)?;
+    }
     writes.finish(out)?;
     Ok(exit::OK)
 }

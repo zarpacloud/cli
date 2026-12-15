@@ -1,6 +1,6 @@
 # Sites
 
-A site is either **static** (the build output is served as files) or an **app with a server** (`adapter: "ssr"`: a process that listens on `$PORT`). Sites are served on their own domain, apart from the API: a default host (`npx @zarpa/cli site open`) and a preview host per deployment (pinned, `noindex`; [deploy](deploy.md#previews-and-rollback)).
+A site is either **static** (the build output is served as files) or an **app with a server** (`adapter: "ssr"`: a process that listens on `$PORT`). Sites are served on their own domain, apart from the API: a default host (`npx @zarpa/cli site open`), an optional chosen label ([subdomains](subdomains.md)) and a preview host per deployment (pinned, `noindex`; [deploy](deploy.md#previews-and-rollback)).
 
 ## Static
 
