@@ -5,9 +5,9 @@
 //! Phases, in order (`--only` picks some): `schema` (databases,
 //! collections with attributes, indexes and permissions, buckets),
 //! `users` (with their password hashes, through the engine's hash import
-//! routes, then labels, status, verification and preferences), `teams`
-//! (with confirmed memberships), `data` (documents by cursor, keeping
-//! `$id`, `$permissions` and dates), `files` (keeping ids and
+//! routes, then labels, status, phone, verification and preferences),
+//! `teams` (with confirmed memberships), `data` (documents by cursor, in
+//! batches, keeping `$id`, `$permissions` and dates), `files` (keeping ids and
 //! permissions), `code` (the active deployment of each function and site,
 //! downloaded into `appwrite-code/` to deploy with zarpa). Sessions are not
 //! copied: people sign in again.
@@ -17,15 +17,17 @@
 //! item already on Zarpa (`409`) counts as existing, never twice. Nothing
 //! personal is printed or stored: ids, counts and error kinds only.
 use super::state::{State, add_checksum};
-use super::{tally, target_failure};
+pub use super::users::user_import;
+use super::users::{HashPhones, user_extras};
+use super::{documents, tally, target_failure};
 use crate::apply;
 use crate::console::seg;
 use crate::http::ApiError;
 use crate::manifest::{Bucket, Collection, Database, SeedMember};
-use crate::project::{Created, Method, ProjectApi};
+use crate::project::{Created, ProjectApi};
 use crate::term;
 use anyhow::Context;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
 
@@ -35,9 +37,6 @@ pub const PAGE: usize = 100;
 pub const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 /// Every phase, in order.
 pub const PHASES: [&str; 6] = ["schema", "users", "teams", "data", "files", "code"];
-
-/// Document fields that belong to the source, not the data.
-const SOURCE_FIELDS: [&str; 4] = ["$databaseId", "$collectionId", "$sequence", "$tenant"];
 
 /// The phases `--only` names (all when `None`).
 pub fn phases(only: Option<&str>) -> Result<Vec<&'static str>, String> {
@@ -226,78 +225,29 @@ fn schema(src: &ProjectApi, dst: &ProjectApi, state: &mut State) -> anyhow::Resu
     Ok(())
 }
 
-/// The engine route and body that import one Appwrite user with its hash.
-/// `Err(reason)` for a hash Zarpa does not take.
-pub fn user_import(u: &Value) -> Result<(String, Value), String> {
-    let uid = id(u);
-    let text = |k: &str| u.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-    let mut body = json!({"userId": uid});
-    for k in ["email", "name"] {
-        if let Some(v) = text(k) {
-            body[k] = json!(v);
+/// Reads `path` page by page from the state's cursor `key`, giving each page
+/// to `each` (which moves the cursor) and saving the state after it.
+fn pages(
+    src: &ProjectApi,
+    dir: &Path,
+    state: &mut State,
+    key: &str,
+    path: &str,
+    field: &str,
+    mut each: impl FnMut(&mut State, &[Value]) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    loop {
+        let after = state.cursors.get(key).cloned();
+        let page = src.page(path, field, after.as_deref(), PAGE).map_err(src_err(field))?;
+        each(state, &page)?;
+        state.save(dir)?;
+        if page.len() < PAGE {
+            return Ok(());
         }
     }
-    let Some(hash) = text("password") else {
-        // OAuth, phone or anonymous users have no password.
-        if let Some(p) = text("phone") {
-            body["phone"] = json!(p);
-        }
-        return Ok(("/users".into(), body));
-    };
-    body["password"] = json!(hash);
-    let opt = u.get("hashOptions").cloned().unwrap_or(Value::Null);
-    let o = |k: &str| opt.get(k).cloned().unwrap_or(Value::Null);
-    let algo = text("hash").or_else(|| opt.get("type").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
-    let route = match algo.as_str() {
-        "argon2" => "argon2",
-        "bcrypt" => "bcrypt",
-        "md5" => "md5",
-        "phpass" => "phpass",
-        "sha" => {
-            if let Some(v) = opt.get("version").and_then(Value::as_str) {
-                body["passwordVersion"] = json!(v);
-            }
-            "sha"
-        }
-        "scrypt" => {
-            body["passwordSalt"] = o("salt");
-            body["passwordCpu"] = o("costCpu");
-            body["passwordMemory"] = o("costMemory");
-            body["passwordParallel"] = o("costParallel");
-            body["passwordLength"] = o("length");
-            "scrypt"
-        }
-        "scryptMod" | "scrypt-modified" => {
-            body["passwordSalt"] = o("salt");
-            body["passwordSaltSeparator"] = o("saltSeparator");
-            body["passwordSignerKey"] = o("signerKey");
-            "scrypt-modified"
-        }
-        other => return Err(format!("password hash {} is not one Zarpa imports", term::line(other))),
-    };
-    Ok((format!("/users/{route}"), body))
 }
 
-/// Labels, blocked status, verification and preferences of a new user.
-fn user_extras(dst: &ProjectApi, u: &Value) -> Result<(), ApiError> {
-    let path = format!("/users/{}", seg(&id(u))?);
-    if let Some(labels) = u.get("labels").and_then(Value::as_array).filter(|l| !l.is_empty()) {
-        dst.call(Method::PUT, &format!("{path}/labels"), &json!({"labels": labels}))?;
-    }
-    if u.get("status") == Some(&Value::Bool(false)) {
-        dst.call(Method::PATCH, &format!("{path}/status"), &json!({"status": false}))?;
-    }
-    if u.get("emailVerification") == Some(&Value::Bool(true)) {
-        dst.call(Method::PATCH, &format!("{path}/verification"), &json!({"emailVerification": true}))?;
-    }
-    if let Some(prefs) = u.get("prefs").and_then(Value::as_object).filter(|p| !p.is_empty()) {
-        dst.call(Method::PATCH, &format!("{path}/prefs"), &json!({"prefs": prefs}))?;
-    }
-    Ok(())
-}
-
-/// Reads `path` page by page from the state's cursor `key`, calling `each`
-/// per item, saving the cursor after each page.
+/// [`pages`], calling `each` per item.
 fn paged(
     src: &ProjectApi,
     dir: &Path,
@@ -307,22 +257,18 @@ fn paged(
     field: &str,
     mut each: impl FnMut(&mut State, &Value) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    loop {
-        let after = state.cursors.get(key).cloned();
-        let page = src.page(path, field, after.as_deref(), PAGE).map_err(src_err(field))?;
-        for item in &page {
+    pages(src, dir, state, key, path, field, |state, page| {
+        for item in page {
             state.count(key).read += 1;
             each(state, item)?;
             state.cursors.insert(key.to_string(), id(item));
         }
-        state.save(dir)?;
-        if page.len() < PAGE {
-            return Ok(());
-        }
-    }
+        Ok(())
+    })
 }
 
 fn users(src: &ProjectApi, dst: &ProjectApi, dir: &Path, state: &mut State) -> anyhow::Result<()> {
+    let hash_phones = HashPhones::default();
     paged(src, dir, state, "users", "/users", "users", |state, u| {
         let uid = id(u);
         // Checksum of ids and registration only: no email, no hash.
@@ -337,12 +283,11 @@ fn users(src: &ProjectApi, dst: &ProjectApi, dir: &Path, state: &mut State) -> a
         };
         let created = dst.create_at(&route, &body);
         let new = matches!(created, Ok(Created::New));
-        if tally(state, "users", created, &format!("user {uid}"))?
-            && new
-            && let Err(e) = user_extras(dst, u)
-        {
-            let reason = target_failure(&e)?;
-            state.fail(format!("user {uid} (labels, status or preferences)"), reason);
+        if tally(state, "users", created, &format!("user {uid}"))? && new {
+            for (part, e) in user_extras(dst, u, &hash_phones) {
+                let reason = target_failure(&e)?;
+                state.fail(format!("user {uid}: {part}"), reason);
+            }
         }
         Ok(())
     })
@@ -391,24 +336,8 @@ fn data(src: &ProjectApi, dst: &ProjectApi, dir: &Path, state: &mut State) -> an
             let c_id = id(&c);
             let key = format!("documents/{db_id}/{c_id}");
             let docs = format!("{path}/{}/documents", seg(&c_id)?);
-            paged(src, dir, state, &key, &docs, "documents", |state, d| {
-                let clean: Map<String, Value> = d
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .filter(|(k, _)| !SOURCE_FIELDS.contains(&k.as_str()))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                let clean = Value::Object(clean);
-                add_checksum(state.count(&key), clean.to_string().as_bytes());
-                tally(
-                    state,
-                    &key,
-                    dst.create_document(&db_id, &c_id, &clean),
-                    &format!("document {db_id}/{c_id}/{}", id(d)),
-                )?;
-                Ok(())
-            })?;
+            let mut target = documents::Target::new(dst, &db_id, &c_id, &key);
+            pages(src, dir, state, &key, &docs, "documents", |state, page| target.copy(state, page))?;
         }
     }
     Ok(())
