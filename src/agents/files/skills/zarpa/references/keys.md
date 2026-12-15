@@ -9,11 +9,18 @@
 
 ## Secret keys (zk_)
 
-- Sent as `X-Appwrite-Key` (`node-appwrite`: `client.setKey`). Scopes such as `documents.read`, `documents.write`, `files.write`, `users.read`, `functions.write`.
+- Sent as `X-Appwrite-Key` (`node-appwrite`: `client.setKey`). Scopes such as `documents.read`, `files.write`, `users.read`.
 - Context (console → Keys): `server` (default: refused from browsers), `browser` (servers plus browsers on exact allowed origins) or `any` (Appwrite behaviour). A browser request with a `server` key answers `403 general_key_browser_forbidden`.
-- Rotate with a grace period (0–168 hours, default 24): the old key keeps working until it ends.
-- A site deployment whose public files contain a live `zk_` key or `zat_` token is refused (`deployment_blocked_secret`); the CLI scans function and site uploads before sending them.
-- Keep the name `ZARPA_API_KEY` (or your own) out of `NEXT_PUBLIC_*`, `VITE_*` and `PUBLIC_*` variables.
+- Rotate with a grace period (0–168 hours, default 24) during which the old key works.
+- A site deployment whose public files contain a live `zk_` key or `zat_` token is refused (`deployment_blocked_secret`); the CLI scans uploads before sending them.
+- Keep the key (`SERVER_API_KEY`) out of `NEXT_PUBLIC_*`, `VITE_*` and `PUBLIC_*` variables.
+
+## Managed app keys
+
+A [variable](variables-and-secrets.md#generated-secrets) with `"generate": "apikey"` and `scopes` holds a project key no one sees: context `server`, no expiry, shown as "gestionada por Zarpa" in the console's Keys (revocable there).
+
+- The fewest scopes, one by one, never more than the caller holds. An agent's request always waits for a person's approval; a key that expires cannot mint one.
+- Regenerating rotates it (the old key works 24 h or until the next successful deployment); deleting the variable, site or function revokes it.
 
 ## Publishable keys (zpk_)
 
@@ -37,6 +44,6 @@ For app servers that re-check a signed-in user (blocked, deleted, password chang
 
 ## Which key where
 
-- Browser: `appwrite` SDK + user session + `zpk_`. Never a `zk_`.
-- Next.js / SvelteKit server code: `node-appwrite` + `zk_` from a secret site variable, or the user's session/JWT for user-scoped reads.
-- Function: its `zfx_` key arrives in the `x-appwrite-key` request header; give the function only the `scopes` it needs.
+- Browser: `appwrite` SDK + user session + `zpk_`, never a `zk_`.
+- Server code: `node-appwrite` + `zk_` from a secret site variable, or the user's session/JWT for user-scoped reads.
+- Function: its own `zfx_` (`x-appwrite-key` header), with only the `scopes` it needs.

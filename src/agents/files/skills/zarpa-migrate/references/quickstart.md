@@ -32,7 +32,7 @@ cd blog && npm run dev
 
 - Schema: declare collections in [zarpa.json](zarpa-json.md), then `npx @zarpa/cli deploy --schema` (additive only).
 - Functions: `npx @zarpa/cli deploy --functions` ([functions](functions.md)).
-- Secrets: the person sets them with `npx @zarpa/cli env set NAME` or in the console ([variables](variables-and-secrets.md)).
+- Secrets: the person sets them with `npx @zarpa/cli env set NAME` or in the console ([variables](variables-and-secrets.md)); Zarpa generates internal ones (`npx @zarpa/cli env generate`).
 - Security check: `npx @zarpa/cli doctor` ([doctor](doctor.md)).
 
 ## Rules for agents

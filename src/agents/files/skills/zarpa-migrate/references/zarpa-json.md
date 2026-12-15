@@ -25,11 +25,11 @@ One file at the app's root describes what the project needs. Check it with `npx 
     "variables": [{ "name": "DIGEST_SECRET", "sameAs": "site:DIGEST_SECRET" }] }],
   "site": { "id": "web", "name": "Web", "framework": "nextjs", "adapter": "ssr",
     "variables": [
-      { "name": "DIGEST_SECRET", "generate": "hex32" },
-      { "name": "SERVER_API_KEY", "from": "serverKey" },
+      { "name": "DIGEST_SECRET", "generate": "hex:32" },
+      { "name": "SERVER_API_KEY", "generate": "apikey", "scopes": ["documents.read"] },
       { "name": "NEXT_PUBLIC_API", "secret": false, "from": "endpoint" }
     ] },
-  "serverKey": { "scopes": ["documents.read", "documents.write"] },
+
   "rooms": [
     { "id": "board-*", "permissions": ["read(\"users\")", "update(\"users\")"] },
     { "id": "match-*", "worker": "rooms/match.ts", "permissions": ["read(\"users\")", "update(\"users\")"],
@@ -53,7 +53,7 @@ Version 1 files keep working unchanged. Variables, function `scopes`, `rooms`, `
 - `buckets`: `fileSecurity`, `permissions`, `maximumFileSize` (bytes, at most 5 GB), `allowedFileExtensions`.
 - `functions`: runtime `node-22`, `bun-1.4`, `bun-1.4-browser` or `bun-1.3`; `execute` roles (`[]` = server keys only); `schedule` (cron), `events`, `timeout` (seconds), `commands` (build). See [functions](functions.md).
 - `site`: `framework`, `adapter` (`static` default, or `ssr`), `installCommand`, `buildCommand`, `outputDirectory`, `fallbackFile`, `startCommand`, `staticDirectories`, `buildRuntime`, `appKind` ([Bun](bun.md)). See [sites](sites.md).
-- `serverKey.scopes`: the app server's key. Only data scopes (`documents.*`, `rows.*`, `files.*`), `teams.*` and `users.status.read` are allowed.
+- `serverKey.scopes`: the app server's key (or an `apikey` variable). Only data scopes (`documents.*`, `rows.*`, `files.*`), `teams.*` and `users.status.read` are allowed.
 - `clientKey.required`: the project then refuses guest and user requests without the publishable key.
 - `seed`: demo users, teams and documents, loaded only by `zarpa init`.
 

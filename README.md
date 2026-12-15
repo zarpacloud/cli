@@ -184,7 +184,9 @@ for `localhost`, `127.0.0.0/8` and `::1`.
 zarpa setup [--yes] [--dry-run --json] [--link | --no-link]   # login + agents + MCP + link in one step
 zarpa login | logout | whoami     # see Authentication
 zarpa env set NAME [--site <id> | --function <id>]   # value typed hidden or piped; never an argument
-zarpa env list | pull | unset NAME                  # names only; pull writes public values to .env.local
+zarpa env list | pull [--with-project] | unset NAME # names only; pull writes public values (and the project's endpoint and id) to .env.local
+zarpa env generate NAME [--kind hex:32] [--scopes a,b] [--overwrite [--yes]]   # the engine makes the value; only kind, length and fingerprint are shown
+zarpa keys create --name <n> --scopes a,b --env-file .env.local [--var SERVER_API_KEY] [--expires 90d]   # a key written only into the file (0600, git-ignored)
 zarpa link [DIR] [--project <id> | --new <name>] [--root apps/web] [--yes] [--dry-run --json]
 zarpa validate [PATH] [--template] # check a zarpa.json manifest (default ./zarpa.json); --template needs the template fields
 zarpa templates [--json]          # list the available templates
@@ -294,7 +296,10 @@ for a new template folder.
 (names, never values, except a public `default`), function `scopes`, room
 rules (`rooms`) and `platforms`. `zarpa deploy --site`/`--functions` checks
 every declared variable before uploading anything: `generate` values are
-created once and never rotated, `from` values are filled in by zarpa
+created once by the engine and never rotated (`hex:N`, `base64url:N`, `uuid`,
+`password:N`, `ed25519`, `rsa:<bits>`, or `apikey` with `scopes`; the value
+never reaches the CLI, and an older engine gets a CLI-made value only for the
+legacy `hex32`/`base64url32`), `from` values are filled in by zarpa
 (endpoint, project id, site URL, the publishable key, a server key minted
 for the app), `sameAs` variables share one value, and a required variable
 without a value stops the deploy with the `zarpa env set` command to run.

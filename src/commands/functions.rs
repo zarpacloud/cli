@@ -151,7 +151,7 @@ pub(crate) fn deploy(
     api: &ProjectApi,
     project: &str,
     prepared: Vec<Prepared>,
-    vars: &[crate::vars::ToSet],
+    vars: &mut super::deploy_writes::VarWrites,
     known: &mut dyn crate::vars::Known,
     wait: Wait,
     out: &mut dyn Write,
@@ -177,7 +177,7 @@ pub(crate) fn deploy(
         };
         writeln!(out, "{what}: {done}").map_err(io)?;
         let target = crate::vars::Target::Function(f.id.clone());
-        super::deploy::write_vars(api, vars, &target, &mut *known, out)?;
+        super::deploy_writes::write_vars(api, vars, &target, &mut *known, out)?;
         hosting::print_skipped(&what, &packed, out)?;
         let mut fields = vec![("entrypoint", f.entrypoint.clone()), ("activate", "true".to_string())];
         if let Some(c) = &f.commands {

@@ -142,7 +142,8 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     let fns = if args.functions { Some(functions::prepare(&api, &m, &args.dir)?) } else { None };
     let site_plan = if args.site { Some(site::prepare(&api, &m, &args.dir, args.prebuilt.as_deref())?) } else { None };
     // Every declared variable is checked before anything is written.
-    let resolution = resolve_vars(&api, &console, &m, &project, args, out)?;
+    let (resolution, existing) = resolve_vars(&api, &console, &m, &project, args, out)?;
+    let mut writes = super::deploy_writes::VarWrites::new(resolution, existing);
     let mut known = DeployKnown {
         api: &api,
         console: &console,
@@ -151,6 +152,9 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
         made: Default::default(),
         site_url: None,
     };
+    // Groups whose sites and functions all exist are generated now, before
+    // any upload (an engine too old for a kind stops the deploy here).
+    writes.generate_ready(&api, &mut known, out)?;
     if args.schema {
         deploy_schema(&api, &console, &m, &project, &args.dir, env_locale, out)?;
     }
@@ -158,7 +162,16 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
     // function's `sameAs` of it): known before the first write, so no
     // member is written empty.
     let mut site_plan = site_plan;
-    if resolution.to_set.iter().any(|s| s.value == crate::vars::VarValue::SiteUrl) {
+    // A generated group shared with the site: the site is created first, so
+    // the group is generated before any member's code is uploaded.
+    if let (Some(p), Some(s)) = (site_plan.as_mut(), &m.site) {
+        let t = crate::vars::Target::Site(s.id.clone());
+        if writes.waits_on(&t) {
+            p.upsert_now(&api)?;
+            writes.mark_ready(t);
+        }
+    }
+    if writes.wants_site_url() {
         known.site_url = site_address(&api, &m, site_plan.as_mut())?;
     }
     // A new shared value reaches the members not being deployed now (they
@@ -167,30 +180,25 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
         crate::vars::Target::Site(_) => args.site,
         crate::vars::Target::Function(_) => args.functions,
     };
-    let mut others: Vec<crate::vars::Target> = Vec::new();
-    for s in resolution.to_set.iter().filter(|s| !deployed(&s.target)) {
-        if !others.contains(&s.target) {
-            others.push(s.target.clone());
-        }
-    }
-    for t in &others {
-        write_vars(&api, &resolution.to_set, t, &mut known, out)?;
+    for t in writes.targets().iter().filter(|t| !deployed(t)) {
+        super::deploy_writes::write_vars(&api, &mut writes, t, &mut known, out)?;
     }
     if let Some(fns) = fns {
-        functions::deploy(&api, &project, fns, &resolution.to_set, &mut known, args.wait, out)?;
+        functions::deploy(&api, &project, fns, &mut writes, &mut known, args.wait, out)?;
     }
     // After the workers, so a rule never names a worker this run failed to deploy.
     if args.schema {
         apply_rooms_and_platforms(&api, &console, &m, &project, out).map_err(|e| runtime_chain(&e))?;
     }
     if let Some(p) = site_plan {
-        site::deploy(&api, p, &resolution.to_set, &mut known, args.preview, args.wait, out)?;
+        site::deploy(&api, p, &mut writes, &mut known, args.preview, args.wait, out)?;
     }
     // After the upload: the site is live at its default address before its
     // chosen label moves.
     if let Some(site) = m.site.as_ref().filter(|_| args.site) {
         super::subdomain_apply::apply_declared(&api, site, args.preview, out)?;
     }
+    writes.finish(out)?;
     Ok(exit::OK)
 }
 
@@ -281,12 +289,13 @@ fn resolve_vars(
     project: &str,
     args: &DeployArgs,
     out: &mut dyn Write,
-) -> Result<crate::vars::Resolution, Failure> {
+) -> Result<(crate::vars::Resolution, Vec<crate::vars::Target>), Failure> {
     use crate::vars::{self, Target};
     if vars::declared(m).is_empty() || !(args.site || args.functions) {
-        return Ok(vars::Resolution::default());
+        return Ok((vars::Resolution::default(), Vec::new()));
     }
     let mut engine = vars::EngineVars::new();
+    let mut existing = Vec::new();
     let mut targets: Vec<(Target, bool)> = Vec::new();
     if let Some(s) = &m.site {
         targets.push((Target::Site(s.id.clone()), args.site));
@@ -297,6 +306,7 @@ fn resolve_vars(
     for (t, deploying) in targets {
         match vars::list(api, &t).map_err(|e| hosting::engine(&t.label(), &e))? {
             Some(list) => {
+                existing.push(t.clone());
                 engine.insert(t, list);
             }
             // Created by this deploy: it has no variables yet.
@@ -324,35 +334,7 @@ fn resolve_vars(
     for n in &r.notes {
         writeln!(out, "note: {}", crate::term::line(n)).map_err(runtime)?;
     }
-    Ok(r)
-}
-
-/// Writes the resolved variables of `target`; names only are printed.
-pub(crate) fn write_vars(
-    api: &ProjectApi,
-    vars: &[crate::vars::ToSet],
-    target: &crate::vars::Target,
-    known: &mut dyn crate::vars::Known,
-    out: &mut dyn Write,
-) -> Result<(), Failure> {
-    for v in vars.iter().filter(|v| &v.target == target) {
-        let what = format!("{} variable {}", target.label(), v.name);
-        match crate::vars::write(api, v, Some(&mut *known)).map_err(|e| hosting::engine(&what, &e))? {
-            crate::vars::Written::Set => writeln!(out, "{what}: set").map_err(runtime)?,
-            crate::vars::Written::Unchanged => {}
-            crate::vars::Written::NoSiteYet => {
-                writeln!(out, "{what}: not set yet: the site does not exist; zarpa deploy --site sets it")
-                    .map_err(runtime)?
-            }
-            crate::vars::Written::KeptOwn => {
-                writeln!(out, "{what}: kept: it holds another address, set by hand").map_err(runtime)?
-            }
-            crate::vars::Written::Approval(id) => {
-                writeln!(out, "{what}: waits for approval {}", crate::term::line(&id)).map_err(runtime)?
-            }
-        }
-    }
-    Ok(())
+    Ok((r, existing))
 }
 
 /// Room rules, leaderboards and matchmaking queues (additive: created or

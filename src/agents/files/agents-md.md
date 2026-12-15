@@ -9,6 +9,7 @@ Commands:
 - `npx @zarpa/cli link --dry-run --json`: detect the app and plan config edits; run without `--dry-run` once the person agrees.
 - `npx @zarpa/cli deploy --schema --functions --site`: apply the schema (additive), deploy functions and the site; prints the URLs.
 - `npx @zarpa/cli env list`: variable names and which are missing. The person sets secrets with `npx @zarpa/cli env set NAME`.
+- `npx @zarpa/cli env generate NAME --kind hex:32`: an internal secret made by Zarpa, never shown (`--kind apikey --scopes ...` for the app's own key). Third-party keys still come from the person.
 - `npx @zarpa/cli doctor --json`: security findings; fix critical and high ones.
 
 Rules:

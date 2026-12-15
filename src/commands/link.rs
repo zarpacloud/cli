@@ -125,16 +125,7 @@ fn project_id_from(name: &str) -> String {
 fn variables_of(d: &Detection) -> Vec<Variable> {
     d.variables
         .iter()
-        .map(|v| Variable {
-            name: v.name.clone(),
-            secret: (!v.secret).then_some(false),
-            required: None,
-            description: None,
-            default: None,
-            generate: None,
-            from: None,
-            same_as: None,
-        })
+        .map(|v| Variable { name: v.name.clone(), secret: (!v.secret).then_some(false), ..Variable::default() })
         .collect()
 }
 
