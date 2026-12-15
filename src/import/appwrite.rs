@@ -17,8 +17,8 @@
 //! item already on Zarpa (`409`) counts as existing, never twice. Nothing
 //! personal is printed or stored: ids, counts and error kinds only.
 use super::state::{State, add_checksum};
-use super::users::user_extras;
 pub use super::users::user_import;
+use super::users::{HashPhones, user_extras};
 use super::{documents, tally, target_failure};
 use crate::apply;
 use crate::console::seg;
@@ -268,6 +268,7 @@ fn paged(
 }
 
 fn users(src: &ProjectApi, dst: &ProjectApi, dir: &Path, state: &mut State) -> anyhow::Result<()> {
+    let hash_phones = HashPhones::default();
     paged(src, dir, state, "users", "/users", "users", |state, u| {
         let uid = id(u);
         // Checksum of ids and registration only: no email, no hash.
@@ -283,7 +284,7 @@ fn users(src: &ProjectApi, dst: &ProjectApi, dir: &Path, state: &mut State) -> a
         let created = dst.create_at(&route, &body);
         let new = matches!(created, Ok(Created::New));
         if tally(state, "users", created, &format!("user {uid}"))? && new {
-            for (part, e) in user_extras(dst, u) {
+            for (part, e) in user_extras(dst, u, &hash_phones) {
                 let reason = target_failure(&e)?;
                 state.fail(format!("user {uid}: {part}"), reason);
             }

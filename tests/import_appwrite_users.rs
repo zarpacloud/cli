@@ -2,8 +2,8 @@
 #[path = "support/import_appwrite.rs"]
 mod support;
 
-use httpmock::MockServer;
 use httpmock::prelude::*;
+use httpmock::{Mock, MockServer};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use support::*;
@@ -24,12 +24,25 @@ fn users_with_phones(s: &MockServer) {
     source_get(s, "/v1/users", json!({"total": 4, "users": users}));
 }
 
-/// The answer of a user's phone verification route: the user with `phone`.
-fn phone_route(t: &MockServer, uid: &str, phone: &str, bodies: &Arc<Mutex<Vec<(String, String)>>>) {
+/// An engine as the importer's session key sees it: contact data is hidden in
+/// every answer, and the probe (an invalid phone and an invalid hash) is
+/// refused naming `refused`. Returns the probe and the users marked verified.
+fn engine<'a>(t: &'a MockServer, refused: &str, marked: &Arc<Mutex<Vec<(String, String)>>>) -> Mock<'a> {
     t.mock(|when, then| {
-        when.method(PATCH).path(format!("/v1/users/{uid}/verification/phone")).is_true(recorder(bodies));
-        then.status(200).json_body(json!({"$id": uid, "phone": phone}));
+        when.method(PATCH).path_includes("/verification/phone").is_true(recorder(marked));
+        then.status(200).json_body(json!({"$id": "x", "phone": "", "phoneVerification": true}));
     });
+    let message = format!("Invalid `{refused}` param: refused");
+    t.mock(|when, then| {
+        when.method(POST).path("/v1/users/md5").json_body_includes(r#"{"phone": "x", "password": "x"}"#);
+        then.status(400).json_body(json!({"type": "general_argument_invalid", "code": 400, "message": message}));
+    })
+}
+
+fn verified_users(marked: &Arc<Mutex<Vec<(String, String)>>>) -> Vec<String> {
+    let marked = marked.lock().unwrap();
+    assert!(marked.iter().all(|(_, b)| b.contains("true")), "{marked:?}");
+    marked.iter().map(|(p, _)| p.split('/').nth(3).unwrap().to_string()).collect()
 }
 
 #[test]
@@ -37,10 +50,8 @@ fn phone_of_a_user_with_password_is_kept() {
     let (source, target) = (MockServer::start(), MockServer::start());
     users_with_phones(&source);
     let w = world(&target);
-    let (created, verified) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
-    phone_route(&target, "u_pass", "+593900000001", &verified);
-    phone_route(&target, "u_new", "+593900000002", &verified);
-    phone_route(&target, "u_phone", "+593900000003", &verified);
+    let (created, marked) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    let probe = engine(&target, "phone", &marked);
     target_create(&target, &created);
     let (code, out, err) = w.run(&target, &w.args(&source, "users"));
     assert_eq!(code, exit::OK, "{out}\n{err}");
@@ -51,24 +62,9 @@ fn phone_of_a_user_with_password_is_kept() {
         .map(|(_, b)| serde_json::from_str::<Value>(b).unwrap()["phone"].clone())
         .collect();
     assert_eq!(phones, [json!("+593900000001"), json!("+593900000002"), json!("+593900000003"), Value::Null]);
-    let marked: Vec<(String, bool)> = verified
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(p, b)| (p.clone(), serde_json::from_str::<Value>(b).unwrap()["phoneVerification"].as_bool().unwrap()))
-        .collect();
-    let route = |u: &str| format!("/v1/users/{u}/verification/phone");
-    // Checked first; only a phone that was verified is marked so.
-    assert_eq!(
-        marked,
-        [
-            (route("u_pass"), false),
-            (route("u_pass"), true),
-            (route("u_new"), false),
-            (route("u_phone"), false),
-            (route("u_phone"), true)
-        ]
-    );
+    // Only the phones that were verified; the engine is asked once.
+    assert_eq!(verified_users(&marked), ["u_pass", "u_phone"]);
+    assert_eq!(probe.calls(), 1);
 }
 
 #[test]
@@ -76,17 +72,16 @@ fn phone_the_engine_drops_is_reported_and_never_verified() {
     let (source, target) = (MockServer::start(), MockServer::start());
     users_with_phones(&source);
     let w = world(&target);
-    let verified = Arc::new(Mutex::new(Vec::new()));
-    phone_route(&target, "u_pass", "", &verified);
-    phone_route(&target, "u_new", "", &verified);
-    phone_route(&target, "u_phone", "+593900000003", &verified);
+    let marked = Arc::new(Mutex::new(Vec::new()));
+    let probe = engine(&target, "password", &marked);
     target_create(&target, &Arc::new(Mutex::new(Vec::new())));
     let (code, out, err) = w.run(&target, &w.args(&source, "users"));
     assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
     assert!(out.contains("user u_pass: phone") && out.contains("user u_new: phone"), "{out}");
     assert!(out.contains("phone_not_kept") && !out.contains("user u_phone"), "{out}");
-    let b = verified.lock().unwrap().clone();
-    assert!(b.iter().all(|(p, b)| p.contains("u_phone") || b.contains("false")), "{b:?}");
+    // A user without a password goes through a route that always kept it.
+    assert_eq!(verified_users(&marked), ["u_phone"]);
+    assert_eq!(probe.calls(), 1);
     assert!(!out.contains("+5939") && !err.contains("+5939") && !w.state().contains("+5939"), "a phone leaked");
 }
 
