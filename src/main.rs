@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use zarpa_cli::commands::site::{SiteAction, SiteArgs};
+use zarpa_cli::commands::subdomain::{SubdomainAction, SubdomainArgs};
 use zarpa_cli::commands::{CliEnv, deploy, doctor, init, login, logout, mcp, site, templates, usage, validate, whoami};
 use zarpa_cli::locale::Locale;
 use zarpa_cli::manifest::Mode;
@@ -1200,6 +1201,23 @@ enum SiteCommand {
         #[command(flatten)]
         target: SiteTarget,
     },
+    /// Show, choose, check or release the site's chosen label (<label>.onzarpa.com); its default address stays.
+    Subdomain {
+        /// Label to choose: 3-40 of a-z, 0-9 and hyphens (the first choice is free).
+        #[arg(value_name = "LABEL", conflicts_with_all = ["release", "check"])]
+        label: Option<String>,
+        /// Give the chosen label up (it is held 30 days for the organization).
+        #[arg(long, conflicts_with_all = ["label", "check"])]
+        release: bool,
+        /// Only check whether a label is free (exit 1 when it is not).
+        #[arg(long, value_name = "LABEL", conflicts_with_all = ["label", "release"])]
+        check: Option<String>,
+        /// Print the engine's answer as JSON (errors too).
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        target: SiteTarget,
+    },
 }
 
 fn main() -> ExitCode {
@@ -1604,6 +1622,28 @@ fn main() -> ExitCode {
         }
         Command::Site { action } => {
             let (action, t) = match action {
+                SiteCommand::Subdomain { label, release, check, json, target } => {
+                    let action = if release {
+                        SubdomainAction::Release
+                    } else if let Some(l) = check {
+                        SubdomainAction::Check(l)
+                    } else if let Some(l) = label {
+                        SubdomainAction::Choose(l)
+                    } else {
+                        SubdomainAction::Show
+                    };
+                    let args = SubdomainArgs {
+                        action,
+                        site: target.site,
+                        dir: target.dir,
+                        endpoint: target.endpoint,
+                        project: target.project,
+                        json,
+                    };
+                    let code = zarpa_cli::commands::subdomain::run(&args, CliEnv::from_process(), &mut out, &mut err);
+                    let _ = out.flush();
+                    return ExitCode::from(u8::try_from(code).unwrap_or(1));
+                }
                 SiteCommand::List { target } => (SiteAction::List, target),
                 SiteCommand::Rollback { to, target } => (SiteAction::Rollback { to }, target),
                 SiteCommand::AlwaysOn { size, off, target } => {
@@ -1858,7 +1898,8 @@ fn warns_after(c: &Command) -> Option<Option<String>> {
             | SiteCommand::Rollback { target, .. }
             | SiteCommand::Download { target, .. }
             | SiteCommand::AlwaysOn { target, .. }
-            | SiteCommand::Open { target, .. } => e(&target.endpoint),
+            | SiteCommand::Open { target, .. }
+            | SiteCommand::Subdomain { target, .. } => e(&target.endpoint),
         },
         Command::Env { action } => match action {
             EnvCommand::Set { target, .. }

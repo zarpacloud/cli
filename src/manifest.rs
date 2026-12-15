@@ -775,6 +775,11 @@ pub struct Site {
     /// Version 2: the site's variables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<Variable>,
+    /// The chosen label on the site domain (`<label>.onzarpa.com`). Set on
+    /// deploy when it differs from the site's label; omitted, the site keeps
+    /// its label (never released implicitly).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subdomain: Option<String>,
 }
 
 /// A site's settings with the framework defaults applied.
@@ -1691,6 +1696,11 @@ fn check_site(m: &Manifest, out: &mut Vec<Issue>) {
     }
     check_site_adapter(s, out);
     check_site_static_directories(s, out);
+    if let Some(label) = &s.subdomain
+        && let Err(why) = crate::subdomain::normalize_label(label)
+    {
+        out.push(Issue::new("/site/subdomain", why));
+    }
     if s.app_kind == Some(AppKind::Worker) && (!s.is_ssr() || s.settings().start_command.trim().is_empty()) {
         out.push(Issue::new(
             "/site/appKind",

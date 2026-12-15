@@ -25,6 +25,7 @@ pub mod project;
 pub mod proof;
 pub mod seed;
 pub mod source;
+pub mod subdomain;
 pub mod term;
 pub mod unpack;
 pub mod usage;

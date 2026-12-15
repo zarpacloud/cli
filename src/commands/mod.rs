@@ -23,6 +23,8 @@ pub mod privacy;
 pub mod schema;
 pub mod setup;
 pub mod site;
+pub mod subdomain;
+pub mod subdomain_apply;
 pub mod templates;
 pub mod usage;
 pub mod validate;
@@ -143,7 +145,8 @@ impl CliEnv {
 }
 
 /// A command failure: exit code and message.
-pub(crate) struct Failure(pub i32, pub String);
+#[derive(Debug)]
+pub struct Failure(pub i32, pub String);
 
 pub(crate) fn usage(m: impl Into<String>) -> Failure {
     Failure(exit::USAGE, m.into())

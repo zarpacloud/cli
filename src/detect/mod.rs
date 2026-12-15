@@ -125,6 +125,7 @@ impl SitePlan {
             build_runtime: serde_json::from_value(Value::String(self.build_runtime.clone())).ok(),
             app_kind: None,
             variables: Vec::new(),
+            subdomain: None,
         }
     }
 }
