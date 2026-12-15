@@ -33,8 +33,6 @@ and code.
 
 ### Install
 
-The first release is coming soon: the npm package `@zarpa/cli` and the release archives are not published yet. Until then, build it from this repository (below). Once it is published:
-
 ```sh
 npx @zarpa/cli --help            # npm: the binary for linux x64/arm64, macOS x64/arm64 or windows x64
 npm install -g @zarpa/cli        # or keep it installed
