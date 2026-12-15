@@ -19,7 +19,7 @@
 
 A [variable](variables-and-secrets.md#generated-secrets) with `"generate": "apikey"` and `scopes` holds a project key no one sees: context `server`, no expiry, shown as "gestionada por Zarpa" in the console's Keys (revocable there).
 
-- The fewest scopes, one by one; an agent asking beyond `documents.*`, `rows.*`, `files.*`, `teams.*`, `videos.*`, `users.status.read` waits for a person.
+- The fewest scopes, one by one, never more than the caller holds. An agent's request always waits for a person's approval; a key that expires cannot mint one.
 - Regenerating rotates it (the old key works 24 h or until the next successful deployment); deleting the variable, site or function revokes it.
 
 ## Publishable keys (zpk_)
