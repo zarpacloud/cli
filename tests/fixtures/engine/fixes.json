@@ -152,6 +152,14 @@
     }
   },
   {
+    "id": "environment_key_mismatch",
+    "kind": "set_variable",
+    "summary": {
+      "en": "This key belongs to another environment of the project: send X-Appwrite-Environment with the environment in names, or use a key of this environment.",
+      "es": "Esta llave pertenece a otro ambiente del proyecto: envía X-Appwrite-Environment con el ambiente de names o usa una llave de este ambiente."
+    }
+  },
+  {
     "id": "client_key_required",
     "kind": "set_variable",
     "summary": {
@@ -248,6 +256,14 @@
     }
   },
   {
+    "id": "compute_limit_reached",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "The organization used its monthly compute (functions, apps with a server and game rooms). It renews on the date in limit.resetsAt; raise the spending limit or upgrade the plan to continue now.",
+      "es": "La organización usó su cómputo del mes (funciones, apps con servidor y salas de juego). Se renueva en la fecha de limit.resetsAt; sube el tope de gasto o mejora el plan para seguir ya."
+    }
+  },
+  {
     "id": "users_limit_reached",
     "kind": "upgrade_plan",
     "summary": {
@@ -301,6 +317,22 @@
     "summary": {
       "en": "Functions, apps with a server and sites built on Zarpa (install or build commands) need a paid plan: start the free trial or upgrade in Billing. On the free plan, build a static site on your computer and deploy its output folder.",
       "es": "Las funciones, las apps con servidor y los sitios que se construyen en Zarpa (comandos de instalación o build) piden un plan de pago: prueba gratis o mejora en Facturación. Gratis: construye el sitio estático en tu equipo y publica su carpeta de salida."
+    }
+  },
+  {
+    "id": "plan_required",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "This organization has no plan: choose one in Billing. Its projects and data are kept and work again once it has a plan.",
+      "es": "Esta organización no tiene un plan: elige uno en Facturación. Sus proyectos y datos se conservan y vuelven a funcionar cuando tenga un plan."
+    }
+  },
+  {
+    "id": "always_on_needs_paid_plan",
+    "kind": "upgrade_plan",
+    "summary": {
+      "en": "Always-on apps are a paid add-on of the Pro, Scale and Team plans (not during the free trial): choose a plan in Billing, then turn it on in the site's Resources.",
+      "es": "Las apps siempre activas son un complemento de pago de los planes Pro, Scale y Team (no durante la prueba gratis): elige un plan en Facturación y enciéndela en Recursos del sitio."
     }
   },
   {
@@ -437,6 +469,22 @@
     "summary": {
       "en": "This number has not written to you in the last 24 hours, so WhatsApp only accepts an approved template: send a template message instead.",
       "es": "Este número no te escribió en las últimas 24 horas, así que WhatsApp solo acepta una plantilla aprobada: envía un mensaje con plantilla."
+    }
+  },
+  {
+    "id": "message_retry_open",
+    "kind": "console",
+    "summary": {
+      "en": "This message is already being sent again. Wait until that send finishes (its state shows in Messages), then resend it if you still need to.",
+      "es": "Este mensaje ya se está enviando otra vez. Espera a que termine ese envío (su estado se ve en Mensajes) y reenvíalo después si aún hace falta."
+    }
+  },
+  {
+    "id": "text_paused",
+    "kind": "console",
+    "summary": {
+      "en": "Sending on this channel paused itself because many messages failed or recipients opted out, which protects your provider account. An owner or a billing member checks why and lifts the pause in the console.",
+      "es": "Los envíos por este canal se pausaron solos porque muchos mensajes fallaron o los destinatarios se dieron de baja, para proteger tu cuenta del proveedor. Un dueño o alguien de facturación revisa el motivo y quita la pausa en la consola."
     }
   },
   {
