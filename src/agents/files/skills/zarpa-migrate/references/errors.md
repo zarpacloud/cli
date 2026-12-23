@@ -185,7 +185,7 @@ Kind `upgrade_plan`. The organization used its monthly requests. Same stop and r
 
 ## compute_limit_reached
 
-Kind `upgrade_plan`. The organization used its monthly compute, shared by functions, apps with a server and game rooms: they stop until `limit.resetsAt`; the database API, files, static sites and sign-in go on. Raise the spending limit or upgrade, and they come back by themselves. To spend less: less memory per app or function, always-on only where it is needed.
+Kind `upgrade_plan`. The organization used its monthly compute, shared by functions, apps with a server and live rooms: they stop until `limit.resetsAt`; the database API, files, static sites and sign-in go on. Raise the spending limit or upgrade, and they come back by themselves. To spend less: less memory per app or function, always-on only where it is needed.
 
 ## users_limit_reached
 

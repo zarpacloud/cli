@@ -1,6 +1,6 @@
 # Realtime
 
-`GET /v1/realtime?project=<id>` is Appwrite's realtime WebSocket; the official SDKs connect unchanged. For chat, presence, cursors and games use [rooms](rooms.md).
+`GET /v1/realtime?project=<id>` is Appwrite's realtime WebSocket; the official SDKs connect unchanged. For chat, presence and cursors use [rooms](rooms.md).
 
 ```ts
 import { Client } from 'appwrite';

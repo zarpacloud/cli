@@ -259,8 +259,8 @@
     "id": "compute_limit_reached",
     "kind": "upgrade_plan",
     "summary": {
-      "en": "The organization used its monthly compute (functions, apps with a server and game rooms). It renews on the date in limit.resetsAt; raise the spending limit or upgrade the plan to continue now.",
-      "es": "La organización usó su cómputo del mes (funciones, apps con servidor y salas de juego). Se renueva en la fecha de limit.resetsAt; sube el tope de gasto o mejora el plan para seguir ya."
+      "en": "The organization used its monthly compute (functions, apps with a server and live rooms). It renews on the date in limit.resetsAt; raise the spending limit or upgrade the plan to continue now.",
+      "es": "La organización usó su cómputo del mes (funciones, apps con servidor y salas en vivo). Se renueva en la fecha de limit.resetsAt; sube el tope de gasto o mejora el plan para seguir ya."
     }
   },
   {

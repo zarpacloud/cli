@@ -160,7 +160,7 @@ fn compute_and_api_cpu_are_named_with_their_units() {
         item("api_cpu", "cpu_hours", 125, Some(150), "warn", None),
     );
     assert!(out.contains("1 150 GB-h of 1 150 GB-h") && out.contains("125 vCPU-h of 150 vCPU-h"), "{out}");
-    assert!(out.contains("compute stopped: functions, apps with a server and game rooms stop"), "{out}");
+    assert!(out.contains("compute stopped: functions, apps with a server and live rooms stop"), "{out}");
     assert!(out.contains("fix: compute_limit_reached"), "{out}");
     assert!(out.contains("API database CPU at 83 %: it slows down at 100 %"), "{out}");
     assert!(warning.unwrap().contains("compute limit (part of the project stops"));

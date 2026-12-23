@@ -35,20 +35,6 @@ The socket is `/v1/zarpa/rooms/ws?project=<id>` with the user's session or JWT (
 
 A key or a function's own key with `rooms.write` (`rooms.read` to inspect) acts as the server: `GET /v1/zarpa/rooms/<id>/live`, `POST …/messages` `{data, to?}`, `PATCH …/state` `{set?, delete?, ifVersion?}`, `DELETE …/members/<memberId>` (kick: no rejoin for 60 s), `DELETE …/live` (close). In `@zarpa/sdk/server`: `rooms.server(client)`. With `stateWriters: "server"` only the server writes state; members still send.
 
-## Game rooms, matchmaking and leaderboards
-
-A rule with `worker` runs the game logic in a worker: the engine validates each input against `inputSchema`, runs the tick (`tickHz`) and sends each member only what it may see (`sendHz`, `aoiRadius`). Declare it in zarpa.json and run `npx @zarpa/cli deploy --functions --schema`: the worker is deployed as a function (`room-<id>` unless `function` says otherwise), then the rule, leaderboards and queues are created or updated (never deleted).
-
-```json
-"rooms": [{ "id": "match-*", "worker": "rooms/match.ts", "permissions": ["read(\"users\")", "update(\"users\")"],
-  "maxMembers": 2, "ticketRequired": true,
-  "inputSchema": { "play": { "fields": { "card": { "type": "string", "maxLen": 16 } }, "cooldownMs": 500 } } }],
-"matchmaking": [{ "id": "duel", "roomPrefix": "match-", "minPlayers": 2, "maxPlayers": 2, "permissions": ["read(\"users\")"] }],
-"leaderboards": [{ "id": "wins", "sort": "desc", "operator": "sum", "reset": "monthly", "permissions": ["read(\"users\")"] }]
-```
-
-`ticketRequired: true` lets in only players with a ticket from a server key or from matchmaking. `listed: true` lists live rooms as lobbies. Skill comes from `skillLeaderboard`, never from the client.
-
 ## Errors
 
 `4403` not allowed by the rule (or kicked), `4404` no rule covers the room, `4405` state is server-only, `4409` state version conflict (the newer state follows as an event), `4412` join first, `4413` too large, `4429` room full or rate exceeded, `1013` busy (retry), `1008` policy close (plan without rooms, session ended).

@@ -45,7 +45,7 @@ pub(super) fn stop_text(item: &Item, resets: &str) -> String {
         "fn_executions" => "functions stop running".to_string(),
         "rt_messages" => "realtime connections are closed".to_string(),
         "compute" => {
-            "functions, apps with a server and game rooms stop; the API, files and static sites go on".to_string()
+            "functions, apps with a server and live rooms stop; the API, files and static sites go on".to_string()
         }
         "ssr_warm" => "apps with a server stop".to_string(),
         "build_minutes" => "new builds are refused".to_string(),

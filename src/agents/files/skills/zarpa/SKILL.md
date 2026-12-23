@@ -35,8 +35,7 @@ Zarpa serves the Appwrite REST API (use `appwrite` 29.x in browsers and `node-ap
 - `references/files.md`: buckets, uploads, previews, file tokens and signed links
 - `references/functions.md`: code shape, deploy, execute roles, scopes, variables, events, cron, limits
 - `references/realtime.md`: channels, credentials, delivery and limits
-- `references/rooms.md`: rules, joining, messages, presence, shared state, server authority, game rooms, matchmaking, leaderboards
-- `references/games.md`: multiplayer games by genre (turn-based, real-time, persistent, social), what the worker checks, a security checklist
+- `references/rooms.md`: rules, joining, messages, presence, shared state, server authority
 - `references/mail.md`: the project's own provider, sending, system templates, resend and retry
 - `references/text-messages.md`: SMS and WhatsApp with the project's own provider, daily caps, opt-outs, templates
 - `references/privacy.md`: users delete their account or download their data (LGPD, GDPR, LOPDP, CCPA)

@@ -5,7 +5,7 @@ Plans set limits per organization or project. Read the current values in the con
 ## What plans limit
 
 - Projects per organization, requests per minute, monthly traffic (egress) and monthly requests, database and file storage, monthly active users, the largest `limit()` per list.
-- Compute: one monthly pool of GB-hours for functions, apps with a server and game room workers: memory held or 4 × vCPU used, the larger. API CPU: vCPU-hours of the database.
+- Compute: one monthly pool of GB-hours for functions, apps with a server and room workers: memory held or 4 × vCPU used, the larger. API CPU: vCPU-hours of the database.
 - Functions: on or off, monthly executions, timeout, concurrent runs, deployments kept.
 - Sites: number of sites, size per site, deployments kept; apps with a server need a plan with functions. Chosen subdomain labels per organization and renames per site in 30 days ([subdomains](subdomains.md)).
 - Custom domains per project (`custom_domains`): Free 0, Pro 10, Team 50.
@@ -31,7 +31,7 @@ Monthly limits are the organization's, shared by its projects, and renew on the 
 | Limit reached | Stops | Keeps working |
 | --- | --- | --- |
 | traffic or requests | every answer with a body for guests, users, project keys and app servers | the console, the CLI and deploys, `DELETE`, `HEAD`/`304`, the owner's sign-in, scheduled and event functions |
-| compute | functions, apps with a server, game rooms | the database API, files, static sites, sign-in |
+| compute | functions, apps with a server, live rooms | the database API, files, static sites, sign-in |
 | API CPU | past 0.1 vCPU-hours in an hour, API calls (`429` until the next hour) | the console |
 | active users | sign-in of users not active this month | users already active |
 | file storage | uploads | reads and deletes |
