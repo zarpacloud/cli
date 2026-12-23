@@ -109,7 +109,7 @@ pub(super) fn amount(unit: &str, n: i64) -> String {
 }
 
 /// The CPU of the API never stops at its limit: the engine says `stopped`
-/// and means slow mode.
+/// and means slow mode, a small share of each hour and then `429`.
 pub fn slows(item: &Item) -> bool {
     item.key == "api_cpu"
 }
@@ -124,7 +124,7 @@ pub(super) fn effect(stopped: &[&Item]) -> &'static str {
     if stopped.iter().any(|i| i.key == "egress" || i.key == "requests") {
         "apps and the API stop answering"
     } else if stopped.iter().all(|i| slows(i)) {
-        "the API runs in slow mode"
+        "each project's API answers 429 past 0.1 vCPU-hours an hour"
     } else {
         "part of the project stops"
     }

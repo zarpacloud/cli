@@ -111,7 +111,7 @@ pub fn render(org: &str, u: &Usage, out: &mut dyn Write) -> std::io::Result<()> 
             "{} at {:.0} %: it {} at 100 % until the renewal on {}; check what uses it most in the console's Usage, or upgrade",
             label(&i.key),
             i.pct.unwrap_or(80.0),
-            if slows(i) { "slows down" } else { "stops" },
+            if slows(i) { "is held to 0.1 vCPU-hours an hour (then 429)" } else { "stops" },
             term::line(day(&u.resets_at))
         )?;
     }

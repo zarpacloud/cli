@@ -162,7 +162,10 @@ fn compute_and_api_cpu_are_named_with_their_units() {
     assert!(out.contains("1 150 GB-h of 1 150 GB-h") && out.contains("125 vCPU-h of 150 vCPU-h"), "{out}");
     assert!(out.contains("compute stopped: functions, apps with a server and live rooms stop"), "{out}");
     assert!(out.contains("fix: compute_limit_reached"), "{out}");
-    assert!(out.contains("API database CPU at 83 %: it slows down at 100 %"), "{out}");
+    assert!(
+        out.contains("API database CPU at 83 %: it is held to 0.1 vCPU-hours an hour (then 429) at 100 %"),
+        "{out}"
+    );
     assert!(warning.unwrap().contains("compute limit (part of the project stops"));
 
     let (out, warning) = render(
@@ -170,7 +173,9 @@ fn compute_and_api_cpu_are_named_with_their_units() {
         item("api_cpu", "cpu_hours", 50, Some(50), "stopped", Some("plan")),
     );
     assert!(out.contains("slow mode") && !out.contains("stopped"), "{out}");
-    assert!(warning.unwrap().contains("API database CPU limit (the API runs in slow mode"));
+    assert!(
+        warning.unwrap().contains("API database CPU limit (each project's API answers 429 past 0.1 vCPU-hours an hour")
+    );
 }
 
 #[test]
