@@ -183,6 +183,10 @@ Kind `upgrade_plan`. The organization used its monthly traffic: API reads, files
 
 Kind `upgrade_plan`. The organization used its monthly requests. Same stop and renewal as traffic. Batch calls, cache lists in the app, stop polling (use realtime on narrow channels), or upgrade.
 
+## compute_limit_reached
+
+Kind `upgrade_plan`. The organization used its monthly compute, shared by functions, apps with a server and game rooms: they stop until `limit.resetsAt`; the database API, files, static sites and sign-in go on. Raise the spending limit or upgrade, and they come back by themselves. To spend less: less memory per app or function, always-on only where it is needed.
+
 ## users_limit_reached
 
 Kind `upgrade_plan`. Monthly active users reached the plan's limit: new users (sign-up, first sign-in of the month, anonymous, OAuth) are refused; users already active this month keep working. Upgrade, or wait for the renewal.
@@ -306,3 +310,11 @@ Kind `console`. This message is already being sent again. Wait until that send f
 ## text_paused
 
 Kind `console`. Sending on this channel paused itself because many messages failed or recipients opted out, which protects your provider account. An owner or a billing member checks why and lifts the pause in the console.
+
+## environment_key_mismatch
+
+Kind `set_variable`. This key belongs to another environment of the project: send X-Appwrite-Environment with the environment in names, or use a key of this environment.
+
+## plan_required
+
+Kind `upgrade_plan`. This organization has no plan: choose one in Billing. Its projects and data are kept and work again once it has a plan.
