@@ -7,8 +7,7 @@
 //! user config folder (`usage-cache.json`, kept 10 minutes), refreshes it
 //! at most once per 10 minutes with a short timeout and no retry, stays
 //! silent when the engine cannot be reached (the failure is cached too) and
-//! prints at most one line per 10 minutes. `ZARPA_NO_USAGE_WARNING=1`
-//! turns it off.
+//! prints at most one line per 10 minutes (`ZARPA_NO_USAGE_WARNING=1`: none).
 use crate::commands::CliEnv;
 use crate::endpoint::Endpoint;
 use crate::term;
@@ -19,6 +18,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use time::OffsetDateTime;
+
+mod text;
+use text::{amount, day, effect, state, stop_text};
+pub use text::{bytes, fix_id, label, slows};
 
 /// How long a cached answer (or a failed check) and a printed warning last.
 pub const CACHE_SECONDS: i64 = 600;
@@ -77,94 +80,6 @@ impl Usage {
     }
 }
 
-/// How a resource is named for people.
-pub fn label(key: &str) -> &str {
-    match key {
-        "egress" => "traffic",
-        "requests" => "requests",
-        "users" => "active users",
-        "storage" => "file storage",
-        "database" => "database storage",
-        "fn_executions" => "function executions",
-        "rt_messages" => "realtime messages",
-        other => other,
-    }
-}
-
-/// The fix id of a stopped resource (`knowledge/errors.md`, `zarpa` MCP
-/// `guide op=error`).
-pub fn fix_id(item: &Item) -> &'static str {
-    if item.reason.as_deref() == Some("spend_cap") {
-        return "spend_cap_reached";
-    }
-    match item.key.as_str() {
-        "egress" => "traffic_limit_reached",
-        "requests" => "requests_limit_reached",
-        "users" => "users_limit_reached",
-        "storage" | "database" => "storage_limit_reached",
-        _ => "limit_exceeded",
-    }
-}
-
-/// What stops at a resource's limit, and how it comes back.
-fn stop_text(item: &Item, resets: &str) -> String {
-    let what = match item.key.as_str() {
-        "egress" | "requests" => "apps, sites, files and API reads stop answering".to_string(),
-        "users" => "new users cannot sign in; existing users keep working".to_string(),
-        "storage" => "new uploads are refused; reads and deletes keep working".to_string(),
-        "database" => "the database is read-only; reads and deletes keep working".to_string(),
-        "fn_executions" => "functions stop running".to_string(),
-        "rt_messages" => "realtime connections are closed".to_string(),
-        other => format!("{other} stops"),
-    };
-    let back = match (item.key.as_str(), item.reason.as_deref()) {
-        (_, Some("spend_cap")) => {
-            format!("raise the spending limit in the console's Billing to continue now{}", renews(resets))
-        }
-        ("storage" | "database", _) => "delete files or data, or upgrade the plan in the console".to_string(),
-        _ => format!("upgrade the plan in the console to continue now{}", renews(resets)),
-    };
-    format!("{what}; {back}")
-}
-
-fn renews(resets: &str) -> String {
-    if resets.is_empty() { String::new() } else { format!(", or wait for the renewal on {}", day(resets)) }
-}
-
-/// `2027-01-01T00:00:00Z` → `2027-01-01`.
-fn day(ts: &str) -> &str {
-    ts.get(..10).unwrap_or(ts)
-}
-
-/// Bytes in decimal units (plans count 1 GB as 10^9 bytes).
-pub fn bytes(n: i64) -> String {
-    let n = n.max(0) as f64;
-    for (unit, size) in [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)] {
-        if n >= size {
-            let v = n / size;
-            return if v >= 100.0 { format!("{v:.0} {unit}") } else { format!("{v:.1} {unit}") };
-        }
-    }
-    format!("{n:.0} B")
-}
-
-/// A count with thin groups of three (`1 000 000`).
-fn count(n: i64) -> String {
-    let s = n.max(0).to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(' ');
-        }
-        out.push(c);
-    }
-    out
-}
-
-fn amount(unit: &str, n: i64) -> String {
-    if unit == "bytes" { bytes(n) } else { count(n) }
-}
-
 /// The `zarpa usage` table: one line per resource, the renewal date, and a
 /// fix line under every stopped resource. Engine text is escaped.
 pub fn render(org: &str, u: &Usage, out: &mut dyn Write) -> std::io::Result<()> {
@@ -182,19 +97,21 @@ pub fn render(org: &str, u: &Usage, out: &mut dyn Write) -> std::io::Result<()> 
         };
         let used = format!("{} of {limit}", amount(&i.unit, i.used));
         let pct = i.pct.map(|p| format!("{p:.0} %")).unwrap_or_else(|| "-".into());
-        writeln!(out, "  {:<20} {:<28} {:>6}  {}", label(&i.key), term::line(&used), pct, term::line(&i.state))?;
+        writeln!(out, "  {:<20} {:<28} {:>6}  {}", label(&i.key), term::line(&used), pct, term::line(state(i)))?;
     }
     writeln!(out, "  {:<20} {}", "spending limit", term::line(&u.spend_state))?;
     for i in u.items.iter().filter(|i| i.state == "stopped") {
-        writeln!(out, "{} stopped: {}", label(&i.key), term::line(&stop_text(i, &u.resets_at)))?;
+        let what = if slows(i) { "in slow mode" } else { "stopped" };
+        writeln!(out, "{} {what}: {}", label(&i.key), term::line(&stop_text(i, &u.resets_at)))?;
         writeln!(out, "  fix: {}", fix_id(i))?;
     }
     for i in u.items.iter().filter(|i| i.state == "warn") {
         writeln!(
             out,
-            "{} at {:.0} %: it stops at 100 % until the renewal on {}; check what uses it most in the console's Usage, or upgrade",
+            "{} at {:.0} %: it {} at 100 % until the renewal on {}; check what uses it most in the console's Usage, or upgrade",
             label(&i.key),
             i.pct.unwrap_or(80.0),
+            if slows(i) { "slows down" } else { "stops" },
             term::line(day(&u.resets_at))
         )?;
     }
@@ -214,11 +131,7 @@ pub fn warning_line(org: &str, u: &Usage) -> Option<String> {
         return Some(format!(
             "zarpa: organization {org} reached its monthly {} limit ({} until {} or a plan change); run zarpa usage",
             names.join(" and "),
-            if stopped.iter().any(|i| i.key == "egress" || i.key == "requests") {
-                "apps and the API stop answering"
-            } else {
-                "part of the project stops"
-            },
+            effect(&stopped),
             term::line(day(&u.resets_at))
         ));
     }
