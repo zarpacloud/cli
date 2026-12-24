@@ -765,10 +765,12 @@ developer deletes it.
 A deployed app has **its own key**. For a variable with `"from": "serverKey"`,
 `zarpa deploy` asks the engine for a key with the same scopes that only the
 variable holds. It never expires, it does not depend on who deployed the
-app, and it is deleted with its variable, site or function. A person approves
-it in the console the first time; deploy prints the link and goes on, and
-the app gets the key when it is approved, with no new deploy. Deploying again
-before that reuses the same request.
+app, and it is deleted with its variable, site or function. An owner or admin
+of the organization approves it in the console the first time; deploy prints
+the link and goes on, and the app gets the key when it is approved, with no
+new deploy. Deploying again before that reuses the same request. The request
+belongs to the login that made it: `zarpa logout` before the approval cancels
+it, and the next deploy asks again. Once approved, the key outlives the login.
 
 A variable that holds a key from an older `zarpa deploy` is kept, and deploy
 says so. `zarpa env generate SERVER_API_KEY --site <id> --overwrite` replaces

@@ -51,7 +51,7 @@ Pick the first that fits and tell the person why. `npx @zarpa/cli link --dry-run
 | --- | --- | --- |
 | **Static** (page or web app) | the browser does the work and reads data with the SDK or functions (React, Vite, Astro) | included, fastest |
 | **App with a server** (`adapter: "ssr"`) | pages built on the server: SEO, a session, secrets on the server. It sleeps between visits; the first visit after takes a few seconds | included |
-| **Always-on app** | a website, bot, dashboard or API that must never sleep: in-process queues or timers (`setInterval`, bullmq), state in memory, no cold start | the plan's app compute first (Pro: a 512 MB app all month); then 512 MB $9, 1 GB $15, 2 GB $27, 4 GB $48 a month at most |
+| **Always-on app** | a website, bot, dashboard or API that must never sleep: in-process queues or timers (`setInterval`, bullmq), state in memory, no cold start | the plan's compute: memory × 730 GB-hours a month (512 MB: 365); past the plan, per GB-hour |
 
 Not reasons for always-on: WebSockets (no app gets them; use [realtime](realtime.md) or rooms) and scheduled jobs (a function with `schedule`).
 
