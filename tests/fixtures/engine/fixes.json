@@ -331,8 +331,8 @@
     "id": "always_on_needs_paid_plan",
     "kind": "upgrade_plan",
     "summary": {
-      "en": "Always-on apps are a paid add-on of the Pro, Scale and Team plans (not during the free trial): choose a plan in Billing, then turn it on in the site's Resources.",
-      "es": "Las apps siempre activas son un complemento de pago de los planes Pro, Scale y Team (no durante la prueba gratis): elige un plan en Facturación y enciéndela en Recursos del sitio."
+      "en": "Always-on apps are part of the paid plans (not during the free trial): choose a plan in Billing, then turn it on in the site's Resources.",
+      "es": "Las apps siempre activas son parte de los planes de pago (no durante la prueba gratis): elige un plan en Facturación y enciéndela en Recursos del sitio."
     }
   },
   {

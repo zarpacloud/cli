@@ -173,7 +173,7 @@ Kind `upgrade_plan`. The project reached a plan limit. Upgrade or free some room
 
 ## always_on_needs_paid_plan
 
-Kind `upgrade_plan`. Always-on apps are a paid add-on of Pro, Scale and Team, not available on Free or during the free trial. The owner picks a plan in Billing; then ask again ([quickstart](quickstart.md#choosing-how-a-site-runs)).
+Kind `upgrade_plan`. Always-on apps are part of the paid plans, not available on Free or during the free trial. The owner picks a plan in Billing; then ask again ([quickstart](quickstart.md#choosing-how-a-site-runs)).
 
 ## traffic_limit_reached
 
