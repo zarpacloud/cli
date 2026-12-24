@@ -3,10 +3,12 @@
 //! members in `also`) as soon as every member's site or function exists.
 //! An existing value is never replaced (`overwrite: false`). An engine
 //! without the generate route gets the CLI's own value for the legacy
-//! kinds (`hex32`, `base64url32`) and a clear failure for the rest.
+//! kinds (`hex32`, `base64url32`) and the app's server key, and a clear
+//! failure for the rest.
 //! Only names, states and fingerprints are printed: never a value.
 use super::{Failure, hosting, runtime};
 use crate::exit;
+use crate::manifest::Gen;
 use crate::term;
 use crate::vars::{self, GenAnswer, GenGroup, GenRequest, Known, Resolution, Target, ToSet, VarValue, Written};
 use std::io::Write;
@@ -18,8 +20,8 @@ enum State {
     Waiting,
     /// Generated (or kept, set meanwhile) on the engine.
     Done,
-    /// Waits for a person's approval.
-    Approval(String),
+    /// Waits for a person's approval (its id, and its console link).
+    Approval(String, Option<String>),
 }
 
 /// The resolved writes of one deploy.
@@ -76,6 +78,12 @@ impl VarWrites {
         self.groups.iter().any(|(g, _)| g.members.iter().any(|(mt, mn)| mt == t && mn == name))
     }
 
+    /// Whether the CLI has its own value for `g`, for an engine without the
+    /// generate route.
+    fn has_fallback(&self, g: &GenGroup) -> bool {
+        self.to_set.iter().any(|s| g.members.iter().any(|(t, n)| *t == s.target && *n == s.name))
+    }
+
     /// Generates every waiting group whose targets all exist now.
     pub(crate) fn generate_ready(
         &mut self,
@@ -104,6 +112,13 @@ impl VarWrites {
         let io = |e: std::io::Error| runtime(e);
         let Some(((root_t, root_n), also)) = g.members.split_first() else { return Ok(State::Done) };
         let what = |t: &Target, n: &str| format!("{} variable {n}", t.label());
+        // Asked by an earlier deploy and not decided yet: never asked twice.
+        if g.kind == Gen::ApiKey
+            && let Some(id) = known.pending_app_key(root_t, root_n, &g.scopes)
+        {
+            writeln!(out, "{}: still waits for approval {}", what(root_t, root_n), term::line(&id)).map_err(io)?;
+            return Ok(State::Approval(id, None));
+        }
         let req = GenRequest {
             target: root_t,
             key: root_n,
@@ -130,13 +145,13 @@ impl VarWrites {
                 }
                 Ok(State::Done)
             }
-            GenAnswer::Approval { id, .. } => {
+            GenAnswer::Approval { id, url } => {
                 for (t, n) in &g.members {
                     writeln!(out, "{}: waits for approval {}", what(t, n), term::line(&id)).map_err(io)?;
                 }
-                Ok(State::Approval(id))
+                Ok(State::Approval(id, url))
             }
-            GenAnswer::Unsupported if g.kind.is_legacy() => {
+            GenAnswer::Unsupported if self.has_fallback(g) => {
                 // An older engine: the CLI's own value, one for the group.
                 for s in self.to_set.iter().filter(|s| g.members.iter().any(|(t, n)| *t == s.target && *n == s.name)) {
                     write_one(api, s, known, out)?;
@@ -173,11 +188,12 @@ impl VarWrites {
                      (it may wait for approval); run zarpa deploy again once it exists",
                     names(&g.members)
                 ),
-                State::Approval(_) if g.required.is_empty() => continue,
-                State::Approval(id) => format!(
-                    "note: required variable(s) {} are missing until approval {id} is granted in the console; \
-                     the engine creates the value then",
-                    names(&g.required)
+                State::Approval(..) if g.required.is_empty() => continue,
+                State::Approval(id, url) => format!(
+                    "note: required variable(s) {} are missing until approval {id} is granted in the console{}; \
+                     the engine creates the value then, with no new deploy",
+                    names(&g.required),
+                    url.as_ref().map(|u| format!(" ({u})")).unwrap_or_default()
                 ),
             };
             writeln!(out, "{}", term::line(&line)).map_err(io)?;

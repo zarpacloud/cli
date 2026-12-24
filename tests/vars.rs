@@ -52,7 +52,7 @@ fn digest() -> Target {
 }
 
 fn ev(key: &str, secret: bool, value: Option<&str>) -> EngineVar {
-    EngineVar { id: format!("id-{key}"), key: key.into(), secret, value: value.map(str::to_string) }
+    EngineVar { id: format!("id-{key}"), key: key.into(), secret, value: value.map(str::to_string), generated: false }
 }
 
 fn empty_engine() -> EngineVars {

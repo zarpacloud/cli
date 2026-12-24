@@ -13,7 +13,7 @@ use super::env_input::confirm_overwrite;
 use super::env_targets::{ensure_target, targets_for};
 use super::{Failure, runtime, usage};
 use crate::exit;
-use crate::manifest::{GEN_KINDS, Gen, Manifest, key_scopes};
+use crate::manifest::{Builtin, GEN_KINDS, Gen, Manifest, key_scopes};
 use crate::project::ProjectApi;
 use crate::term;
 use crate::vars::{self, GenAnswer, GenRequest, Target};
@@ -51,7 +51,12 @@ fn refuse_name(t: &Target, name: &str) -> Result<(), Failure> {
 fn kind_and_scopes(m: &Manifest, t: &Target, g: &GenerateOpts) -> Result<(Gen, Vec<String>), Failure> {
     let name = term::line(&g.name);
     let declared = vars::declared(m).into_iter().find(|(dt, v)| dt == t && v.name == g.name).map(|(_, v)| v.clone());
-    let kind = match (&g.kind, declared.as_ref().and_then(|v| v.generate)) {
+    // `from: "serverKey"` is the app's own key, with the scopes of `serverKey`.
+    let own_key = m
+        .server_key
+        .as_ref()
+        .filter(|_| declared.as_ref().is_some_and(|v| v.generate.is_none() && v.from == Some(Builtin::ServerKey)));
+    let kind = match (&g.kind, declared.as_ref().and_then(|v| v.generate).or(own_key.map(|_| Gen::ApiKey))) {
         (Some(k), _) => k.parse::<Gen>().map_err(|e| usage(term::line(&e)))?,
         (None, Some(k)) => k,
         (None, None) => {
@@ -60,7 +65,7 @@ fn kind_and_scopes(m: &Manifest, t: &Target, g: &GenerateOpts) -> Result<(Gen, V
             )));
         }
     };
-    let scopes = match (&g.scopes, declared.and_then(|v| v.scopes)) {
+    let scopes = match (&g.scopes, declared.and_then(|v| v.scopes).or(own_key.map(|k| k.scopes.clone()))) {
         (Some(raw), _) => key_scopes::parse_list(raw).map_err(usage)?,
         (None, Some(s)) => s,
         (None, None) => Vec::new(),

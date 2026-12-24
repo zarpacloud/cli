@@ -26,6 +26,7 @@ pub fn list(api: &ProjectApi, t: &Target) -> Result<Option<Vec<EngineVar>>, ApiE
                     key: e["key"].as_str().unwrap_or("").to_string(),
                     secret,
                     value: (!secret).then(|| e["value"].as_str().unwrap_or("").to_string()),
+                    generated: e.get("generated").is_some_and(Value::is_object),
                 }
             })
             .collect(),

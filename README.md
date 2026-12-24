@@ -756,12 +756,23 @@ the full path of `npx` (`which npx`) in `command`.
 `serverKey.scopes` lists: data (`documents.*`, `rows.*`, `files.*`) and,
 only when the template asks for them, `teams.*`. Never schema, users,
 sessions or buckets. A teams key adds only existing project users to a
-team (it cannot create users), and it shows members' names and emails. The key is minted through your agent token, within
-your role, and **the key is bound to that token**. Revoking the token (routine
-rotation: tokens last at most 90 days), removing its member, or demoting
-that member below developer deletes the key, and an app that uses it stops working. For
-production, create a key in the console and put it in your host's
-environment.
+team (it cannot create users), and it shows members' names and emails. This
+key is for local development: it is minted through your agent token, within
+your role, and **bound to that token**. It lasts 90 days, and revoking the
+token (`zarpa logout`), removing its member, or demoting that member below
+developer deletes it.
+
+A deployed app has **its own key**. For a variable with `"from": "serverKey"`,
+`zarpa deploy` asks the engine for a key with the same scopes that only the
+variable holds. It never expires, it does not depend on who deployed the
+app, and it is deleted with its variable, site or function. A person approves
+it in the console the first time; deploy prints the link and goes on, and
+the app gets the key when it is approved, with no new deploy. Deploying again
+before that reuses the same request.
+
+A variable that holds a key from an older `zarpa deploy` is kept, and deploy
+says so. `zarpa env generate SERVER_API_KEY --site <id> --overwrite` replaces
+it; the kind and the scopes come from `zarpa.json`.
 
 ### Errors and fixes
 
