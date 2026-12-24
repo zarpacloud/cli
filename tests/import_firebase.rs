@@ -40,6 +40,12 @@ struct World {
 }
 
 fn world() -> World {
+    world_with(false)
+}
+
+/// `keeps_phones`: the hash import routes read `phone`, so they refuse an
+/// invalid one by name.
+fn world_with(keeps_phones: bool) -> World {
     let target = MockServer::start();
     let config = tempfile::tempdir().unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -51,6 +57,12 @@ fn world() -> World {
         when.method(POST).path("/v1/zarpa/console/projects/shop/session-key");
         then.status(201).json_body(json!({"keyId": "k", "secret": "zk_session", "scopes": [], "expiresAt": null}));
     });
+    if keeps_phones {
+        target.mock(|when, then| {
+            when.method(POST).path("/v1/users/md5");
+            then.status(400).json_body(json!({"message": "Invalid `phone` param", "type": "general_argument_invalid"}));
+        });
+    }
     let bodies = Arc::new(Mutex::new(Vec::new()));
     target.mock(|when, then| {
         when.is_true(|r| r.method_str() != "GET" && !r.uri().path().contains("session-key")).is_true(recorder(&bodies));
@@ -122,6 +134,50 @@ fn firebase_auth_export_scrypt_modified_imported_with_project_params() {
     assert_eq!(code, exit::USAGE);
     assert!(err.contains("rounds 8 and memory cost 14"), "{err}");
     assert!(w.bodies.lock().unwrap().is_empty());
+}
+
+/// An export whose only user has a password and a phone.
+fn with_phone(w: &World) -> ImportArgs {
+    let mut all: Value = serde_json::from_str(&std::fs::read_to_string(fixture("users.json")).unwrap()).unwrap();
+    let mut ana = all["users"][0].take();
+    ana["phoneNumber"] = json!("+15550003333");
+    let file = w.dir.path().join("export.json");
+    std::fs::write(&file, json!({"users": [ana]}).to_string()).unwrap();
+    ImportArgs { users_file: Some(file), ..w.args() }
+}
+
+#[test]
+fn the_phone_of_a_password_user_is_sent_and_its_loss_is_reported() {
+    // This engine takes the probe's invalid phone: it does not read `phone`.
+    let w = world();
+    let (code, out, err) = w.run(&with_phone(&w));
+    assert_eq!(w.at("/v1/users/scrypt-modified")[0]["phone"], "+15550003333");
+    assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+    assert!(out.contains("(phone): phone_not_kept"), "{out}");
+
+    // This one refuses it by name: it keeps phones, and nothing is lost.
+    let w = world_with(true);
+    let (code, out, err) = w.run(&with_phone(&w));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert!(!out.contains("phone_not_kept"), "{out}");
+}
+
+#[test]
+fn an_import_never_resumes_into_another_project() {
+    let w = world();
+    assert_eq!(w.run(&w.args()).0, exit::OK);
+    let sent = w.bodies.lock().unwrap().len();
+    let (code, _, err) = w.run(&ImportArgs { resume: true, target_project: Some("other".into()), ..w.args() });
+    assert_eq!(code, exit::USAGE, "{err}");
+    assert!(err.contains("holds an import into") && err.contains("#shop"), "{err}");
+    assert_eq!(w.bodies.lock().unwrap().len(), sent);
+    // The same project goes on, also from the state of an older CLI.
+    let file = w.dir.path().join(".zarpa/import.json");
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    state.as_object_mut().unwrap().remove("target").expect("the state names its target");
+    std::fs::write(&file, state.to_string()).unwrap();
+    let (code, out, err) = w.run(&ImportArgs { resume: true, ..w.args() });
+    assert_eq!(code, exit::OK, "{out}\n{err}");
 }
 
 #[test]

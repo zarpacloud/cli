@@ -38,6 +38,10 @@ pub struct Failure {
 pub struct State {
     /// The source: `<endpoint>#<project>`.
     pub source: String,
+    /// The Zarpa project it goes into (`<endpoint>#<project>`); empty in the
+    /// state of an older CLI.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target: String,
     /// Phases finished (`schema`, `users`, `teams`, `data`, `files`, `code`).
     pub done: BTreeSet<String>,
     /// Last id imported per paged list.
@@ -67,6 +71,18 @@ impl State {
         let mut text = serde_json::to_string_pretty(self)?;
         text.push('\n');
         crate::envfile::write_zarpa_file(dir, FILE, text.as_bytes(), 0o600)
+    }
+
+    /// Binds the state to the project it goes into. An import that already
+    /// copied something into another project is refused: what is marked as
+    /// done there would be skipped here.
+    pub fn bind_target(&mut self, target: &str) -> Result<(), String> {
+        let started = !self.counts.is_empty() || !self.done.is_empty();
+        if started && !self.target.is_empty() && self.target != target {
+            return Err(self.target.clone());
+        }
+        self.target = target.to_string();
+        Ok(())
     }
 
     pub fn count(&mut self, key: &str) -> &mut Count {

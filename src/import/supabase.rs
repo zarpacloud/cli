@@ -16,6 +16,7 @@
 //! - RLS policies are listed as a checklist: they are not translated.
 use super::state::{State, add_checksum};
 use super::tally;
+use super::users::{HashPhones, phone as keep_phone};
 use crate::manifest::{AttrType, Attribute, Collection, Database, STRING_SIZE_MAX};
 use crate::project::ProjectApi;
 use crate::term;
@@ -241,6 +242,7 @@ pub fn run(
 }
 
 fn users(src: &mut Client, dst: &ProjectApi, dir: &Path, state: &mut State) -> anyhow::Result<()> {
+    let hash_phones = HashPhones::default();
     loop {
         let offset: i64 = state.cursors.get("users").and_then(|c| c.parse().ok()).unwrap_or(0);
         let mut tx = src.build_transaction().read_only(true).start()?;
@@ -265,13 +267,13 @@ fn users(src: &mut Client, dst: &ProjectApi, dir: &Path, state: &mut State) -> a
             if !name.is_empty() {
                 body["name"] = json!(name.chars().take(128).collect::<String>());
             }
+            if !phone.is_empty() {
+                body["phone"] = json!(format!("+{}", phone.trim_start_matches('+')));
+            }
             let route = if hash.starts_with("$2") {
                 body["password"] = json!(hash);
                 "/users/bcrypt"
             } else {
-                if !phone.is_empty() {
-                    body["phone"] = json!(format!("+{}", phone.trim_start_matches('+')));
-                }
                 "/users"
             };
             let created_now = dst.create_at(route, &body);
@@ -296,6 +298,11 @@ fn users(src: &mut Client, dst: &ProjectApi, dir: &Path, state: &mut State) -> a
                 if let Err(e) = r1.and(r2) {
                     let reason = super::target_failure(&e)?;
                     state.fail(format!("user {id} (verification or status)"), reason);
+                }
+                if !phone.is_empty()
+                    && let Err(e) = keep_phone(dst, &path, route != "/users", false, &hash_phones)
+                {
+                    state.fail(format!("user {id} (phone)"), super::target_failure(&e)?);
                 }
             }
         }
