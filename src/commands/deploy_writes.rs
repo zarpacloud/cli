@@ -191,7 +191,8 @@ impl VarWrites {
                 State::Approval(..) if g.required.is_empty() => continue,
                 State::Approval(id, url) => format!(
                     "note: required variable(s) {} are missing until approval {id} is granted in the console{}; \
-                     the engine creates the value then, with no new deploy{}",
+                     the engine creates the value then, with no new deploy{}. An owner or admin of the \
+                     organization grants it; signing out of this login before that (zarpa logout) cancels it",
                     names(&g.required),
                     url.as_ref().map(|u| format!(" ({u})")).unwrap_or_default(),
                     if g.kind == Gen::ApiKey { ". Until then the app cannot use its data" } else { "" }

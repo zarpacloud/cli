@@ -60,6 +60,8 @@ fn the_app_gets_its_own_key_with_the_declared_scopes() {
     );
     assert_eq!((old.calls(), plain.calls()), (0, 0), "no key through the login, no value from the CLI");
     assert!(out.contains("missing until approval apr_9 is granted in the console"), "{out}");
+    assert!(out.contains("An owner or admin of the organization grants it"), "{out}");
+    assert!(out.contains("(zarpa logout) cancels it"), "{out}");
     assert!(out.contains("Until then the app cannot use its data"), "{out}");
     assert!(out.contains(&url) && out.contains("no new deploy"), "{out}");
 }
