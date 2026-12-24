@@ -4,6 +4,7 @@
 pub mod agents;
 pub mod db;
 pub mod deploy;
+mod deploy_approvals;
 mod deploy_writes;
 pub mod doctor;
 pub mod domains;

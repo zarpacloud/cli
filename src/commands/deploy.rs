@@ -151,6 +151,7 @@ fn deploy(args: &DeployArgs, env: DeployEnv, out: &mut dyn Write, err: &mut dyn 
         project: &project,
         made: Default::default(),
         site_url: None,
+        approvals: None,
     };
     // Groups whose sites and functions all exist are generated now, before
     // any upload (an engine too old for a kind stops the deploy here).
@@ -231,11 +232,18 @@ struct DeployKnown<'a> {
     made: std::collections::HashMap<crate::manifest::Builtin, Secret>,
     /// The site's address (see [`site_address`]).
     site_url: Option<String>,
+    /// The approvals this login asked for, read when first needed.
+    approvals: Option<Vec<serde_json::Value>>,
 }
 
 impl crate::vars::Known for DeployKnown<'_> {
     fn site_url(&self) -> Option<&str> {
         self.site_url.as_deref()
+    }
+
+    fn pending_app_key(&mut self, target: &crate::vars::Target, name: &str, scopes: &[String]) -> Option<String> {
+        let list = self.approvals.get_or_insert_with(|| super::deploy_approvals::requested(self.console));
+        super::deploy_approvals::app_key(list, self.project, target, name, scopes)
     }
 
     fn value(&mut self, b: crate::manifest::Builtin) -> anyhow::Result<crate::vars::VarValue> {
@@ -316,7 +324,7 @@ fn resolve_vars(
             None => {}
         }
     }
-    let mut known = DeployKnown { api, console, m, project, made: Default::default(), site_url: None };
+    let mut known = DeployKnown { api, console, m, project, made: Default::default(), site_url: None, approvals: None };
     let mut r = vars::resolve(m, &engine, &mut known).map_err(|e| runtime_chain(&e))?;
     // Only what blocks the targets being deployed stops this run.
     let deployed = |t: &Target| match t {

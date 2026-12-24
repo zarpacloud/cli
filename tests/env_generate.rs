@@ -246,6 +246,23 @@ fn api_keys_need_scopes_and_approvals_are_reported() {
 }
 
 #[test]
+fn the_apps_server_key_needs_no_kind_or_scopes() {
+    // `from: "serverKey"` in zarpa.json: the scopes are those of `serverKey`.
+    let server = MockServer::start();
+    let p = project(&server);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    route(&server, "sites/web", 200, made("SERVER_API_KEY", "apikey", json!({"regenerated": true})), &seen);
+    let g = GenerateOpts { overwrite: true, yes: true, ..opts("SERVER_API_KEY", None) };
+    let (code, out, err) = p.run(&server, g, false, false, "");
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert_eq!(
+        seen.lock().unwrap()[0],
+        json!({"key": "SERVER_API_KEY", "kind": "apikey", "overwrite": true,
+               "scopes": ["documents.read", "documents.write", "users.status.read"]})
+    );
+}
+
+#[test]
 fn reserved_names_are_refused_before_any_request() {
     let server = MockServer::start();
     let p = project(&server);

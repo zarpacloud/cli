@@ -17,7 +17,7 @@ Sites and functions have variables. A variable is **secret** unless marked `secr
 - `name`: `^[A-Z][A-Z0-9_]{1,63}$`. `secret` defaults to true, `required` to true. `default` only with `secret: false`.
 - At most one source:
   - `generate`: a kind (below), set once and never replaced by later deploys.
-  - `from`: `endpoint`, `projectId`, `siteUrl`, `clientKey` (the publishable key), `serverKey` (a key minted for the app with `serverKey.scopes`; prefer `generate: "apikey"`).
+  - `from`: `endpoint`, `projectId`, `siteUrl`, `clientKey` (the publishable key), `serverKey` (the app's server key with `serverKey.scopes`, made like `generate: "apikey"`: it never expires, and a person approves it the first time).
   - `sameAs`: `site:NAME` or `function:<id>:NAME`, one value shared (a function and the site signing the same tokens); a generated one is made once for the group.
   - none: a person sets it.
 - `deploy --site` / `--functions` fills generated and derived values, then stops before uploading if a required variable has no value, listing the names and the command to run.

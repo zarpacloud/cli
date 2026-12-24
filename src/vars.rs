@@ -9,7 +9,7 @@
 //!   carry a local value in `to_set`, written only when the engine has no
 //!   generate route (an older server).
 //! - `from`: a value Zarpa knows (endpoint, project id, site URL, the app's
-//!   publishable key, a server key minted for the app). Non-secret ones are
+//!   publishable key, the app's own server key). Non-secret ones are
 //!   kept in step; a secret one is set only when missing. A site URL is
 //!   written once the site exists (never as an empty value), and one
 //!   holding another host (a person's own domain) is kept.
@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 mod engine;
 mod generate;
 mod groups;
+mod server_key;
 pub use engine::{Written, approval_of, list, missing_message, write};
 pub use generate::{GenAnswer, GenGroup, GenRequest, Generated, also_ref, generate_on_engine};
 pub use groups::{declared, groups, root_of};
@@ -74,6 +75,8 @@ pub struct EngineVar {
     pub secret: bool,
     /// Readable only for non-secret variables.
     pub value: Option<String>,
+    /// Zarpa made the value it holds (`generated` in the engine's list).
+    pub generated: bool,
 }
 
 /// The engine's variables of every target that exists. A target missing
@@ -126,6 +129,12 @@ pub trait Known {
     fn site_url(&self) -> Option<&str> {
         None
     }
+
+    /// The approval an earlier deploy already asked for: an app key with
+    /// `scopes` in this variable, still pending.
+    fn pending_app_key(&mut self, _target: &Target, _name: &str, _scopes: &[String]) -> Option<String> {
+        None
+    }
 }
 
 /// A random value made by the CLI, for the legacy kinds only (32 bytes,
@@ -146,11 +155,11 @@ pub fn generate(g: Gen) -> Option<Secret> {
 /// A declared variable with its target.
 type Member<'a> = (Target, &'a Variable);
 
-/// Builtins whose value is made by a write on the engine (a minted server
-/// key, a created publishable key): produced only when a variable is
-/// actually written, so nothing is minted and then lost.
+/// Builtins whose value is made by a write on the engine (a created
+/// publishable key): produced only when a variable is actually written, so
+/// nothing is made and then lost.
 fn deferred(b: Builtin) -> bool {
-    matches!(b, Builtin::ServerKey | Builtin::ClientKey)
+    b == Builtin::ClientKey
 }
 
 /// See the module docs. `engine` holds the targets that exist (or are
@@ -181,6 +190,10 @@ pub fn resolve(m: &Manifest, engine: &EngineVars, known: &mut dyn Known) -> anyh
             list.iter().map(|(t, v)| format!("{} ({})", v.name, t.label())).collect::<Vec<_>>().join(", ")
         };
         if let Some(b) = root.from {
+            if b == Builtin::ServerKey {
+                server_key::plan(m, &members, &find, &mut r);
+                continue;
+            }
             // Values Zarpa knows: public ones are kept in step; secrets and
             // values made by a write are only filled in.
             if deferred(b) {
