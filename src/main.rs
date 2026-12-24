@@ -1135,7 +1135,7 @@ enum SiteCommand {
         #[command(flatten)]
         target: SiteTarget,
     },
-    /// Keep the app always-on (beyond the plan's app compute: 512mb $9, 1gb $15, 2gb $27, 4gb $48 a month), or --off.
+    /// Keep the app always-on (it uses the plan's compute every hour: memory x 730 GB-hours a month), or --off.
     AlwaysOn {
         /// Size to keep on: 512mb, 1gb, 2gb or 4gb.
         #[arg(long, value_parser = zarpa_cli::commands::site::parse_always_on_size, conflicts_with = "off", required_unless_present = "off")]
