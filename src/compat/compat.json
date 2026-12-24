@@ -1,36 +1,19 @@
 {
   "methods": {
-    "account.createEmailToken": "none",
-    "account.createMagicURLToken": "none",
-    "account.createPhoneToken": "none",
-    "account.createPhoneVerification": "none",
     "account.createPushTarget": "none",
-    "account.delete": "none",
-    "account.updatePhone": "none",
     "account.updateSession": "none",
-    "databases.createDocuments": "none",
-    "databases.createRelationshipAttribute": "none",
-    "databases.deleteDocuments": "none",
-    "databases.updateDocuments": "none",
-    "databases.upsertDocuments": "none",
     "functions.createDuplicateDeployment": "none",
     "functions.createVcsDeployment": "none",
     "functions.listTemplates": "none",
     "messaging.createPush": "none",
-    "messaging.createSms": "none",
     "messaging.createSubscriber": "none",
     "messaging.createTopic": "none",
     "messaging.updateEmail": "none",
     "sites.createVcsDeployment": "none",
     "sites.listTemplates": "none",
-    "tablesDB.createRows": "none",
-    "tablesDB.deleteRows": "none",
-    "tablesDB.updateRows": "none",
-    "tablesDB.upsertRows": "none",
     "teams.listLogs": "none",
     "users.createJWT": "none",
     "users.createSession": "none",
-    "users.createToken": "none",
     "users.listIdentities": "none"
   },
   "routes501": [
@@ -45,18 +28,6 @@
     {
       "method": "PATCH",
       "path": "/v1/databases/{databaseId}/collections/{collectionId}/attributes/{kind}/{key}"
-    },
-    {
-      "method": "DELETE",
-      "path": "/v1/databases/{databaseId}/collections/{collectionId}/documents"
-    },
-    {
-      "method": "PATCH",
-      "path": "/v1/databases/{databaseId}/collections/{collectionId}/documents"
-    },
-    {
-      "method": "PUT",
-      "path": "/v1/databases/{databaseId}/collections/{collectionId}/documents"
     },
     {
       "method": "*",
@@ -131,18 +102,6 @@
       "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/columns/{kind}/{key}"
     },
     {
-      "method": "DELETE",
-      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/rows"
-    },
-    {
-      "method": "PATCH",
-      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/rows"
-    },
-    {
-      "method": "PUT",
-      "path": "/v1/tablesdb/{databaseId}/tables/{collectionId}/rows"
-    },
-    {
       "method": "*",
       "path": "/v1/teams/{teamId}/{*rest}"
     },
@@ -180,7 +139,7 @@
   "services": [
     {
       "name": "databases",
-      "notes": "Collections, attributes (string, integer, float, boolean, datetime, email, url, ip, enum), indexes, documents, queries and transactions. Not served: bulk writes, attribute updates, relationship, spatial and encrypted attributes.",
+      "notes": "Collections, attributes (string, varchar, text, mediumtext, longtext, integer, bigint, float, boolean, datetime, email, url, ip, enum, relationship, point, line, polygon, plus Zarpa object and vector), indexes (key, unique, fulltext, trigram, spatial, hnsw_*), documents, bulk writes, queries (spatial, vector and JSON path queries included) and transactions. Relationships load with select (up to 3 levels). Not served: attribute updates other than a relationship's onDelete, encrypted attributes, nested relationship writes, relationship values inside transactions, filters across relationships.",
       "status": "partial"
     },
     {
@@ -190,12 +149,12 @@
     },
     {
       "name": "account",
-      "notes": "Email and password, anonymous sessions, magic URL, email and phone OTP (SMS through the project's own provider), phone and its verification, JWTs, email verification, recovery, preferences and OAuth2 with Google, GitHub, Microsoft, Apple, Facebook, LinkedIn, X, Discord, GitLab, Slack, Twitch, Spotify, Bitbucket, Notion, Zoom, Dropbox, Yahoo, Amazon, Auth0, Okta, authentik and any OpenID Connect provider. MFA with TOTP, email codes and recovery codes. Not served: phone MFA, passkeys, session updates, account deletion.",
+      "notes": "Email and password, anonymous sessions, magic URL, email and phone OTP (SMS through the project's own provider), phone and its verification, JWTs, email verification, recovery, preferences and OAuth2 with Google, GitHub, Microsoft, Apple, Facebook, LinkedIn, X, Discord, GitLab, Slack, Twitch, Spotify, Bitbucket, Notion, Zoom, Dropbox, Yahoo, Amazon, Auth0, Okta, authentik and any OpenID Connect provider. MFA with TOTP, email codes and recovery codes. People can delete their own account. Not served: phone MFA, passkeys, session updates.",
       "status": "partial"
     },
     {
       "name": "users",
-      "notes": "Users, labels, status, passwords, preferences, sessions and imports with password hashes. MFA (on or off, factors, TOTP removal, recovery codes). Not served: identities, targets, tokens, JWTs, creating sessions.",
+      "notes": "Users, labels, status, passwords, preferences, sessions and imports with password hashes. MFA (on or off, factors, TOTP removal, recovery codes) and sign-in tokens. Not served: identities, targets, JWTs, creating sessions.",
       "status": "partial"
     },
     {
@@ -210,7 +169,7 @@
     },
     {
       "name": "functions",
-      "notes": "Functions on node-22, bun-1.4, bun-1.4-browser and bun-1.3, deployments, variables, executions, schedules and events. Not served: templates, usage, deployment duplicates and Git deployments.",
+      "notes": "Functions on node-22, bun-1.5, bun-1.4, bun-1.4-browser and bun-1.3, deployments, variables, executions, schedules and events. Not served: templates, usage, deployment duplicates and Git deployments.",
       "status": "partial"
     },
     {
@@ -220,7 +179,7 @@
     },
     {
       "name": "messaging",
-      "notes": "Email through the project's own provider (SMTP, Resend). Not served: SMS, push, topics, subscribers and targets.",
+      "notes": "Email (SMTP, Resend), SMS and WhatsApp through the project's own provider. Not served: push, topics, subscribers and targets.",
       "status": "partial"
     },
     {

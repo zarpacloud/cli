@@ -22,19 +22,19 @@ fn find<'a>(r: &'a Report, usage: &str) -> &'a Finding {
 }
 
 #[test]
-fn appwrite_app_reports_supported_and_501_services_with_file_line() {
+fn appwrite_app_reports_supported_and_unserved_calls_with_file_line() {
     let r = scan("appwrite-next");
     let list = find(&r, "databases.listDocuments");
     assert_eq!((list.file.as_str(), list.line, list.status.as_str()), ("app/page.tsx", 3, "supported"));
     let magic = find(&r, "account.createMagicURLToken");
-    assert_eq!((magic.line, magic.status.as_str(), magic.effort.as_str()), (4, "unsupported", "high"));
+    assert_eq!((magic.line, magic.status.as_str(), magic.effort.as_str()), (4, "supported", "low"));
     let avatars = find(&r, "new Avatars()");
     assert_eq!((avatars.line, avatars.status.as_str()), (5, "unsupported"));
     assert!(avatars.zarpa.contains("Generate images"), "{}", avatars.zarpa);
     assert_eq!(find(&r, "storage.getFileView").status, "supported");
     assert_eq!(find(&r, "users.list").file, "lib/admin.ts");
     let plan = &r.plan.iter().find(|p| p.source == "appwrite").unwrap().steps;
-    assert!(plan.iter().any(|s| s.contains("2 call(s)")), "{plan:?}");
+    assert!(plan.iter().any(|s| s.contains("1 call(s)")), "{plan:?}");
 }
 
 #[test]
@@ -238,7 +238,9 @@ fn embedded_matrix_is_the_engine_golden() {
     assert_eq!(m.services.len(), fixture["services"].as_array().unwrap().len());
     assert_eq!(m.methods.len(), fixture["methods"].as_object().unwrap().len());
     assert_eq!(m.sdks["appwrite"], fixture["sdks"]["appwrite"]);
-    assert_eq!(m.status_of("account", "delete"), "unsupported");
+    assert_eq!(m.status_of("account", "delete"), "supported");
+    assert_eq!(m.status_of("databases", "createDocuments"), "supported");
+    assert_eq!(m.status_of("account", "createPushTarget"), "unsupported");
     assert_eq!(m.status_of("avatars", "getInitials"), "unsupported");
     assert_eq!(m.status_of("storage", "getFileView"), "supported");
 }
