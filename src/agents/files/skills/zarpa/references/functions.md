@@ -55,7 +55,7 @@ Set with `npx @zarpa/cli env set NAME --function <id>` or in the console. Secret
 ## Limits
 
 - Timeout per plan (`timeout` up to 900 s, capped by the plan); request and response bodies 10 MiB.
-- Monthly executions and GB-seconds per organization: over the cap, `403 project_limit_exceeded`; scheduled and event runs are skipped.
+- Monthly executions and compute per organization: over the cap, `403 project_limit_exceeded`; scheduled and event runs are skipped.
 - Concurrent runs per project are bounded: past it a synchronous run gets `429` with `Retry-After`.
 - A plan without functions refuses uploads ([limits](limits-and-plans.md)).
 

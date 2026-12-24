@@ -143,6 +143,41 @@ fn stopped_shows_fix_and_exit_code_zero() {
     assert!(out.contains("raise the spending limit") && out.contains("fix: spend_cap_reached"), "{out}");
 }
 
+/// The shared pool and the CPU of the API (engine control 0160 and 0161):
+/// named, with their units, and slow mode is not called a stop.
+#[test]
+fn compute_and_api_cpu_are_named_with_their_units() {
+    let render = |compute: Value, cpu: Value| {
+        let mut b = body((1, "ok", None));
+        b["items"].as_array_mut().unwrap().extend([compute, cpu]);
+        let u = Usage::parse(&b).unwrap();
+        let mut out = Vec::new();
+        usage::render("o1", &u, &mut out).unwrap();
+        (String::from_utf8(out).unwrap(), usage::warning_line("o1", &u))
+    };
+    let (out, warning) = render(
+        item("compute", "gb_hours", 1_150, Some(1_150), "stopped", Some("plan")),
+        item("api_cpu", "cpu_hours", 125, Some(150), "warn", None),
+    );
+    assert!(out.contains("1 150 GB-h of 1 150 GB-h") && out.contains("125 vCPU-h of 150 vCPU-h"), "{out}");
+    assert!(out.contains("compute stopped: functions, apps with a server and live rooms stop"), "{out}");
+    assert!(out.contains("fix: compute_limit_reached"), "{out}");
+    assert!(
+        out.contains("API database CPU at 83 %: it is held to 0.1 vCPU-hours an hour (then 429) at 100 %"),
+        "{out}"
+    );
+    assert!(warning.unwrap().contains("compute limit (part of the project stops"));
+
+    let (out, warning) = render(
+        item("compute", "gb_hours", 3, Some(400), "ok", None),
+        item("api_cpu", "cpu_hours", 50, Some(50), "stopped", Some("plan")),
+    );
+    assert!(out.contains("slow mode") && !out.contains("stopped"), "{out}");
+    assert!(
+        warning.unwrap().contains("API database CPU limit (each project's API answers 429 past 0.1 vCPU-hours an hour")
+    );
+}
+
 #[test]
 fn post_command_warning_once_per_10_minutes() {
     let server = MockServer::start();
