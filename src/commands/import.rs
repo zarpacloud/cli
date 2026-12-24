@@ -152,6 +152,7 @@ fn import(
 
     // The target first: an unusable folder fails before the key is asked.
     let target = project_target(&args.dir, args.zarpa_endpoint.as_deref(), args.target_project.as_deref(), &env)?;
+    bind_target(&mut state, &target)?;
     let token = env.token_for(&target.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     let console = ConsoleApi::new(target.endpoint.clone(), token);
     vouch_explicit(&console, &target, &args.dir, env.config_dir.as_deref(), out, err)?;
@@ -195,6 +196,17 @@ fn import(
     if state.failures.is_empty() { Ok(exit::OK) } else { Ok(exit::RUNTIME) }
 }
 
+/// One folder's import goes into one Zarpa project ([`State::bind_target`]).
+fn bind_target(state: &mut State, t: &super::Target) -> Result<(), Failure> {
+    state.bind_target(&format!("{}#{}", t.endpoint.base(), t.project)).map_err(|other| {
+        usage(format!(
+            "this folder holds an import into {}; finish it there with --resume, or import into this project from \
+             another folder",
+            term::line(&other)
+        ))
+    })
+}
+
 /// The target project's API, the state (checked against `tag`) and the
 /// dry-run gate shared by every source.
 fn target(
@@ -219,6 +231,7 @@ fn target(
     }
     state.source = tag.to_string();
     let t = project_target(&args.dir, args.zarpa_endpoint.as_deref(), args.target_project.as_deref(), env)?;
+    bind_target(&mut state, &t)?;
     let token = env.token_for(&t.endpoint).map_err(|e| usage(format!("{e:#}")))?;
     let console = ConsoleApi::new(t.endpoint.clone(), token);
     vouch_explicit(&console, &t, &args.dir, env.config_dir.as_deref(), out, err)?;

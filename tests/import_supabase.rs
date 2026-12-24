@@ -61,7 +61,7 @@ impl Source {
                 email_confirmed_at timestamptz, banned_until timestamptz, raw_user_meta_data jsonb, created_at timestamptz);
             INSERT INTO auth.users VALUES
               ('11111111-1111-1111-1111-111111111111', 'ana@example.com', '{BCRYPT}', NULL, now(), NULL, '{{"full_name": "Ana"}}', '2026-01-01'),
-              ('22222222-2222-2222-2222-222222222222', 'bo@example.com', '{BCRYPT}', NULL, NULL, now() + interval '1 day', '{{}}', '2026-01-02'),
+              ('22222222-2222-2222-2222-222222222222', 'bo@example.com', '{BCRYPT}', '15550004444', NULL, now() + interval '1 day', '{{}}', '2026-01-02'),
               ('33333333-3333-3333-3333-333333333333', NULL, NULL, '15550001111', NULL, NULL, '{{}}', '2026-01-03');
             CREATE TABLE public.products (id uuid PRIMARY KEY, name text NOT NULL, code varchar(12), price numeric,
                 stock int, active bool, tags text[], meta jsonb, created_at timestamptz, spot point);
@@ -138,6 +138,11 @@ fn world() -> World {
         when.method(POST).path("/v1/zarpa/console/projects/shop/session-key");
         then.status(201).json_body(json!({"keyId": "k", "secret": "zk_session", "scopes": [], "expiresAt": null}));
     });
+    // An engine whose hash import routes read `phone`.
+    target.mock(|when, then| {
+        when.method(POST).path("/v1/users/md5");
+        then.status(400).json_body(json!({"message": "Invalid `phone` param", "type": "general_argument_invalid"}));
+    });
     let bodies = Arc::new(Mutex::new(Vec::new()));
     target.mock(|when, then| {
         when.is_true(|r| r.method_str() != "GET" && !r.uri().path().contains("session-key")).is_true(recorder(&bodies));
@@ -195,6 +200,7 @@ fn supabase_users_bcrypt_imported() {
     assert_eq!(bcrypt[0]["password"], BCRYPT);
     assert_eq!(bcrypt[0]["userId"], "11111111-1111-1111-1111-111111111111");
     assert_eq!(bcrypt[0]["name"], "Ana");
+    assert_eq!(bcrypt[1]["phone"], "+15550004444", "a password user keeps the phone");
     assert_eq!(w.body("/v1/users")["phone"], "+15550001111");
     assert_eq!(w.body("/v1/users/11111111-1111-1111-1111-111111111111/verification")["emailVerification"], true);
     assert_eq!(w.body("/v1/users/22222222-2222-2222-2222-222222222222/status")["status"], false);

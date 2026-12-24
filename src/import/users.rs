@@ -97,7 +97,13 @@ pub(super) fn user_extras(dst: &ProjectApi, u: &Value, hash_phones: &HashPhones)
 
 /// Marks the phone the create route stored as verified, when it was. Only a
 /// hash import route can have ignored it, and then nothing is marked.
-fn phone(dst: &ProjectApi, path: &str, hashed: bool, verified: bool, kept: &HashPhones) -> Result<(), ApiError> {
+pub(super) fn phone(
+    dst: &ProjectApi,
+    path: &str,
+    hashed: bool,
+    verified: bool,
+    kept: &HashPhones,
+) -> Result<(), ApiError> {
     if hashed && !kept.get(dst)? {
         return Err(ApiError::local(
             "phone_not_kept",

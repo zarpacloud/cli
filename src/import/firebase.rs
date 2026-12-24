@@ -11,6 +11,7 @@
 //! other values are refused before anything is copied.
 use super::state::{State, add_checksum};
 use super::tally;
+use super::users::{HashPhones, phone};
 use crate::http::Secret;
 use crate::project::{Created, Method, ProjectApi};
 use crate::term;
@@ -75,6 +76,9 @@ pub fn user_import(u: &Value, p: &HashParams) -> (String, Value) {
     if let Some(n) = text("displayName") {
         body["name"] = json!(n.chars().take(128).collect::<String>());
     }
+    if let Some(phone) = text("phoneNumber") {
+        body["phone"] = json!(phone);
+    }
     match (text("passwordHash"), text("salt")) {
         (Some(hash), Some(salt)) => {
             body["password"] = json!(hash);
@@ -83,12 +87,7 @@ pub fn user_import(u: &Value, p: &HashParams) -> (String, Value) {
             body["passwordSignerKey"] = json!(p.signer_key.expose());
             ("/users/scrypt-modified".into(), body)
         }
-        _ => {
-            if let Some(phone) = text("phoneNumber") {
-                body["phone"] = json!(phone);
-            }
-            ("/users".into(), body)
-        }
+        _ => ("/users".into(), body),
     }
 }
 
@@ -105,6 +104,7 @@ pub fn run(
         return Ok(());
     }
     let start: usize = state.cursors.get("users").and_then(|c| c.parse().ok()).unwrap_or(0);
+    let hash_phones = HashPhones::default();
     for (i, u) in users.iter().enumerate().skip(start) {
         let uid = u.get("localId").and_then(Value::as_str).unwrap_or("").to_string();
         state.count("users").read += 1;
@@ -127,6 +127,12 @@ pub fn run(
             if let Err(e) = r {
                 let reason = super::target_failure(&e)?;
                 state.fail(format!("user {uid} (verification or status)"), reason);
+            }
+            let hashed = route != "/users";
+            if body.get("phone").is_some()
+                && let Err(e) = phone(dst, &path, hashed, false, &hash_phones)
+            {
+                state.fail(format!("user {uid} (phone)"), super::target_failure(&e)?);
             }
         }
         state.cursors.insert("users".into(), (i + 1).to_string());
