@@ -11,7 +11,7 @@ Zarpa answers the Appwrite REST API, so the official SDKs work by changing the e
 | Users | partial | identities, targets, MFA, JWTs, impersonation |
 | Teams | partial | team logs |
 | Storage | full | |
-| Functions | partial | templates, usage; runtimes `node-22`, `bun-1.4`, `bun-1.4-browser`, `bun-1.3` only |
+| Functions | partial | templates, usage; runtimes `node-22`, `bun-1.5`, `bun-1.4`, `bun-1.4-browser`, `bun-1.3` only |
 | Sites | partial | templates, usage; Node runtimes only |
 | Messaging | partial | email only (SMS, push, topics, subscribers, targets, cc/bcc, attachments not served) |
 | Realtime | partial | events for documents and rows only |

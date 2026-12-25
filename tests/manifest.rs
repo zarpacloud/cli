@@ -907,14 +907,14 @@ fn site_static_directories() {
 fn site_build_runtime_and_app_kind() {
     let site =
         json!({"id": "web", "name": "Web", "framework": "node", "adapter": "ssr", "startCommand": "bun src/app.ts"});
-    for rt in ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser"] {
+    for rt in ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser", "bun-1.5"] {
         let mut s = site.clone();
         s["buildRuntime"] = json!(rt);
         let m = validate(&with_site(s)).unwrap_or_else(|e| panic!("{rt}: {e:?}"));
         assert_eq!(m.site.unwrap().build_runtime.map(|r| r.as_str()), Some(rt));
     }
     let mut s = site.clone();
-    s["buildRuntime"] = json!("bun-1.5");
+    s["buildRuntime"] = json!("bun-1.9");
     assert_issue(&with_site(s), "/site/buildRuntime", "");
     // A worker is a server app with its own start command.
     let mut s = site.clone();
@@ -957,7 +957,7 @@ fn function_runtimes_are_the_engines() {
     let mut v = load("valid_min.json");
     v["requires"] = json!(["functions"]);
     let f = |rt: &str| json!([{"id": "f", "name": "F", "path": "fn", "runtime": rt, "entrypoint": "index.js", "execute": []}]);
-    for ok in ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser"] {
+    for ok in ["node-22", "bun-1.3", "bun-1.4", "bun-1.4-browser", "bun-1.5"] {
         v["functions"] = f(ok);
         validate(&v).unwrap_or_else(|e| panic!("{ok}: {e:?}"));
     }

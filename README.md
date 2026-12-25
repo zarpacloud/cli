@@ -401,7 +401,8 @@ command stops before writing anything and says so (exit 2).
 `deploy --functions` handles each entry of `functions` in `zarpa.json`:
 
 1. checks the runtime against the ones the engine serves (`node-22`,
-   `bun-1.4`, `bun-1.4-browser` with headless Chromium, and `bun-1.3`); an
+   `bun-1.5`, `bun-1.4`, `bun-1.4-browser` with headless Chromium, and
+   `bun-1.3`); an
    unknown one is exit 2 with the list;
 2. creates the function, or updates it when `name`, `runtime`, `execute`,
    `events`, `schedule`, `timeout`, `entrypoint` or `commands` differ. The
@@ -452,7 +453,7 @@ Install and build commands default to `npm install` and the framework's
 build (`node` builds nothing).
 
 `buildRuntime` chooses the runtime that builds and runs the site:
-`node-22`, `bun-1.4`, `bun-1.4-browser` or `bun-1.3`. On a Bun runtime the
+`node-22`, `bun-1.5`, `bun-1.4`, `bun-1.4-browser` or `bun-1.3`. On a Bun runtime the
 engine's defaults install with `bun install` and start SvelteKit with
 `bun build/index.js` and Next.js with `bun server.js`; `node` is linked to
 `bun` there. `bun-1.4-browser` adds headless Chromium at

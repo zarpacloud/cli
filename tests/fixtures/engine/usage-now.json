@@ -33,6 +33,7 @@
     {
       "bytes": "integer",
       "path": "string",
+      "projectId": "string",
       "who": "string"
     }
   ]

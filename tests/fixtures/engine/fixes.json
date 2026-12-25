@@ -123,8 +123,8 @@
     "id": "runtime_unsupported",
     "kind": "edit_file",
     "summary": {
-      "en": "This runtime is not available here. Use node-22, bun-1.4 or bun-1.4-browser (bun-1.3 still runs).",
-      "es": "Este runtime no está disponible aquí. Usa node-22, bun-1.4 o bun-1.4-browser (bun-1.3 sigue disponible)."
+      "en": "This runtime is not available here. Use node-22, bun-1.5, bun-1.4 or bun-1.4-browser (bun-1.3 still runs).",
+      "es": "Este runtime no está disponible aquí. Usa node-22, bun-1.5, bun-1.4 o bun-1.4-browser (bun-1.3 sigue disponible)."
     }
   },
   {
@@ -155,8 +155,8 @@
     "id": "environment_key_mismatch",
     "kind": "set_variable",
     "summary": {
-      "en": "This key belongs to another environment of the project: send X-Appwrite-Environment with the environment in names, or use a key of this environment.",
-      "es": "Esta llave pertenece a otro ambiente del proyecto: envía X-Appwrite-Environment con el ambiente de names o usa una llave de este ambiente."
+      "en": "This key belongs to another environment of the project: send the header X-Zarpa-Environment with the environment in names, or use a key of this environment.",
+      "es": "Esta llave pertenece a otro ambiente del proyecto: envía la cabecera X-Zarpa-Environment con el ambiente de names o usa una llave de este ambiente."
     }
   },
   {
@@ -171,8 +171,8 @@
     "id": "scope_missing",
     "kind": "console",
     "summary": {
-      "en": "The key or login lacks the permission named here. Agents: sign in again asking for it. Keys: add it to the key in the console.",
-      "es": "La clave o el inicio de sesión no tiene el permiso indicado. Agentes: vuelve a iniciar sesión pidiéndolo. Claves: añádelo a la clave en la consola."
+      "en": "The key or login lacks the permission named here. Agents: sign in again asking for it. Keys: a key's permissions never change, so create another key with the ones it needs.",
+      "es": "La clave o el inicio de sesión no tiene el permiso indicado. Agentes: vuelve a iniciar sesión pidiéndolo. Claves: los permisos de una clave no cambian, así que crea otra con los que necesita."
     }
   },
   {
@@ -315,8 +315,8 @@
     "id": "code_needs_paid_plan",
     "kind": "upgrade_plan",
     "summary": {
-      "en": "Functions, apps with a server and sites built on Zarpa (install or build commands) need a paid plan: start the free trial or upgrade in Billing. On the free plan, build a static site on your computer and deploy its output folder.",
-      "es": "Las funciones, las apps con servidor y los sitios que se construyen en Zarpa (comandos de instalación o build) piden un plan de pago: prueba gratis o mejora en Facturación. Gratis: construye el sitio estático en tu equipo y publica su carpeta de salida."
+      "en": "Functions, apps with a server and sites built on Zarpa (install or build commands) need a paid plan: choose one in Billing. Without one, build a static site on your computer and deploy its output folder.",
+      "es": "Las funciones, las apps con servidor y los sitios que se construyen en Zarpa (comandos de instalación o build) piden un plan de pago: elige uno en Facturación. Sin él, construye el sitio estático en tu equipo y publica su carpeta de salida."
     }
   },
   {
@@ -331,8 +331,8 @@
     "id": "always_on_needs_paid_plan",
     "kind": "upgrade_plan",
     "summary": {
-      "en": "Always-on apps are part of the paid plans (not during the free trial): choose a plan in Billing, then turn it on in the site's Resources.",
-      "es": "Las apps siempre activas son parte de los planes de pago (no durante la prueba gratis): elige un plan en Facturación y enciéndela en Recursos del sitio."
+      "en": "Always-on apps are part of the paid plans (not during the free trial): choose a plan in Billing, then turn it on under Run mode in the site's page.",
+      "es": "Las apps siempre activas son parte de los planes de pago (no durante la prueba gratis): elige un plan en Facturación y enciéndela en Modo de ejecución, en la página del sitio."
     }
   },
   {

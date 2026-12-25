@@ -59,8 +59,8 @@ pub const CATALOG: &[Entry] = &[
     e(
         "runtime_unsupported",
         FixKind::EditFile,
-        "This runtime is not available here. Use node-22, bun-1.4 or bun-1.4-browser (bun-1.3 still runs).",
-        "Este runtime no está disponible aquí. Usa node-22, bun-1.4 o bun-1.4-browser (bun-1.3 sigue disponible).",
+        "This runtime is not available here. Use node-22, bun-1.5, bun-1.4 or bun-1.4-browser (bun-1.3 still runs).",
+        "Este runtime no está disponible aquí. Usa node-22, bun-1.5, bun-1.4 o bun-1.4-browser (bun-1.3 sigue disponible).",
     ),
     e(
         "start_command_missing",

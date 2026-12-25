@@ -4,7 +4,8 @@
 
 | Runtime | What it is |
 | --- | --- |
-| `bun-1.4` | Bun 1.4.5 (Alpine). The one to use for Bun. |
+| `bun-1.5` | Bun 1.5.0 (Alpine), the newest. Choose it by name: detection picks `bun-1.4`. |
+| `bun-1.4` | Bun 1.4.5 (Alpine). The default for Bun. |
 | `bun-1.4-browser` | Bun 1.4.5 (Debian) with headless Chromium. |
 | `bun-1.3` | Bun 1.3, kept for existing functions and apps. |
 
