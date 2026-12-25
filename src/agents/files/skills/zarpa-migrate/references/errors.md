@@ -81,7 +81,7 @@ Kind `set_variable`. Required variables (named in `names`) have no value. The pe
 
 ## runtime_unsupported
 
-Kind `edit_file`. The runtime is not served. Use `node-22`, `bun-1.4` or `bun-1.4-browser` (`bun-1.3` still runs); sites run Node or Bun.
+Kind `edit_file`. The runtime is not served. Use `node-22`, `bun-1.5`, `bun-1.4` or `bun-1.4-browser` (`bun-1.3` still runs); sites run Node or Bun.
 
 ## platform_pending_approval
 
@@ -101,7 +101,7 @@ Kind `set_variable`. The project requires a publishable key: send the `zpk_` key
 
 ## scope_missing
 
-Kind `console`. The key or login lacks the scope named in the message. Keys: add it in the console. Agents: sign in again asking for it.
+Kind `console`. The key or login lacks the scope named in the message. Keys: a key's permissions never change, so create another key with the ones it needs. Agents: sign in again asking for it.
 
 ## approval_required
 
@@ -213,7 +213,7 @@ Kind `console`. The emergency traffic brake is on for this project: lift it in t
 
 ## code_needs_paid_plan
 
-Kind `upgrade_plan`. Functions, apps with a server and sites built on Zarpa's servers need a paid plan. That includes a static site with install or build commands, the usual case of a repository linked from GitHub. Start the free trial or upgrade in Billing. On the free plan, build the site on your computer and `npx @zarpa/cli deploy` the output, or link the repository with the built folder as its root and no commands.
+Kind `upgrade_plan`. Functions, apps with a server and sites built on Zarpa's servers need a paid plan. That includes a static site with install or build commands, the usual case of a repository linked from GitHub. The owner picks a plan in Billing. Without one, build the site on your computer and `npx @zarpa/cli deploy` the output, or link the repository with the built folder as its root and no commands.
 
 ## builds_limit_reached
 
@@ -313,7 +313,7 @@ Kind `console`. Sending on this channel paused itself because many messages fail
 
 ## environment_key_mismatch
 
-Kind `set_variable`. This key belongs to another environment of the project: send X-Appwrite-Environment with the environment in names, or use a key of this environment.
+Kind `set_variable`. This key belongs to another environment of the project: send the header `X-Zarpa-Environment` with the environment in `names`, or use a key of this environment.
 
 ## plan_required
 

@@ -71,7 +71,7 @@ pub fn local_tools() -> Vec<Value> {
                 "project": {"type": "string"},
                 "id": {"type": "string", "description": "function id"},
                 "dir": {"type": "string", "description": "relative folder"},
-                "runtime": {"type": "string", "description": "new function: node-22|bun-1.4|bun-1.4-browser|bun-1.3"},
+                "runtime": {"type": "string", "description": "new function: node-22|bun-1.5|bun-1.4|bun-1.4-browser|bun-1.3"},
                 "entry": {"type": "string"},
                 "commands": {"type": "string"}
             }, "required": ["project", "id", "dir"]}

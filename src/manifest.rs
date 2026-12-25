@@ -519,6 +519,8 @@ pub enum Runtime {
     /// Bun 1.4 with headless Chromium at `$ZARPA_CHROMIUM_PATH`.
     #[serde(rename = "bun-1.4-browser")]
     Bun14Browser,
+    #[serde(rename = "bun-1.5")]
+    Bun15,
 }
 
 impl Runtime {
@@ -529,6 +531,7 @@ impl Runtime {
             Runtime::Bun13 => "bun-1.3",
             Runtime::Bun14 => "bun-1.4",
             Runtime::Bun14Browser => "bun-1.4-browser",
+            Runtime::Bun15 => "bun-1.5",
         }
     }
 }

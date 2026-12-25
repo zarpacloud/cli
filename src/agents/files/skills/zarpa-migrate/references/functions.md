@@ -1,6 +1,6 @@
 # Functions
 
-Appwrite-compatible functions on `node-22`, `bun-1.4`, `bun-1.4-browser` ([Bun](bun.md)) and `bun-1.3`, in isolated containers. Each run gets a short-lived key with the function's `scopes`.
+Appwrite-compatible functions on `node-22`, `bun-1.5`, `bun-1.4`, `bun-1.4-browser` ([Bun](bun.md)) and `bun-1.3`, in isolated containers. Each run gets a short-lived key with the function's `scopes`.
 
 ## Code
 
