@@ -15,6 +15,9 @@ pub fn render(state: &State, out: &mut dyn Write) -> std::io::Result<()> {
             format!("{:<40} {:>8} {:>9} {:>8} {:>7}  {}", k, c.read, c.imported, c.existed, c.failed, c.checksum);
         writeln!(out, "{}", term::line(&line))?;
     }
+    for (k, c) in state.counts.iter().filter(|(_, c)| c.updated > 0) {
+        writeln!(out, "{}: {} copied again, written at the source since the first copy", term::line(k), c.updated)?;
+    }
     if !state.checklist.is_empty() {
         writeln!(out, "to do by hand:")?;
         for c in &state.checklist {

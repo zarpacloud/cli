@@ -916,6 +916,12 @@ enum ImportCommand {
         /// Only these parts: schema,users,teams,data,files,code.
         #[arg(long)]
         only: Option<String>,
+        /// Copy only these collections' documents now, while the source is still in use:
+        /// <database>/<collection>, or <database> for all of its collections, comma separated.
+        /// A later --resume brings what was added or changed in them, and everything else. For
+        /// large collections that only grow: what is deleted at the source later stays on Zarpa.
+        #[arg(long, value_name = "LIST")]
+        collections: Option<String>,
         /// Continue an import that stopped (nothing is copied twice).
         #[arg(long)]
         resume: bool,
@@ -1334,6 +1340,7 @@ fn main() -> ExitCode {
                     endpoint,
                     project,
                     only,
+                    collections,
                     resume,
                     dry_run,
                     yes,
@@ -1349,6 +1356,7 @@ fn main() -> ExitCode {
                 endpoint,
                 project,
                 only,
+                collections,
                 resume,
                 dry_run,
                 yes,

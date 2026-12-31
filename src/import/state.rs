@@ -19,10 +19,17 @@ pub struct Count {
     pub imported: u64,
     /// Already on Zarpa (an earlier run).
     pub existed: u64,
+    /// Copied again because the source changed it ([`State::ahead`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub updated: u64,
     pub failed: u64,
     /// Order-independent checksum of what was read (hex of a sum of the
     /// items' SHA-256 prefixes), comparable between runs and sources.
     pub checksum: String,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// One item that could not be imported: what and why (an error kind and
@@ -44,6 +51,10 @@ pub struct State {
     pub target: String,
     /// Phases finished (`schema`, `users`, `teams`, `data`, `files`, `code`).
     pub done: BTreeSet<String>,
+    /// Collections copied ahead of the rest (`--collections`): when their
+    /// last copy began. The next run copies again what the source wrote since.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ahead: BTreeMap<String, String>,
     /// Last id imported per paged list.
     pub cursors: BTreeMap<String, String>,
     pub counts: BTreeMap<String, Count>,
