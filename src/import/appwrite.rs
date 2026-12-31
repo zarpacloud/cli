@@ -162,7 +162,11 @@ pub fn run(
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
     for phase in phases {
-        if state.done.contains(*phase) {
+        // Between a copy ahead and the end of the data phase, however the last
+        // run ended: read the schema again for collections added and access
+        // changed since ([`data::same_access`]).
+        let again = *phase == "schema" && !state.ahead.is_empty() && !state.done.contains("data");
+        if state.done.contains(*phase) && !again {
             writeln!(out, "{phase}: done in an earlier run")?;
             continue;
         }
@@ -172,8 +176,6 @@ pub fn run(
             "teams" => teams(src, dst, state)?,
             "data" => {
                 if !data::copy(src, dst, dir, state, chosen)? {
-                    // As below: whatever continues the phase checks access again.
-                    state.done.remove("schema");
                     state.save(dir)?;
                     writeln!(out, "data: some changed documents were not written; --resume tries them again")?;
                     continue;
@@ -184,9 +186,6 @@ pub fn run(
             _ => {}
         }
         if *phase == "data" && chosen.is_some() {
-            // The next run reads the schema again: collections added since,
-            // and permissions changed since ([`data::same_access`]).
-            state.done.remove("schema");
             state.save(dir)?;
             writeln!(out, "data: the chosen collections are copied; --resume brings their changes and the rest")?;
             continue;

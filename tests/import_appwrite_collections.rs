@@ -62,7 +62,7 @@ fn chosen_go_first_and_resume_brings_changes_and_the_rest() {
     let sent = written(&bodies);
     assert!(sent.iter().all(|(p, _)| p != TAGS), "only the chosen one: {sent:?}");
     let s = state(&w);
-    assert_eq!(s["done"], json!([]), "nothing is finished: the next run reads the schema again too");
+    assert_eq!(s["done"], json!(["schema"]), "the data phase stays open");
     assert_eq!(s["cursors"]["documents/main/notes"], "d002");
     let since = s["ahead"]["documents/main/notes"].as_str().unwrap().to_string();
 
@@ -154,14 +154,14 @@ fn refused_change_goes_alone_and_is_reported() {
     assert!(!out.contains("ana@example.com"), "{out}");
     let s = state(&w);
     assert_eq!(s["ahead"]["documents/main/notes"], since, "the same changes are asked for again");
-    assert_eq!(s["done"], json!([]), "neither data nor schema: the next run checks access again");
+    assert_eq!(s["done"], json!(["schema"]), "the data phase is not finished");
 
     // Accepted this time: the failure is gone and the phase ends.
     refused.delete();
     one("d002", 200, json!({"$id": "d002"}));
     let (code, out, err) = w.run(&target, &resume);
     assert_eq!(code, exit::OK, "{out}\n{err}");
-    assert_eq!(state(&w)["done"], json!(["data"]));
+    assert!(state(&w)["done"].as_array().unwrap().contains(&json!("data")));
 }
 
 #[test]
@@ -202,6 +202,33 @@ fn access_changed_between_the_copies_is_reported() {
     for item in ["collection main/notes", "collection main/tags", "bucket docs"] {
         assert!(out.contains(&format!("{item}: permissions: changed at the source")), "{item}: {out}");
     }
+}
+
+#[test]
+fn access_is_checked_after_a_copy_that_stopped() {
+    let (source, target) = (MockServer::start(), MockServer::start());
+    source_with_two(&source);
+    source_get(&source, NOTES, json!({"total": 1, "documents": [doc(1)]}));
+    let w = world(&target);
+    // The login loses write access at the first document.
+    let mut lost = target.mock(|when, then| {
+        when.method(POST).path(NOTES);
+        then.status(403).json_body(json!({"message": "no", "code": 403, "type": "general_access_forbidden"}));
+    });
+    target_create(&target, &Arc::new(Mutex::new(Vec::new())));
+    let (code, _, err) = w.run(&target, &ahead(&w, &source, "main/notes"));
+    assert_eq!(code, exit::RUNTIME);
+    assert!(err.contains("--resume"), "{err}");
+    lost.delete();
+    let mut held = notes_collection();
+    held["$permissions"] = json!(["read(\"any\")"]);
+    target.mock(|when, then| {
+        when.method(GET).path("/v1/databases/main/collections/notes");
+        then.status(200).json_body(held);
+    });
+    let (code, out, err) = w.run(&target, &ImportArgs { resume: true, ..ahead(&w, &source, "main/notes") });
+    assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+    assert!(out.contains("collection main/notes: permissions: changed at the source"), "{out}");
 }
 
 #[test]
