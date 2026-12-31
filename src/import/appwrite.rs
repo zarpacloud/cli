@@ -172,6 +172,8 @@ pub fn run(
             "teams" => teams(src, dst, state)?,
             "data" => {
                 if !data::copy(src, dst, dir, state, chosen)? {
+                    // As below: whatever continues the phase checks access again.
+                    state.done.remove("schema");
                     state.save(dir)?;
                     writeln!(out, "data: some changed documents were not written; --resume tries them again")?;
                     continue;
@@ -226,7 +228,10 @@ fn schema(src: &ProjectApi, dst: &ProjectApi, state: &mut State) -> anyhow::Resu
             if !tally(state, "collections", dst.create_collection(&db_id, &c), &item)? {
                 continue;
             }
-            data::same_access(dst, state, &db_id, &c, &item)?;
+            let access = (c.permissions.clone(), c.document_security);
+            data::same_access(dst, state, &item, &format!("{path}/{}", seg(&c_id)?), access, |raw| {
+                apply::remote_collection(raw).map(|r| (r.permissions, r.document_security))
+            })?;
             for a in &c.attributes {
                 tally(state, "attributes", dst.create_attribute(&db_id, &c_id, a), &format!("{item}.{}", a.key))?;
             }
@@ -247,7 +252,13 @@ fn schema(src: &ProjectApi, dst: &ProjectApi, state: &mut State) -> anyhow::Resu
             maximum_file_size: rb.maximum_file_size,
             allowed_file_extensions: rb.allowed_file_extensions,
         };
-        tally(state, "buckets", dst.create_bucket(&b), &format!("bucket {b_id}"))?;
+        let item = format!("bucket {b_id}");
+        if tally(state, "buckets", dst.create_bucket(&b), &item)? {
+            let (path, access) = (format!("/storage/buckets/{}", seg(&b_id)?), (b.permissions, b.file_security));
+            data::same_access(dst, state, &item, &path, access, |raw| {
+                apply::remote_bucket(raw).map(|r| (r.permissions, r.file_security))
+            })?;
+        }
     }
     Ok(())
 }

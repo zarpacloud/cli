@@ -16,15 +16,15 @@ const NOTES: &str = "/v1/databases/main/collections/notes/documents";
 const TAGS: &str = "/v1/databases/main/collections/tags/documents";
 
 /// `main` with `notes` (large, copied ahead) and `tags`.
-fn source_with_two(s: &MockServer) {
+fn source_with_two(s: &MockServer) -> httpmock::Mock<'_> {
     let mut notes = notes_collection();
     notes["attributes"].as_array_mut().unwrap().pop();
     let mut tags = notes.clone();
     tags["$id"] = json!("tags");
     source_get(s, "/v1/databases", json!({"total": 1, "databases": [{"$id": "main", "name": "Main"}]}));
     source_get(s, "/v1/databases/main/collections", json!({"total": 2, "collections": [notes, tags]}));
-    source_get(s, "/v1/storage/buckets", json!({"total": 0, "buckets": []}));
     source_get(s, TAGS, json!({"total": 1, "documents": [doc(50)]}));
+    source_get(s, "/v1/storage/buckets", json!({"total": 0, "buckets": []}))
 }
 
 fn ahead(w: &World, source: &MockServer, list: &str) -> ImportArgs {
@@ -68,7 +68,7 @@ fn chosen_go_first_and_resume_brings_changes_and_the_rest() {
 
     first.delete();
     target.mock(|when, then| {
-        when.method(GET).path("/v1/databases/main/collections/notes");
+        when.method(GET).path_matches("^/v1/databases/main/collections/(notes|tags)$");
         then.status(200).json_body(notes_collection());
     });
     let is = |r: &HttpMockRequest, q: &str| r.query_params().iter().any(|(_, v)| v.contains(q));
@@ -154,7 +154,7 @@ fn refused_change_goes_alone_and_is_reported() {
     assert!(!out.contains("ana@example.com"), "{out}");
     let s = state(&w);
     assert_eq!(s["ahead"]["documents/main/notes"], since, "the same changes are asked for again");
-    assert!(!s["done"].as_array().unwrap().contains(&json!("data")), "{s}");
+    assert_eq!(s["done"], json!([]), "neither data nor schema: the next run checks access again");
 
     // Accepted this time: the failure is gone and the phase ends.
     refused.delete();
@@ -165,34 +165,62 @@ fn refused_change_goes_alone_and_is_reported() {
 }
 
 #[test]
-fn permissions_changed_between_the_copies_are_reported() {
+fn access_changed_between_the_copies_is_reported() {
     let (source, target) = (MockServer::start(), MockServer::start());
-    source_with_two(&source);
+    let bucket = json!({"$id": "docs", "name": "Docs", "$permissions": [], "fileSecurity": true, "enabled": true,
+        "maximumFileSize": 1000, "allowedFileExtensions": []});
+    let mut empty = source_with_two(&source);
+    empty.delete();
+    source_get(&source, "/v1/storage/buckets", json!({"total": 1, "buckets": [bucket]}));
+    source_get(&source, "/v1/storage/buckets/docs/files", json!({"total": 0, "files": []}));
     source_get(&source, NOTES, json!({"total": 1, "documents": [doc(1)]}));
     let w = world(&target);
     target_create(&target, &Arc::new(Mutex::new(Vec::new())));
     let (code, out, err) = w.run(&target, &ahead(&w, &source, "main/notes"));
     assert_eq!(code, exit::OK, "{out}\n{err}");
-    let mut held = notes_collection();
-    held["$permissions"] = json!(["read(\"any\")"]);
-    let mut older = target.mock(|when, then| {
-        when.method(GET).path("/v1/databases/main/collections/notes");
-        then.status(200).json_body(held);
-    });
+    // Zarpa holds what the first copy saw: anyone could read all three.
+    let open = |mut v: Value| {
+        v["$permissions"] = json!(["read(\"any\")"]);
+        v
+    };
+    let holds = |path: &str, v: Value| {
+        target.mock(|when, then| {
+            when.method(GET).path(path);
+            then.status(200).json_body(v);
+        });
+    };
+    holds("/v1/databases/main/collections/notes", open(notes_collection()));
+    holds("/v1/databases/main/collections/tags", open(notes_collection()));
+    holds("/v1/storage/buckets/docs", open(bucket.clone()));
+    // A full list of ordinary failures does not hide it.
+    let mut s = state(&w);
+    s["failures"] = (0..200).map(|i| json!({"item": format!("file docs/{i}"), "reason": "x"})).collect();
+    std::fs::write(w.dir.path().join(".zarpa/import.json"), s.to_string()).unwrap();
     let resume = ImportArgs { resume: true, ..w.args(&source, "schema") };
     let (code, out, err) = w.run(&target, &resume);
     assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
-    assert!(out.contains("collection main/notes: permissions: changed at the source"), "{out}");
-    older.delete();
-    // Set by hand: the next run finds them equal.
+    for item in ["collection main/notes", "collection main/tags", "bucket docs"] {
+        assert!(out.contains(&format!("{item}: permissions: changed at the source")), "{item}: {out}");
+    }
+}
+
+#[test]
+fn access_set_by_hand_clears_the_report() {
+    let (source, target) = (MockServer::start(), MockServer::start());
+    source_with_two(&source);
+    source_get(&source, NOTES, json!({"total": 1, "documents": [doc(1)]}));
+    let w = world(&target);
+    target_create(&target, &Arc::new(Mutex::new(Vec::new())));
+    let (code, ..) = w.run(&target, &ahead(&w, &source, "main/notes"));
+    assert_eq!(code, exit::OK);
     let mut s = state(&w);
-    s["done"] = json!([]);
+    s["failures"] = json!([{"item": "collection main/notes: permissions", "reason": "changed at the source"}]);
     std::fs::write(w.dir.path().join(".zarpa/import.json"), s.to_string()).unwrap();
     target.mock(|when, then| {
-        when.method(GET).path("/v1/databases/main/collections/notes");
+        when.method(GET).path_matches("^/v1/databases/main/collections/(notes|tags)$");
         then.status(200).json_body(notes_collection());
     });
-    let (code, out, err) = w.run(&target, &resume);
+    let (code, out, err) = w.run(&target, &ImportArgs { resume: true, ..w.args(&source, "schema") });
     assert_eq!(code, exit::OK, "{out}\n{err}");
 }
 
