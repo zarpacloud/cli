@@ -62,11 +62,15 @@ fn chosen_go_first_and_resume_brings_changes_and_the_rest() {
     let sent = written(&bodies);
     assert!(sent.iter().all(|(p, _)| p != TAGS), "only the chosen one: {sent:?}");
     let s = state(&w);
-    assert_eq!(s["done"], json!(["schema"]), "the data phase stays open");
+    assert_eq!(s["done"], json!([]), "nothing is finished: the next run reads the schema again too");
     assert_eq!(s["cursors"]["documents/main/notes"], "d002");
     let since = s["ahead"]["documents/main/notes"].as_str().unwrap().to_string();
 
     first.delete();
+    target.mock(|when, then| {
+        when.method(GET).path("/v1/databases/main/collections/notes");
+        then.status(200).json_body(notes_collection());
+    });
     let is = |r: &HttpMockRequest, q: &str| r.query_params().iter().any(|(_, v)| v.contains(q));
     source.mock(|when, then| {
         when.method(GET).path(NOTES).is_true(move |r| is(r, "cursorAfter") && is(r, "d002") && !is(r, "$updatedAt"));
@@ -117,6 +121,7 @@ fn refused_change_goes_alone_and_is_reported() {
     let (code, out, err) = w.run(&target, &ahead(&w, &source, "main"));
     assert_eq!(code, exit::OK, "{out}\n{err}");
     assert!(page.calls() > 0 && created.calls() > 0);
+    let since = state(&w)["ahead"]["documents/main/notes"].clone();
 
     let mut created = created;
     created.delete();
@@ -127,7 +132,8 @@ fn refused_change_goes_alone_and_is_reported() {
         })
     };
     let ok = one("d001", 200, json!({"$id": "d001"}));
-    one("d002", 400, json!({"message": "ana@example.com", "code": 400, "type": "document_invalid_structure"}));
+    let mut refused =
+        one("d002", 400, json!({"message": "ana@example.com", "code": 400, "type": "document_invalid_structure"}));
     target.mock(|when, then| {
         when.method(POST).path("/v1/databases/transactions");
         then.status(501).json_body(json!({"message": "no", "code": 501, "type": "general_not_implemented"}));
@@ -144,8 +150,50 @@ fn refused_change_goes_alone_and_is_reported() {
     let (code, out, err) = w.run(&target, &resume);
     assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
     assert_eq!(ok.calls(), 1);
-    assert!(out.contains("document main/notes/d002: document_invalid_structure (400)"), "{out}");
+    assert!(out.contains("changed document main/notes/d002: document_invalid_structure (400)"), "{out}");
     assert!(!out.contains("ana@example.com"), "{out}");
+    let s = state(&w);
+    assert_eq!(s["ahead"]["documents/main/notes"], since, "the same changes are asked for again");
+    assert!(!s["done"].as_array().unwrap().contains(&json!("data")), "{s}");
+
+    // Accepted this time: the failure is gone and the phase ends.
+    refused.delete();
+    one("d002", 200, json!({"$id": "d002"}));
+    let (code, out, err) = w.run(&target, &resume);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    assert_eq!(state(&w)["done"], json!(["data"]));
+}
+
+#[test]
+fn permissions_changed_between_the_copies_are_reported() {
+    let (source, target) = (MockServer::start(), MockServer::start());
+    source_with_two(&source);
+    source_get(&source, NOTES, json!({"total": 1, "documents": [doc(1)]}));
+    let w = world(&target);
+    target_create(&target, &Arc::new(Mutex::new(Vec::new())));
+    let (code, out, err) = w.run(&target, &ahead(&w, &source, "main/notes"));
+    assert_eq!(code, exit::OK, "{out}\n{err}");
+    let mut held = notes_collection();
+    held["$permissions"] = json!(["read(\"any\")"]);
+    let mut older = target.mock(|when, then| {
+        when.method(GET).path("/v1/databases/main/collections/notes");
+        then.status(200).json_body(held);
+    });
+    let resume = ImportArgs { resume: true, ..w.args(&source, "schema") };
+    let (code, out, err) = w.run(&target, &resume);
+    assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
+    assert!(out.contains("collection main/notes: permissions: changed at the source"), "{out}");
+    older.delete();
+    // Set by hand: the next run finds them equal.
+    let mut s = state(&w);
+    s["done"] = json!([]);
+    std::fs::write(w.dir.path().join(".zarpa/import.json"), s.to_string()).unwrap();
+    target.mock(|when, then| {
+        when.method(GET).path("/v1/databases/main/collections/notes");
+        then.status(200).json_body(notes_collection());
+    });
+    let (code, out, err) = w.run(&target, &resume);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
 }
 
 #[test]

@@ -170,12 +170,21 @@ pub fn run(
             "schema" => schema(src, dst, state)?,
             "users" => users(src, dst, dir, state)?,
             "teams" => teams(src, dst, state)?,
-            "data" => data::copy(src, dst, dir, state, chosen)?,
+            "data" => {
+                if !data::copy(src, dst, dir, state, chosen)? {
+                    state.save(dir)?;
+                    writeln!(out, "data: some changed documents were not written; --resume tries them again")?;
+                    continue;
+                }
+            }
             "files" => files(src, dst, dir, state)?,
             "code" => code(src, dir, state)?,
             _ => {}
         }
         if *phase == "data" && chosen.is_some() {
+            // The next run reads the schema again: collections added since,
+            // and permissions changed since ([`data::same_access`]).
+            state.done.remove("schema");
             state.save(dir)?;
             writeln!(out, "data: the chosen collections are copied; --resume brings their changes and the rest")?;
             continue;
@@ -217,6 +226,7 @@ fn schema(src: &ProjectApi, dst: &ProjectApi, state: &mut State) -> anyhow::Resu
             if !tally(state, "collections", dst.create_collection(&db_id, &c), &item)? {
                 continue;
             }
+            data::same_access(dst, state, &db_id, &c, &item)?;
             for a in &c.attributes {
                 tally(state, "attributes", dst.create_attribute(&db_id, &c_id, a), &format!("{item}.{}", a.key))?;
             }

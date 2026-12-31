@@ -7,11 +7,14 @@
 //! (`$updatedAt` since then) in them. A document deleted at the source after
 //! it was copied stays on Zarpa: choose collections that only grow or change.
 use super::appwrite::{PAGE, id, pages, src_err};
-use super::documents;
 use super::state::State;
+use super::{documents, target_failure};
+use crate::apply;
 use crate::console::seg;
+use crate::manifest::Collection;
 use crate::project::ProjectApi;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 use time::macros::format_description;
 use time::{Duration, OffsetDateTime};
@@ -60,14 +63,18 @@ impl Chosen {
     }
 }
 
-/// Copies the documents of every collection, or of the chosen ones.
+/// Copies the documents of every collection, or of the chosen ones. `false`
+/// when a changed document could not be written: Zarpa then holds its old
+/// values and permissions, so the phase is not finished and the next run asks
+/// for the same changes again.
 pub(super) fn copy(
     src: &ProjectApi,
     dst: &ProjectApi,
     dir: &Path,
     state: &mut State,
     chosen: Option<&Chosen>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
+    let mut whole = true;
     for db in src.list_all("/databases", "databases", "$id").map_err(src_err("databases"))? {
         let db_id = id(&db);
         let path = format!("/databases/{}/collections", seg(&db_id)?);
@@ -93,11 +100,49 @@ pub(super) fn copy(
             let mut target = documents::Target::new(dst, &db_id, &c_id, &key);
             pages(src, dir, state, &key, &docs, "documents", |state, page| target.copy(state, page))?;
             if let Some(since) = since {
-                changes(src, state, &docs, &since, &mut target)?;
-                state.ahead.insert(key, start);
+                state.retry(&format!("changed document {db_id}/{c_id}/"));
+                if changes(src, state, &docs, &since, &mut target)? {
+                    state.ahead.insert(key, start);
+                } else {
+                    whole = false;
+                }
                 state.save(dir)?;
             }
         }
+    }
+    Ok(whole)
+}
+
+/// Reports a collection copied ahead whose permissions at the source are not
+/// the ones it got on Zarpa: they were changed in between, and people must
+/// not keep an access that was taken away.
+pub(super) fn same_access(
+    dst: &ProjectApi,
+    state: &mut State,
+    db: &str,
+    source: &Collection,
+    item: &str,
+) -> anyhow::Result<()> {
+    if !state.ahead.contains_key(&format!("documents/{db}/{}", source.id)) {
+        return Ok(());
+    }
+    state.retry(&format!("{item}: permissions"));
+    let path = format!("/databases/{}/collections/{}", seg(db)?, seg(&source.id)?);
+    let held = match dst.get_opt(&path) {
+        Ok(Some(raw)) => apply::remote_collection(&raw)?,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            let reason = target_failure(&e)?;
+            state.fail(format!("{item}: permissions not checked"), reason);
+            return Ok(());
+        }
+    };
+    let set = |p: &[String]| p.iter().cloned().collect::<BTreeSet<_>>();
+    if set(&held.permissions) != set(&source.permissions) || held.document_security != source.document_security {
+        state.fail(
+            format!("{item}: permissions"),
+            "changed at the source since the first copy; set them on Zarpa by hand",
+        );
     }
     Ok(())
 }
@@ -109,16 +154,17 @@ fn changes(
     path: &str,
     since: &str,
     target: &mut documents::Target,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let written = json!({"method": "greaterThanEqual", "attribute": "$updatedAt", "values": [since]});
     let mut after: Option<String> = None;
+    let mut whole = true;
     loop {
         let page: Vec<Value> = src
             .page_where(path, "documents", after.as_deref(), PAGE, std::slice::from_ref(&written))
             .map_err(src_err("changed documents"))?;
-        target.refresh(state, &page)?;
+        whole &= target.refresh(state, &page)?;
         if page.len() < PAGE {
-            return Ok(());
+            return Ok(whole);
         }
         after = page.last().map(id);
     }

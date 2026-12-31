@@ -66,8 +66,10 @@ impl<'a> Target<'a> {
         Ok(())
     }
 
-    /// Writes again documents the source changed after they were copied.
-    pub(super) fn refresh(&mut self, state: &mut State, page: &[Value]) -> anyhow::Result<()> {
+    /// Writes again documents the source changed after they were copied;
+    /// `false` when some could not be written.
+    pub(super) fn refresh(&mut self, state: &mut State, page: &[Value]) -> anyhow::Result<bool> {
+        let mut whole = true;
         let docs: Vec<Value> = page.iter().map(clean).collect();
         for batch in split(&docs) {
             if self.batches && batch.len() > 1 {
@@ -84,13 +86,14 @@ impl<'a> Target<'a> {
                     Ok(_) => state.count(self.key).updated += 1,
                     Err(e) => {
                         let reason = target_failure(&e)?;
+                        whole = false;
                         state.count(self.key).failed += 1;
-                        state.fail(format!("document {}/{}/{}", self.db, self.collection, id(d)), reason);
+                        state.fail(format!("changed document {}/{}/{}", self.db, self.collection, id(d)), reason);
                     }
                 }
             }
         }
-        Ok(())
+        Ok(whole)
     }
 
     fn upsert(&self, doc: &Value) -> Result<Value, ApiError> {

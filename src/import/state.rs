@@ -100,6 +100,11 @@ impl State {
         self.counts.entry(key.to_string()).or_default()
     }
 
+    /// Drops the failures of items about to be tried again.
+    pub fn retry(&mut self, item_prefix: &str) {
+        self.failures.retain(|f| !f.item.starts_with(item_prefix));
+    }
+
     pub fn fail(&mut self, item: impl Into<String>, reason: impl Into<String>) {
         if self.failures.len() < MAX_FAILURES {
             self.failures.push(Failure { item: item.into(), reason: reason.into() });
