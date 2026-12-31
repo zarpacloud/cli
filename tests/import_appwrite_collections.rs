@@ -62,7 +62,7 @@ fn chosen_go_first_and_resume_brings_changes_and_the_rest() {
     let sent = written(&bodies);
     assert!(sent.iter().all(|(p, _)| p != TAGS), "only the chosen one: {sent:?}");
     let s = state(&w);
-    assert_eq!(s["done"], json!(["schema"]), "the data phase stays open");
+    assert_eq!(s["done"], json!([]), "the data phase stays open and the schema is read again");
     assert_eq!(s["cursors"]["documents/main/notes"], "d002");
     let since = s["ahead"]["documents/main/notes"].as_str().unwrap().to_string();
 
@@ -104,7 +104,7 @@ fn chosen_go_first_and_resume_brings_changes_and_the_rest() {
                 "$createdAt": "2026-01-01T00:00:00.000+00:00", "$updatedAt": "2026-01-02T00:00:00.000+00:00"}})
     );
     let s = state(&w);
-    assert_eq!(s["done"], json!(["data", "schema"]));
+    assert_eq!(s["done"], json!(["data"]));
     let c = &s["counts"]["documents/main/notes"];
     assert_eq!([&c["read"], &c["imported"], &c["updated"], &c["failed"]], [3, 3, 2, 0], "{c}");
     assert!(out.contains("documents/main/notes: 2 copied again"), "{out}");
@@ -154,7 +154,7 @@ fn refused_change_goes_alone_and_is_reported() {
     assert!(!out.contains("ana@example.com"), "{out}");
     let s = state(&w);
     assert_eq!(s["ahead"]["documents/main/notes"], since, "the same changes are asked for again");
-    assert_eq!(s["done"], json!(["schema"]), "the data phase is not finished");
+    assert_eq!(s["done"], json!([]), "the data phase is not finished");
 
     // Accepted this time: the failure is gone and the phase ends.
     refused.delete();
@@ -220,13 +220,17 @@ fn access_is_checked_after_a_copy_that_stopped() {
     assert_eq!(code, exit::RUNTIME);
     assert!(err.contains("--resume"), "{err}");
     lost.delete();
+    // A run of the data alone finishes it without looking at the schema.
+    let only_data = ImportArgs { resume: true, ..w.args(&source, "data") };
+    let (code, out, err) = w.run(&target, &only_data);
+    assert_eq!(code, exit::OK, "{out}\n{err}");
     let mut held = notes_collection();
     held["$permissions"] = json!(["read(\"any\")"]);
     target.mock(|when, then| {
         when.method(GET).path("/v1/databases/main/collections/notes");
         then.status(200).json_body(held);
     });
-    let (code, out, err) = w.run(&target, &ImportArgs { resume: true, ..ahead(&w, &source, "main/notes") });
+    let (code, out, err) = w.run(&target, &ImportArgs { resume: true, ..w.args(&source, "schema,data") });
     assert_eq!(code, exit::RUNTIME, "{out}\n{err}");
     assert!(out.contains("collection main/notes: permissions: changed at the source"), "{out}");
 }
