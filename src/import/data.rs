@@ -95,12 +95,6 @@ pub(super) fn copy(
                 // Before the first page: a copy that stops keeps its start.
                 state.ahead.insert(key.clone(), start.clone());
             }
-            if state.ahead.contains_key(&key) {
-                // Whatever run comes next reads the schema again, however this
-                // one ends: collections added and access changed since
-                // ([`same_access`]).
-                state.done.remove("schema");
-            }
             let mut target = documents::Target::new(dst, &db_id, &c_id, &key);
             pages(src, dir, state, &key, &docs, "documents", |state, page| target.copy(state, page))?;
             if let Some(since) = since {
