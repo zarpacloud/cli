@@ -19,7 +19,7 @@
 use super::state::{State, add_checksum};
 pub use super::users::user_import;
 use super::users::{HashPhones, user_extras};
-use super::{documents, tally, target_failure};
+use super::{data, tally, target_failure};
 use crate::apply;
 use crate::console::seg;
 use crate::http::ApiError;
@@ -35,6 +35,8 @@ use std::path::Path;
 pub const PAGE: usize = 100;
 /// Largest file copied (larger ones are reported).
 pub const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+/// Appwrite stops counting a list here: this total means "at least".
+const APPWRITE_TOTAL_CAP: u64 = 5000;
 /// Every phase, in order.
 pub const PHASES: [&str; 6] = ["schema", "users", "teams", "data", "files", "code"];
 
@@ -72,11 +74,18 @@ pub struct Inventory {
     pub sites: usize,
 }
 
-fn id(v: &Value) -> String {
+impl Inventory {
+    /// Every `(database, collection)`.
+    pub fn collections(&self) -> Vec<(&str, &str)> {
+        self.databases.iter().flat_map(|(db, cols)| cols.iter().map(move |c| (db.as_str(), c.0.as_str()))).collect()
+    }
+}
+
+pub(super) fn id(v: &Value) -> String {
     v.get("$id").and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-fn src_err(what: &str) -> impl Fn(ApiError) -> anyhow::Error + '_ {
+pub(super) fn src_err(what: &str) -> impl Fn(ApiError) -> anyhow::Error + '_ {
     move |e| anyhow::anyhow!("reading {what} from the source: {e}")
 }
 
@@ -122,7 +131,8 @@ pub fn print_inventory(inv: &Inventory, phases: &[&str], out: &mut dyn Write) ->
     for (db, cols) in &inv.databases {
         writeln!(out, "  database {}: {} collection(s)", term::line(db), cols.len())?;
         for (c, a, i, d) in cols {
-            writeln!(out, "    {}: {a} attribute(s), {i} index(es), {d} document(s)", term::line(c))?;
+            let more = if *d == APPWRITE_TOTAL_CAP { " or more" } else { "" };
+            writeln!(out, "    {}: {a} attribute(s), {i} index(es), {d}{more} document(s)", term::line(c))?;
         }
     }
     if phases.contains(&"users") {
@@ -140,13 +150,15 @@ pub fn print_inventory(inv: &Inventory, phases: &[&str], out: &mut dyn Write) ->
     Ok(())
 }
 
-/// Runs the phases, saving the state into `dir` after each page.
+/// Runs the phases, saving the state into `dir` after each page. With
+/// `chosen`, the data phase copies those collections and stays unfinished.
 pub fn run(
     src: &ProjectApi,
     dst: &ProjectApi,
     dir: &Path,
     state: &mut State,
     phases: &[&str],
+    chosen: Option<&data::Chosen>,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
     for phase in phases {
@@ -158,10 +170,24 @@ pub fn run(
             "schema" => schema(src, dst, state)?,
             "users" => users(src, dst, dir, state)?,
             "teams" => teams(src, dst, state)?,
-            "data" => data(src, dst, dir, state)?,
+            "data" => {
+                if !data::copy(src, dst, dir, state, chosen)? {
+                    state.save(dir)?;
+                    writeln!(out, "data: some changed documents were not written; --resume tries them again")?;
+                    continue;
+                }
+            }
             "files" => files(src, dst, dir, state)?,
             "code" => code(src, dir, state)?,
             _ => {}
+        }
+        if *phase == "data" && chosen.is_some() {
+            // The next run reads the schema again: collections added since,
+            // and permissions changed since ([`data::same_access`]).
+            state.done.remove("schema");
+            state.save(dir)?;
+            writeln!(out, "data: the chosen collections are copied; --resume brings their changes and the rest")?;
+            continue;
         }
         state.done.insert((*phase).to_string());
         state.save(dir)?;
@@ -200,6 +226,7 @@ fn schema(src: &ProjectApi, dst: &ProjectApi, state: &mut State) -> anyhow::Resu
             if !tally(state, "collections", dst.create_collection(&db_id, &c), &item)? {
                 continue;
             }
+            data::same_access(dst, state, &db_id, &c, &item)?;
             for a in &c.attributes {
                 tally(state, "attributes", dst.create_attribute(&db_id, &c_id, a), &format!("{item}.{}", a.key))?;
             }
@@ -227,7 +254,7 @@ fn schema(src: &ProjectApi, dst: &ProjectApi, state: &mut State) -> anyhow::Resu
 
 /// Reads `path` page by page from the state's cursor `key`, giving each page
 /// to `each` (which moves the cursor) and saving the state after it.
-fn pages(
+pub(super) fn pages(
     src: &ProjectApi,
     dir: &Path,
     state: &mut State,
@@ -323,21 +350,6 @@ fn teams(src: &ProjectApi, dst: &ProjectApi, state: &mut State) -> anyhow::Resul
             };
             let item = format!("team {t_id} member {}", member.user_id);
             tally(state, "memberships", dst.create_membership(&t_id, &member), &item)?;
-        }
-    }
-    Ok(())
-}
-
-fn data(src: &ProjectApi, dst: &ProjectApi, dir: &Path, state: &mut State) -> anyhow::Result<()> {
-    for db in src.list_all("/databases", "databases", "$id").map_err(src_err("databases"))? {
-        let db_id = id(&db);
-        let path = format!("/databases/{}/collections", seg(&db_id)?);
-        for c in src.list_all(&path, "collections", "$id").map_err(src_err("collections"))? {
-            let c_id = id(&c);
-            let key = format!("documents/{db_id}/{c_id}");
-            let docs = format!("{path}/{}/documents", seg(&c_id)?);
-            let mut target = documents::Target::new(dst, &db_id, &c_id, &key);
-            pages(src, dir, state, &key, &docs, "documents", |state, page| target.copy(state, page))?;
         }
     }
     Ok(())

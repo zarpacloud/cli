@@ -13,7 +13,7 @@ use crate::console::ConsoleApi;
 use crate::endpoint::Endpoint;
 use crate::exit;
 use crate::http::Secret;
-use crate::import::{appwrite, report, state::State};
+use crate::import::{appwrite, data::Chosen, report, state::State};
 use crate::project::{KeySource, ProjectApi};
 use crate::term;
 use std::io::{BufRead, Write};
@@ -59,6 +59,8 @@ pub struct ImportArgs {
     /// The Appwrite project id.
     pub project: String,
     pub only: Option<String>,
+    /// Appwrite: only the documents of these collections, ahead of the rest.
+    pub collections: Option<String>,
     pub resume: bool,
     pub dry_run: bool,
     pub yes: bool,
@@ -129,7 +131,12 @@ fn import(
     if args.kind != Kind::Appwrite {
         return other(args, env, input, out, err);
     }
-    let phases = appwrite::phases(args.only.as_deref()).map_err(usage)?;
+    let chosen = args.collections.as_deref().map(Chosen::parse).transpose().map_err(usage)?;
+    let only = args.only.as_deref().or(chosen.as_ref().map(|_| "schema,data"));
+    let phases = appwrite::phases(only).map_err(usage)?;
+    if chosen.is_some() && (!phases.contains(&"data") || phases.iter().any(|p| !matches!(*p, "schema" | "data"))) {
+        return Err(usage("--collections copies documents only: use it alone, or with --only data or schema,data"));
+    }
     let source = Endpoint::parse(&args.endpoint).map_err(|e| usage(format!("--endpoint: {e}")))?;
     if args.project.trim().is_empty() {
         return Err(usage("--project names the Appwrite project to import from"));
@@ -166,7 +173,13 @@ fn import(
     let src = ProjectApi::new(source, args.project.clone(), KeySource::Fixed(key));
     let io = |e: std::io::Error| runtime(e);
     let inv = appwrite::inventory(&src, &phases).map_err(|e| runtime(format!("{e:#}")))?;
+    if let Some(name) = chosen.as_ref().and_then(|c| c.missing(&inv.collections())) {
+        return Err(usage(format!("--collections {}: the source has no such collection", term::line(&name))));
+    }
     appwrite::print_inventory(&inv, &phases, out).map_err(io)?;
+    if let Some(list) = args.collections.as_deref() {
+        writeln!(out, "  documents of {} only", term::line(list)).map_err(io)?;
+    }
     writeln!(out, "into Zarpa project {}", term::line(&target.project)).map_err(io)?;
     if args.dry_run {
         writeln!(out, "Dry run: nothing was copied.").map_err(io)?;
@@ -184,7 +197,7 @@ fn import(
             return Err(usage("nothing was imported"));
         }
     }
-    let result = appwrite::run(&src, &dst, &args.dir, &mut state, &phases, out);
+    let result = appwrite::run(&src, &dst, &args.dir, &mut state, &phases, chosen.as_ref(), out);
     let _ = state.save(&args.dir);
     report::render(&state, out).map_err(io)?;
     if let Err(e) = result {

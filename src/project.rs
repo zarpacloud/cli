@@ -268,7 +268,20 @@ impl ProjectApi {
     /// One page of a list route: at most `limit` items after `after`
     /// (`cursorAfter`), from the answer's `field` list.
     pub fn page(&self, path: &str, field: &str, after: Option<&str>, limit: usize) -> Result<Vec<Value>, ApiError> {
+        self.page_where(path, field, after, limit, &[])
+    }
+
+    /// [`Self::page`] of the items that match `filters` (Appwrite queries).
+    pub fn page_where(
+        &self,
+        path: &str,
+        field: &str,
+        after: Option<&str>,
+        limit: usize,
+        filters: &[Value],
+    ) -> Result<Vec<Value>, ApiError> {
         let mut query = vec![("queries[]", json!({"method": "limit", "values": [limit]}).to_string())];
+        query.extend(filters.iter().map(|f| ("queries[]", f.to_string())));
         if let Some(id) = after {
             query.push(("queries[]", json!({"method": "cursorAfter", "values": [id]}).to_string()));
         }

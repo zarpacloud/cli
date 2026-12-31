@@ -45,7 +45,7 @@ impl<'a> Target<'a> {
         let docs: Vec<Value> = page.iter().map(clean).collect();
         for batch in split(&docs) {
             if self.batches && batch.len() > 1 {
-                match self.commit(batch) {
+                match self.commit("create", batch) {
                     Ok(()) => {
                         for d in batch {
                             self.seen(state, d);
@@ -66,6 +66,52 @@ impl<'a> Target<'a> {
         Ok(())
     }
 
+    /// Writes again documents the source changed after they were copied;
+    /// `false` when some could not be written.
+    pub(super) fn refresh(&mut self, state: &mut State, page: &[Value]) -> anyhow::Result<bool> {
+        let mut whole = true;
+        let docs: Vec<Value> = page.iter().map(clean).collect();
+        for batch in split(&docs) {
+            if self.batches && batch.len() > 1 {
+                match self.commit("upsert", batch) {
+                    Ok(()) => {
+                        state.count(self.key).updated += batch.len() as u64;
+                        continue;
+                    }
+                    Err(e) => drop(target_failure(&e)?),
+                }
+            }
+            for d in batch {
+                match self.upsert(d) {
+                    Ok(_) => state.count(self.key).updated += 1,
+                    Err(e) => {
+                        let reason = target_failure(&e)?;
+                        whole = false;
+                        state.count(self.key).failed += 1;
+                        state.fail(format!("changed document {}/{}/{}", self.db, self.collection, id(d)), reason);
+                    }
+                }
+            }
+        }
+        Ok(whole)
+    }
+
+    fn upsert(&self, doc: &Value) -> Result<Value, ApiError> {
+        let seg = crate::console::seg;
+        let path =
+            format!("/databases/{}/collections/{}/documents/{}", seg(self.db)?, seg(self.collection)?, seg(id(doc))?);
+        let mut data = doc.clone();
+        let mut body = json!({});
+        if let Some(o) = data.as_object_mut() {
+            o.remove("$id");
+            if let Some(p) = o.remove("$permissions") {
+                body["permissions"] = p;
+            }
+        }
+        body["data"] = data;
+        self.api.call(Method::PUT, &path, &body)
+    }
+
     /// Counts a document and moves the cursor to it.
     fn seen(&self, state: &mut State, doc: &Value) {
         let count = state.count(self.key);
@@ -74,7 +120,7 @@ impl<'a> Target<'a> {
         state.cursors.insert(self.key.to_string(), id(doc).to_string());
     }
 
-    fn commit(&mut self, batch: &[Value]) -> Result<(), ApiError> {
+    fn commit(&mut self, action: &str, batch: &[Value]) -> Result<(), ApiError> {
         let base = "/databases/transactions";
         let created = self.api.call(Method::POST, base, &json!({})).inspect_err(|e| {
             if matches!(e.status, 404 | 405 | 501) {
@@ -82,7 +128,7 @@ impl<'a> Target<'a> {
             }
         })?;
         let path = format!("{base}/{}", crate::console::seg(id(&created))?);
-        let operations: Vec<Value> = batch.iter().map(|d| self.operation(d)).collect();
+        let operations: Vec<Value> = batch.iter().map(|d| self.operation(action, d)).collect();
         let done = self
             .api
             .call(Method::POST, &format!("{path}/operations"), &json!({"operations": operations}))
@@ -95,13 +141,13 @@ impl<'a> Target<'a> {
         Ok(())
     }
 
-    /// `doc` as a staged `create`: `$permissions` and dates travel in `data`.
-    fn operation(&self, doc: &Value) -> Value {
+    /// `doc` as a staged `action`: `$permissions` and dates travel in `data`.
+    fn operation(&self, action: &str, doc: &Value) -> Value {
         let mut data = doc.clone();
         if let Some(o) = data.as_object_mut() {
             o.remove("$id");
         }
-        json!({"action": "create", "databaseId": self.db, "collectionId": self.collection, "documentId": id(doc),
+        json!({"action": action, "databaseId": self.db, "collectionId": self.collection, "documentId": id(doc),
             "data": data})
     }
 }

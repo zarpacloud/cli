@@ -1,5 +1,6 @@
 //! `zarpa import`: moving a project from another backend into Zarpa.
 pub mod appwrite;
+pub mod data;
 mod documents;
 pub mod firebase;
 pub mod pocketbase;
