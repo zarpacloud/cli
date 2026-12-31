@@ -162,7 +162,11 @@ pub fn run(
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
     for phase in phases {
-        if state.done.contains(*phase) {
+        // After a copy ahead the schema is read on every run, whatever ran in
+        // between: collections added and access changed at the source since
+        // ([`data::same_access`]).
+        let reread = *phase == "schema" && !state.ahead.is_empty();
+        if state.done.contains(*phase) && !reread {
             writeln!(out, "{phase}: done in an earlier run")?;
             continue;
         }

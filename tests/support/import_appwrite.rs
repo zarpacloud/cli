@@ -122,3 +122,26 @@ pub fn schema_source(s: &MockServer) {
     source_get(s, "/v1/databases/main/collections", json!({"total": 1, "collections": [c]}));
     source_get(s, "/v1/storage/buckets", json!({"total": 0, "buckets": []}));
 }
+
+pub const NOTES: &str = "/v1/databases/main/collections/notes/documents";
+pub const TAGS: &str = "/v1/databases/main/collections/tags/documents";
+
+/// `main` with `notes` (large, copied ahead) and `tags`.
+pub fn source_with_two(s: &MockServer) -> Mock<'_> {
+    let mut notes = notes_collection();
+    notes["attributes"].as_array_mut().unwrap().pop();
+    let mut tags = notes.clone();
+    tags["$id"] = json!("tags");
+    source_get(s, "/v1/databases", json!({"total": 1, "databases": [{"$id": "main", "name": "Main"}]}));
+    source_get(s, "/v1/databases/main/collections", json!({"total": 2, "collections": [notes, tags]}));
+    source_get(s, TAGS, json!({"total": 1, "documents": [doc(50)]}));
+    source_get(s, "/v1/storage/buckets", json!({"total": 0, "buckets": []}))
+}
+
+pub fn ahead(w: &World, source: &MockServer, list: &str) -> ImportArgs {
+    ImportArgs { only: None, collections: Some(list.into()), ..w.args(source, "") }
+}
+
+pub fn state(w: &World) -> Value {
+    serde_json::from_str(&w.state()).unwrap()
+}
