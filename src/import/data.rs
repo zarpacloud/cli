@@ -9,9 +9,7 @@
 use super::appwrite::{PAGE, id, pages, src_err};
 use super::state::State;
 use super::{documents, target_failure};
-use crate::apply;
 use crate::console::seg;
-use crate::manifest::Collection;
 use crate::project::ProjectApi;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -113,36 +111,39 @@ pub(super) fn copy(
     Ok(whole)
 }
 
-/// Reports a collection copied ahead whose permissions at the source are not
-/// the ones it got on Zarpa: they were changed in between, and people must
-/// not keep an access that was taken away.
+/// Who can reach a container: its permissions, and whether its items carry
+/// their own.
+pub(super) type Access = (Vec<String>, bool);
+
+/// After a copy ahead, reports a collection or bucket whose access at the
+/// source is not the one it has on Zarpa: it was changed in between, and
+/// people must not keep an access that was taken away. `read` takes the
+/// access out of Zarpa's answer for `path`.
 pub(super) fn same_access(
     dst: &ProjectApi,
     state: &mut State,
-    db: &str,
-    source: &Collection,
     item: &str,
+    path: &str,
+    source: Access,
+    read: impl Fn(&Value) -> anyhow::Result<Access>,
 ) -> anyhow::Result<()> {
-    if !state.ahead.contains_key(&format!("documents/{db}/{}", source.id)) {
+    if state.ahead.is_empty() {
         return Ok(());
     }
-    state.retry(&format!("{item}: permissions"));
-    let path = format!("/databases/{}/collections/{}", seg(db)?, seg(&source.id)?);
-    let held = match dst.get_opt(&path) {
-        Ok(Some(raw)) => apply::remote_collection(&raw)?,
+    let item = format!("{item}: permissions");
+    state.retry(&item);
+    let held = match dst.get_opt(path) {
+        Ok(Some(raw)) => read(&raw)?,
         Ok(None) => return Ok(()),
         Err(e) => {
             let reason = target_failure(&e)?;
-            state.fail(format!("{item}: permissions not checked"), reason);
+            state.fail_first(item, format!("not checked: {reason}"));
             return Ok(());
         }
     };
     let set = |p: &[String]| p.iter().cloned().collect::<BTreeSet<_>>();
-    if set(&held.permissions) != set(&source.permissions) || held.document_security != source.document_security {
-        state.fail(
-            format!("{item}: permissions"),
-            "changed at the source since the first copy; set them on Zarpa by hand",
-        );
+    if set(&held.0) != set(&source.0) || held.1 != source.1 {
+        state.fail_first(item, "changed at the source since the first copy; set them on Zarpa by hand");
     }
     Ok(())
 }

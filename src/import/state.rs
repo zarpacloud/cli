@@ -105,6 +105,12 @@ impl State {
         self.failures.retain(|f| !f.item.starts_with(item_prefix));
     }
 
+    /// [`Self::fail`] for what a person must see: it goes first, so neither
+    /// the cap nor the report's length can hide it.
+    pub fn fail_first(&mut self, item: impl Into<String>, reason: impl Into<String>) {
+        self.failures.insert(0, Failure { item: item.into(), reason: reason.into() });
+    }
+
     pub fn fail(&mut self, item: impl Into<String>, reason: impl Into<String>) {
         if self.failures.len() < MAX_FAILURES {
             self.failures.push(Failure { item: item.into(), reason: reason.into() });
